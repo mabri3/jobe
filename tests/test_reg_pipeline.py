@@ -1,6 +1,7 @@
 """Offline retrieval checks against the local RegTest corpus, with no model calls."""
 
 import json
+import re
 import sqlite3
 import unittest
 from pathlib import Path
@@ -17,6 +18,48 @@ ESIGN = "15_usc_esign"
 
 
 class SectionRetrievalTest(unittest.TestCase):
+    def test_toc_and_expansions_match_original_markdown(self):
+        """Use source files, independent of the SQLite chunks and their line ranges."""
+        docs = [d for d in (CORPUS / "primary").glob("*_cfr_*") if d.is_dir()]
+        self.assertTrue(docs)
+        for doc in docs:
+            toc = pipeline.section_toc(CORPUS, [doc.name])
+            expected = {}
+            for path in doc.glob("*.md"):
+                if re.search("appendix|supplement", path.name, re.IGNORECASE):
+                    continue
+                lines = path.read_text().splitlines()
+                starts = [
+                    i for i, line in enumerate(lines) if re.match(r"^#+\s+§", line)
+                ]
+                for start, end in zip(starts, starts[1:] + [len(lines)]):
+                    if "[reserved]" in lines[start].lower():
+                        continue
+                    number = lines[start].split("§", 1)[1].split()[0]
+                    key = doc.name.split("_")[0] + ":" + number
+                    self.assertNotIn(key, expected)
+                    expected[key] = (path, start, end, lines[start:end])
+            self.assertEqual(set(toc), set(expected), doc.name)
+            for key, (path, start, end, lines) in expected.items():
+                with self.subTest(section=key):
+                    text, (source, _, lo, hi) = pipeline.expand_chunk_text(
+                        CORPUS, toc[key], True
+                    )
+                    self.assertEqual(pipeline.ROOT / source, path)
+                    self.assertEqual(lo, start + 1)
+                    self.assertLessEqual(hi, end)
+                    label, _, body = text.partition("\n")
+                    self.assertLessEqual(len(body), 22000)
+                    if "[SECTION WINDOW]" in label:
+                        self.assertGreater(len("\n".join(lines)), 22000)
+                        lines = lines[: hi - start]
+                    else:
+                        self.assertIn("[FULL SECTION]", label)
+                    self.assertEqual(
+                        [line for line in body.splitlines() if line.strip()],
+                        [line for line in lines if line.strip()],
+                    )
+
     def test_unrelated_parts_with_the_same_number(self):
         """Neither the title nor exceptions can be inferred from a familiar slug."""
         with TemporaryDirectory() as tmp:
