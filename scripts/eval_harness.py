@@ -555,7 +555,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--grader", choices=tuple(GRADERS), default="sol", help=f"Independent grader (default: {SOL})")
     parser.add_argument("--suite", choices=("core", "regression", "all"), default="core")
-    parser.add_argument("--only", help="Run one ID regardless of suite; never update the skill")
+    parser.add_argument("--only", action="append", metavar="ID",
+                        help="Run this ID regardless of suite; repeat for multiple cases. Never update the skill.")
     parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--auto-update", action="store_true", help="Trial edits on a later cycle")
     parser.add_argument("--backend", choices=("direct", "opencode"), default="direct", help="Drafting backend (default: direct llama-server)")
@@ -605,8 +606,16 @@ def main():
         parser.error("--cycles must be positive")
     try:
         items = list(questions(ROOT / "evals/fintech_bench.yaml"))
-        selected = [q for q in items if (
-            q[0] == args.only if args.only is not None else args.suite in ("all", q[1]))]
+        if args.only is None:
+            selected = [q for q in items if args.suite in ("all", q[1])]
+        else:
+            by_id = {q[0]: q for q in items}
+            if len(set(args.only)) != len(args.only):
+                parser.error("Duplicate --only ID")
+            for case in args.only:
+                if case not in by_id:
+                    parser.error(f"Unknown --only ID: {case}")
+            selected = [by_id[case] for case in args.only]
         regressions = [q for q in items if q[1] == "regression"]
         if not selected:
             parser.error("No matching questions")

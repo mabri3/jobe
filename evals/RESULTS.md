@@ -1,0 +1,27 @@
+# RegTest evaluation checkpoints
+
+The target is **above 90 for each of six core cases** and **at least 95 for each of two regressions**. The two smoke cases guide iteration. A smoke result cannot establish a suite pass.
+
+## Smoke results
+
+Scores use the same independent OpenCode grader, `openai/gpt-6.2-sol#medium`. Each score below has a completed model receipt and passing citation lint. The run ID identifies the local artifact directory under `evals/runs/`. Drafts and raw grading sessions stay local.
+
+| Pipeline revision | Run ID | Reg F | Reg CC | Change |
+| --- | --- | ---: | ---: | --- |
+| Iteration 2 | `20261219T224521.526980Z-sol-comparison` | 44 | 58 | Sol graded byte-identical copies of the previous drafts. |
+| `5c127e8` | `20261219T232355.087217Z` | 70 | 66 | Added exact retrieval from the CFR table of contents. |
+| `970d60b` | `20261219T235223.488685Z` | 81 | 57 | Generalized scope instructions and preserved commentary lead-ins. Both selected primary sections correctly, but the Reg CC draft still treated a conditional deadline as mandatory. |
+
+## Reproducing a run
+
+On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
+
+```sh
+/usr/bin/python3 -S -m unittest discover -s tests
+/usr/bin/python3 -S scripts/eval_harness.py --workers 2 \
+  --only reg_f_digital_collections --only reg_cc_mobile_rdc_hold
+/usr/bin/python3 -S scripts/eval_harness.py --suite core --workers 3
+/usr/bin/python3 -S scripts/eval_harness.py --suite regression --workers 2
+```
+
+Inspect the scoreboard, each grade, the model receipt, the lint result, and the trace for each requested case. Confirm the selected sources reached the Scouts and check the wording actually quoted. Lint checks citation structure; a passing lint result can still accompany a wrong legal conclusion.

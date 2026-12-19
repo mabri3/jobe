@@ -1,11 +1,45 @@
 """Offline checks for grader identity and the saved-run boundary."""
 
+import io
 import json
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from scripts import eval_harness as harness
+
+
+class SelectionTest(unittest.TestCase):
+    def test_explicit_batch_keeps_order_or_rejects_bad_ids_before_starting(self):
+        cases = [("first", "core", "a"), ("second", "regression", "b")]
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(harness, "RUNS", Path(tmp)),
+            patch.object(harness, "questions", return_value=cases),
+            patch.object(harness, "run", return_value=0) as run,
+        ):
+            for args, expected in [
+                ([], cases[:1]),
+                (["--only", "second"], cases[1:]),
+                (["--only", "second", "--only", "first"], cases[::-1]),
+            ]:
+                with patch.object(sys, "argv", ["harness", *args]):
+                    self.assertEqual(harness.main(), 0)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[1], expected)
+                run.reset_mock()
+            for bad in ("first", "missing"):
+                argv = ["harness", "--only", "first", "--only", bad]
+                with (
+                    patch.object(sys, "argv", argv),
+                    patch.object(sys, "stderr", io.StringIO()),
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    harness.main()
+                self.assertEqual(error.exception.code, 2)
+                run.assert_not_called()
 
 
 class SolGradeTest(unittest.TestCase):
