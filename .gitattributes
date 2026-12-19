@@ -1,0 +1,1 @@
+.local_embed/nomic-embed-text-v1.5.Q8_0.gguf filter=lfs diff=lfs merge=lfs -text

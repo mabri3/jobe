@@ -1,0 +1,1400 @@
+{
+  "scripts/eval_harness.py": {
+    "mtime": 1797658524.1065435,
+    "seen": 1797658643.755666,
+    "ast_hash": "f45c79b4262cf4ee9dd4a8916f3e5776",
+    "semantic_hash": ""
+  },
+  "scripts/fetch_ecfr.py": {
+    "mtime": 1797636110.0149188,
+    "seen": 1797658643.755668,
+    "ast_hash": "e021cc3277e33c8edf8015ac4bf758c0",
+    "semantic_hash": ""
+  },
+  "scripts/legal_lint.py": {
+    "mtime": 1797623692.0801597,
+    "seen": 1797658643.7556689,
+    "ast_hash": "bcff333430b70e1323f29d48b20d09a9",
+    "semantic_hash": ""
+  },
+  "scripts/pdf_to_md.py": {
+    "mtime": 1797598085.444353,
+    "seen": 1797658643.7556689,
+    "ast_hash": "c7741b50d9e98ceaf449d551d8d7b366",
+    "semantic_hash": ""
+  },
+  "scripts/search_corpus.py": {
+    "mtime": 1797636497.4239135,
+    "seen": 1797658643.75567,
+    "ast_hash": "621bf1a09fd08e7b0017d352c1d8107e",
+    "semantic_hash": ""
+  },
+  "scripts/start_embed_server.sh": {
+    "mtime": 1797636089.250852,
+    "seen": 1797658643.75567,
+    "ast_hash": "1a3ef8e3bae759c0269a534c0c546ccb",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/reg-product-studio/SKILL.md": {
+    "mtime": 1797640985.8571148,
+    "seen": 1797658643.75567,
+    "ast_hash": "3de3f4b99e9b8648f9b78101bc041847",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1797619644.1132426,
+    "seen": 1797658643.755671,
+    "ast_hash": "ea24b8dfc678973967c617856d16dcaf",
+    "semantic_hash": ""
+  },
+  "SAMPLE_BENCHMARK_QUESTIONS.md": {
+    "mtime": 1797596279.431593,
+    "seen": 1797658643.755671,
+    "ast_hash": "dd84abdd25606e5f77612db1b14aa351",
+    "semantic_hash": ""
+  },
+  "corpus/INDEX.md": {
+    "mtime": 1797637501.6911097,
+    "seen": 1797658643.755671,
+    "ast_hash": "697b488d85ea5e70f6ff52b1eb1f3b85",
+    "semantic_hash": ""
+  },
+  "corpus/README.md": {
+    "mtime": 1797595864.2448692,
+    "seen": 1797658643.755672,
+    "ast_hash": "10ef96017e4d99c80108c584a6eca2be",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0001_0060.md": {
+    "mtime": 1797597065.0116212,
+    "seen": 1797658643.755672,
+    "ast_hash": "d38f35a5987b3a3eb6bae70d2d9e7694",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0061_0120.md": {
+    "mtime": 1797597065.5250084,
+    "seen": 1797658643.755672,
+    "ast_hash": "eecd90c964a15ecd6853cebdff17d82b",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0121_0180.md": {
+    "mtime": 1797597065.7593374,
+    "seen": 1797658643.755672,
+    "ast_hash": "b2cd39f59bcdc73f36fb3459bc3ca1e6",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0181_0240.md": {
+    "mtime": 1797597066.5235271,
+    "seen": 1797658643.7556732,
+    "ast_hash": "530098e25288e6b4109c0a3c59e5b46d",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0241_0300.md": {
+    "mtime": 1797597067.3553843,
+    "seen": 1797658643.7556732,
+    "ast_hash": "7b842fccf5ef02d76975f66065f7dfb2",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0301_0360.md": {
+    "mtime": 1797597068.2357786,
+    "seen": 1797658643.7556732,
+    "ast_hash": "ee6215c043c578fbeabe07e6d1856678",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0361_0420.md": {
+    "mtime": 1797597069.1094222,
+    "seen": 1797658643.7556741,
+    "ast_hash": "f569be26571df5ea3199655f3a4b776b",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0421_0480.md": {
+    "mtime": 1797597070.1284032,
+    "seen": 1797658643.7556741,
+    "ast_hash": "eb51b17b0e5bc1b7f1c7d12af26c9d7e",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0481_0540.md": {
+    "mtime": 1797597070.754975,
+    "seen": 1797658643.7556741,
+    "ast_hash": "6a6fc4f0332aaa35bd18b2745ee89ada",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0541_0600.md": {
+    "mtime": 1797597071.617612,
+    "seen": 1797658643.7556741,
+    "ast_hash": "aecc3f0ee0f824874b21fdb9b304a739",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0601_0660.md": {
+    "mtime": 1797597072.0821402,
+    "seen": 1797658643.7556748,
+    "ast_hash": "be65dd618a3cfbe4672f90fca3436c43",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0661_0720.md": {
+    "mtime": 1797597073.0382082,
+    "seen": 1797658643.7556748,
+    "ast_hash": "da95ceb2cb7abafafd817a26b5553e33",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0721_0780.md": {
+    "mtime": 1797597074.1730556,
+    "seen": 1797658643.7556748,
+    "ast_hash": "078da693bb4e8f4d6247b7958dbf7784",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0781_0840.md": {
+    "mtime": 1797597074.7759678,
+    "seen": 1797658643.7556758,
+    "ast_hash": "aafff87129172a61c1fb227438953622",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0841_0900.md": {
+    "mtime": 1797597075.4476562,
+    "seen": 1797658643.7556758,
+    "ast_hash": "a3190080893767243b28d54eb26c7474",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0901_0960.md": {
+    "mtime": 1797597076.2035954,
+    "seen": 1797658643.7556758,
+    "ast_hash": "6962395ac6f7504da63f060d121a33d7",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_0961_1020.md": {
+    "mtime": 1797597077.0655038,
+    "seen": 1797658643.7556758,
+    "ast_hash": "28de7603cd5b193618f437a8a67746aa",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1021_1080.md": {
+    "mtime": 1797597078.2395346,
+    "seen": 1797658643.755677,
+    "ast_hash": "e00a0fc0746fcc6f2702f336abbce478",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1081_1140.md": {
+    "mtime": 1797597079.3084028,
+    "seen": 1797658643.755677,
+    "ast_hash": "a0e133d7fcf369d7992db35e2917ec8b",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1141_1200.md": {
+    "mtime": 1797597080.2957432,
+    "seen": 1797658643.755677,
+    "ast_hash": "7eb8cd104c47419e5b468abcc250db87",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1201_1260.md": {
+    "mtime": 1797597081.209293,
+    "seen": 1797658643.755678,
+    "ast_hash": "cdcdd02e7632ebe54f9f180fdc3664f0",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1261_1320.md": {
+    "mtime": 1797597082.172931,
+    "seen": 1797658643.755678,
+    "ast_hash": "b3ad63482ad0cf36b5d14956be857b70",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1321_1380.md": {
+    "mtime": 1797597083.1818128,
+    "seen": 1797658643.755678,
+    "ast_hash": "590d46419bf1af862213c5bbbf73adb0",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1381_1440.md": {
+    "mtime": 1797597084.262786,
+    "seen": 1797658643.755679,
+    "ast_hash": "ee220949abcd0a52b1b85e8e1db48f4d",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1441_1500.md": {
+    "mtime": 1797597085.4480925,
+    "seen": 1797658643.755679,
+    "ast_hash": "d4f5d93e1e796278af9bfde4abf3cee3",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1501_1560.md": {
+    "mtime": 1797597086.569204,
+    "seen": 1797658643.755679,
+    "ast_hash": "f3cf202403061e95ba95c85e07364f65",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1561_1620.md": {
+    "mtime": 1797597087.6741688,
+    "seen": 1797658643.755679,
+    "ast_hash": "bfcf9b9172ade9fb1b37524ee7a9c3fd",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1621_1680.md": {
+    "mtime": 1797597088.7247486,
+    "seen": 1797658643.75568,
+    "ast_hash": "35fc24136b325df3649f5d318ed68001",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1681_1740.md": {
+    "mtime": 1797597089.5966258,
+    "seen": 1797658643.75568,
+    "ast_hash": "b81eb90e493fad52bd1ff3765707aaa2",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1741_1800.md": {
+    "mtime": 1797597090.3858538,
+    "seen": 1797658643.75568,
+    "ast_hash": "3d99fe1f62d77c3844748199f3dada91",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/cfpb_supervision_exam_manual/pages_1801_1812.md": {
+    "mtime": 1797597090.4670296,
+    "seen": 1797658643.75568,
+    "ast_hash": "8ce50c6fd2010c8d4bf688bc84de99ba",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/ffiec_bsa_ach.md": {
+    "mtime": 1797597962.3605227,
+    "seen": 1797658643.755681,
+    "ast_hash": "041ec0c3d61261ebf387de6328b2c7ab",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/ffiec_bsa_cdd.md": {
+    "mtime": 1797597961.936074,
+    "seen": 1797658643.755681,
+    "ast_hash": "37b218d0ddd12f34c7ab700f4da014f5",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/ffiec_bsa_cip.md": {
+    "mtime": 1797597961.5554044,
+    "seen": 1797658643.755681,
+    "ast_hash": "e7b510997eb38a9aed2a6980e800d39e",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/ffiec_bsa_ofac.md": {
+    "mtime": 1797597961.1729562,
+    "seen": 1797658643.755682,
+    "ast_hash": "ceb6ade8dd0c87860f0f4b5b17318eb7",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/ftc_dark_patterns_report.md": {
+    "mtime": 1797597964.2757387,
+    "seen": 1797658643.755682,
+    "ast_hash": "f7572b8e57d26eb87af4e9dd6d8c2939",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/ftc_dotcom_disclosures.md": {
+    "mtime": 1797597962.7658489,
+    "seen": 1797658643.755682,
+    "ast_hash": "33d1bdaee481860e2fb9386350690f50",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/interagency_third_party_risk_mgmt.md": {
+    "mtime": 1797597223.93657,
+    "seen": 1797658643.755682,
+    "ast_hash": "251ab27bfb11f5f81ee8f4b8ba437ef8",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/00_overview.md": {
+    "mtime": 1797625759.5723267,
+    "seen": 1797658643.7556832,
+    "ast_hash": "166ef021a510b76a0ed5f1e72cd66ac3",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/01_subpart_a_general.md": {
+    "mtime": 1797625759.5763123,
+    "seen": 1797658643.7556832,
+    "ast_hash": "299bdf72123cfb2d59d24b9aca7f4336",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/02_subpart_b_small_business_lending_data_collection.md": {
+    "mtime": 1797625759.5782764,
+    "seen": 1797658643.7556832,
+    "ast_hash": "456cae0d34432b3f9246ecdfd1525eb0",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/03_appendix_a_to_part_1002_federal_agencies_to_be_l.md": {
+    "mtime": 1797625759.5788317,
+    "seen": 1797658643.7556841,
+    "ast_hash": "2c9fb0bc6cc226d72a9774dd81dfc4d4",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/04_appendix_b_to_part_1002_model_application_forms.md": {
+    "mtime": 1797625759.5792308,
+    "seen": 1797658643.7556841,
+    "ast_hash": "cef152997f1fa04d9e7d5b7ba328234b",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/05_appendix_c_to_part_1002_sample_notification_form.md": {
+    "mtime": 1797625759.5808995,
+    "seen": 1797658643.7556841,
+    "ast_hash": "f533935df1c50c4254e81064d78fe1ba",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/06_appendix_d_to_part_1002_issuance_of_official_int.md": {
+    "mtime": 1797625759.5811455,
+    "seen": 1797658643.7556841,
+    "ast_hash": "8fa82748d2731e44236f697915fc9d33",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/07_appendix_e_to_part_1002_sample_form_for_collecti.md": {
+    "mtime": 1797625759.5813067,
+    "seen": 1797658643.755685,
+    "ast_hash": "85a0f907f53ffcce71d32cf49c903e5d",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/08_appendix_f_to_part_1002_tolerances_for_bona_fide.md": {
+    "mtime": 1797625759.5816042,
+    "seen": 1797658643.755685,
+    "ast_hash": "7419ff77d0dc678a027f3c7039fde370",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1002_reg_b_ecoa/09_supplement_i_to_part_1002_official_interpretatio.md": {
+    "mtime": 1797625759.5959365,
+    "seen": 1797658643.755685,
+    "ast_hash": "7aca4a5a6a8732d1d6ebb37429949d8c",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1005_reg_e_efta/00_overview.md": {
+    "mtime": 1797625757.2431498,
+    "seen": 1797658643.7556858,
+    "ast_hash": "289566ec4abdd3601b2f530114e291ad",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1005_reg_e_efta/01_subpart_a_general.md": {
+    "mtime": 1797625757.2514133,
+    "seen": 1797658643.7556858,
+    "ast_hash": "8113580d77b2e269ae8094e0c2d9239d",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1005_reg_e_efta/02_subpart_b_requirements_for_remittance_transfers.md": {
+    "mtime": 1797625757.253906,
+    "seen": 1797658643.7556858,
+    "ast_hash": "d80cd56073ec8579306ebddc00e01c7b",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1005_reg_e_efta/03_appendix_a_to_part_1005_model_disclosure_clauses.md": {
+    "mtime": 1797625757.2551196,
+    "seen": 1797658643.7556858,
+    "ast_hash": "483a2c2e36629f34fb83a61f5d1c3d0f",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1005_reg_e_efta/04_appendix_b_to_part_1005_reserved.md": {
+    "mtime": 1797625757.255253,
+    "seen": 1797658643.755687,
+    "ast_hash": "dd020a56cd4cd9a14593ed2668ed6320",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1005_reg_e_efta/05_appendix_c_to_part_1005_issuance_of_official_int.md": {
+    "mtime": 1797625757.2555559,
+    "seen": 1797658643.755687,
+    "ast_hash": "6a58c18d5d6a084dfb7b1c17e4749438",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1005_reg_e_efta/06_supplement_i_to_part_1005_official_interpretatio.md": {
+    "mtime": 1797625757.2782648,
+    "seen": 1797658643.755687,
+    "ast_hash": "78a9f5fd79a21cf8c1fd66145972df57",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1006_reg_f_fdcpa/00_overview.md": {
+    "mtime": 1797625772.948635,
+    "seen": 1797658643.755687,
+    "ast_hash": "6412378ea75229ed71e0db52073fa2a5",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1006_reg_f_fdcpa/01_subpart_a_general.md": {
+    "mtime": 1797625772.949456,
+    "seen": 1797658643.755688,
+    "ast_hash": "77a5610a62a5f84e35ff5be16cbf454c",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1006_reg_f_fdcpa/02_subpart_b_rules_for_fdcpa_debt_collectors.md": {
+    "mtime": 1797625772.9526777,
+    "seen": 1797658643.755688,
+    "ast_hash": "6afa40a4a26e940208bd7c8e9462af42",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1006_reg_f_fdcpa/03_subpart_c_reserved.md": {
+    "mtime": 1797625772.9528844,
+    "seen": 1797658643.755688,
+    "ast_hash": "7ab634acdcf7936d71af33c044d5503e",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1006_reg_f_fdcpa/04_subpart_d_miscellaneous.md": {
+    "mtime": 1797625772.9532518,
+    "seen": 1797658643.755689,
+    "ast_hash": "3b4c1ba9a336c7b0ffcac381ae83e962",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1006_reg_f_fdcpa/05_appendix_a_to_part_1006_procedures_for_state_app.md": {
+    "mtime": 1797625772.9541702,
+    "seen": 1797658643.755689,
+    "ast_hash": "9608a2cb69948fad8bed8df875171b6d",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1006_reg_f_fdcpa/06_appendix_b_to_part_1006_model_forms.md": {
+    "mtime": 1797625772.9543939,
+    "seen": 1797658643.755689,
+    "ast_hash": "cf24d32e1ae02ae750c15531398e2d0b",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1006_reg_f_fdcpa/07_appendix_c_to_part_1006_issuance_of_advisory_opi.md": {
+    "mtime": 1797625772.9546514,
+    "seen": 1797658643.755689,
+    "ast_hash": "05b34e8d497c3f06491c3d0b3ab788e1",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1006_reg_f_fdcpa/08_supplement_i_to_part_1006_official_interpretatio.md": {
+    "mtime": 1797625772.961034,
+    "seen": 1797658643.75569,
+    "ast_hash": "dac365aa42383a60ffe29628b4389a15",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1016_reg_p_glba_privacy/00_overview.md": {
+    "mtime": 1797625762.927135,
+    "seen": 1797658643.75569,
+    "ast_hash": "cbeeab47cbc2c5105921cfaf4eb1ba1a",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1016_reg_p_glba_privacy/01_subpart_a_privacy_and_opt_out_notices.md": {
+    "mtime": 1797625762.9295824,
+    "seen": 1797658643.75569,
+    "ast_hash": "6cddb2cc5dc3259385d8c0a32cae10ef",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1016_reg_p_glba_privacy/02_subpart_b_limits_on_disclosures.md": {
+    "mtime": 1797625762.9302495,
+    "seen": 1797658643.75569,
+    "ast_hash": "bc088fa080e4a4cfe523ee193ad27a52",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1016_reg_p_glba_privacy/03_subpart_c_exceptions.md": {
+    "mtime": 1797625762.9308145,
+    "seen": 1797658643.755691,
+    "ast_hash": "d10f78a35034165abeafb0b1912e43f4",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1016_reg_p_glba_privacy/04_subpart_d_relation_to_other_laws.md": {
+    "mtime": 1797625762.9310472,
+    "seen": 1797658643.755691,
+    "ast_hash": "f8965722f09ae4a5601bebc55de1a19c",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1016_reg_p_glba_privacy/05_appendix_to_part_1016_model_privacy_form.md": {
+    "mtime": 1797625762.932261,
+    "seen": 1797658643.755691,
+    "ast_hash": "cf780c17dcf52450234a8c331ecd30a8",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/00_overview.md": {
+    "mtime": 1797625764.6523852,
+    "seen": 1797658643.755692,
+    "ast_hash": "f9fcf37ecbc511e9f6cc67092d940310",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/01_subpart_a_general_provisions.md": {
+    "mtime": 1797625764.653192,
+    "seen": 1797658643.755692,
+    "ast_hash": "10c262b42efb84b1a6f2ab3844381e88",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/02_subpart_b_reserved.md": {
+    "mtime": 1797625764.6533825,
+    "seen": 1797658643.755692,
+    "ast_hash": "e9fb8073456390b62061b460a8d997e0",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/03_subpart_c_affiliate_marketing.md": {
+    "mtime": 1797625764.6559637,
+    "seen": 1797658643.755693,
+    "ast_hash": "598513110b76e6d7ba43fbad93d190a7",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/04_subpart_d_medical_information.md": {
+    "mtime": 1797625764.6570635,
+    "seen": 1797658643.755693,
+    "ast_hash": "9593d44cf556b0f8a575186d26ee059f",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/05_subpart_e_duties_of_furnishers_of_information.md": {
+    "mtime": 1797625764.6576967,
+    "seen": 1797658643.755693,
+    "ast_hash": "61373afc37fbe42a939e9027c97fb4bf",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/06_subpart_f_duties_of_users_regarding_obtaining_an.md": {
+    "mtime": 1797625764.6583564,
+    "seen": 1797658643.7556942,
+    "ast_hash": "f3a5704a3113aedb27232f225b92ff09",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/07_subpart_g_reserved.md": {
+    "mtime": 1797625764.658544,
+    "seen": 1797658643.7556942,
+    "ast_hash": "6a4c780526760d9533b1b40a80cb587c",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/08_subpart_h_duties_of_users_regarding_risk_based_p.md": {
+    "mtime": 1797625764.6612482,
+    "seen": 1797658643.7556942,
+    "ast_hash": "21c157311d5b0e7846d7b38779637e52",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/09_subpart_i_duties_of_users_of_consumer_reports_re.md": {
+    "mtime": 1797625764.661602,
+    "seen": 1797658643.7556942,
+    "ast_hash": "8e086f2a2395ad31c79042b777d31a6f",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/10_subparts_j_l_reserved.md": {
+    "mtime": 1797625764.6617315,
+    "seen": 1797658643.755695,
+    "ast_hash": "7f3e3a67ab6b856abefb180120dcb920",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/11_subpart_m_duties_of_consumer_reporting_agencies.md": {
+    "mtime": 1797625764.6619737,
+    "seen": 1797658643.755695,
+    "ast_hash": "16ef49835d66d1d1607288d6f57a9dbb",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/12_subpart_n_duties_of_consumer_reporting_agencies.md": {
+    "mtime": 1797625764.6635873,
+    "seen": 1797658643.755695,
+    "ast_hash": "b8308dce74084cd2e8d161eb90454e26",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/13_subpart_o_miscellaneous_duties_of_consumer_repor.md": {
+    "mtime": 1797625764.664552,
+    "seen": 1797658643.755695,
+    "ast_hash": "0974ef949ee49c3503535aa55ed8b1e7",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/14_appendix_a_to_part_1022_reserved.md": {
+    "mtime": 1797625764.6646957,
+    "seen": 1797658643.755696,
+    "ast_hash": "fed7b7f0db34b5c1b84fb74d98987501",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/15_appendix_b_to_part_1022_model_notices_of_furnish.md": {
+    "mtime": 1797625764.6649425,
+    "seen": 1797658643.755696,
+    "ast_hash": "a388fab6eeb5cd236c0df1ab813b9fc8",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/16_appendix_c_to_part_1022_model_forms_for_opt_out.md": {
+    "mtime": 1797625764.6655583,
+    "seen": 1797658643.755696,
+    "ast_hash": "f9bdc83c59a0072ed4e648f03c6abb95",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/17_appendix_d_to_part_1022_model_forms_for_firm_off.md": {
+    "mtime": 1797625764.665742,
+    "seen": 1797658643.755696,
+    "ast_hash": "d62d0c95c7dd8ff1513cde5975697389",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/18_appendix_e_to_part_1022_interagency_guidelines_c.md": {
+    "mtime": 1797625764.6662471,
+    "seen": 1797658643.755697,
+    "ast_hash": "7c251c5e500d66bb96b0ddf866ee2c92",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/19_appendixes_f_g_to_part_1022_reserved.md": {
+    "mtime": 1797625764.6663897,
+    "seen": 1797658643.755697,
+    "ast_hash": "dbdd45674ccc23ded36d561e16c60c08",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/20_appendix_h_to_part_1022_model_forms_for_risk_bas.md": {
+    "mtime": 1797625764.666784,
+    "seen": 1797658643.755697,
+    "ast_hash": "7d2fdea7b4f1f3bbfda05ae3564c72bf",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/21_appendix_i_to_part_1022_summary_of_consumer_iden.md": {
+    "mtime": 1797625764.6669612,
+    "seen": 1797658643.755698,
+    "ast_hash": "955e8002d4883e0797adff86582c4be3",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/22_appendix_j_to_part_1022_reserved.md": {
+    "mtime": 1797625764.6670887,
+    "seen": 1797658643.755698,
+    "ast_hash": "d99cf345da10047a01a69e3b07cd4ffd",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/23_appendix_k_to_part_1022_summary_of_consumer_righ.md": {
+    "mtime": 1797625764.6672664,
+    "seen": 1797658643.755698,
+    "ast_hash": "b4732133953641dea9718d4cba07ea16",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/24_appendix_l_to_part_1022_standardized_form_for_re.md": {
+    "mtime": 1797625764.6674051,
+    "seen": 1797658643.755698,
+    "ast_hash": "62d3dd7082ea3b1490d153aed66d300e",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/25_appendix_m_to_part_1022_notice_of_furnisher_resp.md": {
+    "mtime": 1797625764.6675575,
+    "seen": 1797658643.755699,
+    "ast_hash": "71136bdd3a0a1b022df4b736a91529e1",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/26_appendix_n_to_part_1022_notice_of_user_responsib.md": {
+    "mtime": 1797625764.6677196,
+    "seen": 1797658643.755699,
+    "ast_hash": "3fdd5f80e1445256776315af03ef5f18",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1022_reg_v_fcra/27_appendix_o_to_part_1022_reasonable_charges_for_c.md": {
+    "mtime": 1797625764.667952,
+    "seen": 1797658643.755699,
+    "ast_hash": "80aed5ef986665700b184017e5ad759e",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/00_overview.md": {
+    "mtime": 1797625758.6690075,
+    "seen": 1797658643.755699,
+    "ast_hash": "b6493ebddb85f661c5d207ffe156f44d",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/01_subpart_a_general.md": {
+    "mtime": 1797625758.6707687,
+    "seen": 1797658643.7556999,
+    "ast_hash": "cd514c49a6b5dfc8521784e19e1241cf",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/02_subpart_b_open_end_credit.md": {
+    "mtime": 1797625758.6766157,
+    "seen": 1797658643.7556999,
+    "ast_hash": "1be4cf38e73bfc814678a4bd36bf4a3c",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/03_subpart_c_closed_end_credit.md": {
+    "mtime": 1797625758.6808412,
+    "seen": 1797658643.7556999,
+    "ast_hash": "9db41736c0af32ba5389470a9c325181",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/04_subpart_d_miscellaneous.md": {
+    "mtime": 1797625758.6815932,
+    "seen": 1797658643.755701,
+    "ast_hash": "93e3df51e1a04dddf962c9d5fdecdea2",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/05_subpart_e_special_rules_for_certain_home_mortgag.md": {
+    "mtime": 1797625758.697965,
+    "seen": 1797658643.755701,
+    "ast_hash": "3dca066419f48c804c58477525a6ed3e",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/06_subpart_f_special_rules_for_private_education_lo.md": {
+    "mtime": 1797625758.6992881,
+    "seen": 1797658643.755701,
+    "ast_hash": "45840e07962350de5d8da0b4a0dfac20",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/07_subpart_g_special_rules_applicable_to_credit_car.md": {
+    "mtime": 1797625758.7043438,
+    "seen": 1797658643.755701,
+    "ast_hash": "eacf3509ccef669ec5437edb8f4fb26f",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/08_appendix_a_to_part_1026_effect_on_state_laws.md": {
+    "mtime": 1797625758.7049325,
+    "seen": 1797658643.755702,
+    "ast_hash": "da5861e5679d1fecddd235fba69b14d9",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/09_appendix_b_to_part_1026_state_exemptions.md": {
+    "mtime": 1797625758.7054377,
+    "seen": 1797658643.755702,
+    "ast_hash": "a6b3e22280cf104badec8ecdfce1bce3",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/10_appendix_c_to_part_1026_issuance_of_official_int.md": {
+    "mtime": 1797625758.7056108,
+    "seen": 1797658643.755702,
+    "ast_hash": "1704d848965ae8871736b7c276bd09f0",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/11_appendix_d_to_part_1026_multiple_advance_constru.md": {
+    "mtime": 1797625758.705925,
+    "seen": 1797658643.755703,
+    "ast_hash": "ac2baa5df3a84ad8cf9aafc6ee9f5c0f",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/12_appendix_e_to_part_1026_rules_for_card_issuers_t.md": {
+    "mtime": 1797625758.706223,
+    "seen": 1797658643.755703,
+    "ast_hash": "c5ed40476f1897d531f85ddb289bbf2b",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/13_appendix_f_to_part_1026_optional_annual_percenta.md": {
+    "mtime": 1797625758.706606,
+    "seen": 1797658643.755703,
+    "ast_hash": "d74233c4034171031445b079ef3d65ca",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/14_appendix_g_to_part_1026_open_end_model_forms_and.md": {
+    "mtime": 1797625758.7081153,
+    "seen": 1797658643.755703,
+    "ast_hash": "1921a902bf874af64aca8113a8a57b6a",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/15_appendix_h_to_part_1026_closed_end_model_forms_a.md": {
+    "mtime": 1797625758.70971,
+    "seen": 1797658643.7557042,
+    "ast_hash": "531a8e4e3374c6b1ffbc6d4587d6a5d2",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/16_appendix_i_to_part_1026_reserved.md": {
+    "mtime": 1797625758.7098398,
+    "seen": 1797658643.7557042,
+    "ast_hash": "1218cef04c949ead1425464a06b20b76",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/17_appendix_j_to_part_1026_annual_percentage_rate_c.md": {
+    "mtime": 1797625758.7102587,
+    "seen": 1797658643.7557042,
+    "ast_hash": "2f64f3b14998ef65f2d606135e8ea65f",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/18_appendix_k_to_part_1026_total_annual_loan_cost_r.md": {
+    "mtime": 1797625758.7110379,
+    "seen": 1797658643.755705,
+    "ast_hash": "25c3877bdde27a7a40f3a681908adaba",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/19_appendix_l_to_part_1026_assumed_loan_periods_for.md": {
+    "mtime": 1797625758.7112815,
+    "seen": 1797658643.755705,
+    "ast_hash": "7b88d64c9a97f1f81923a72d8e11a884",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/20_appendix_m1_to_part_1026_repayment_disclosures.md": {
+    "mtime": 1797625758.7120717,
+    "seen": 1797658643.755705,
+    "ast_hash": "a4589656fe2fb86b601ab31c84a66dca",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/21_appendix_m2_to_part_1026_sample_calculations_of.md": {
+    "mtime": 1797625758.7124574,
+    "seen": 1797658643.755705,
+    "ast_hash": "73c8f495799db865262cbbf91b847290",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/22_appendix_n_to_part_1026_higher_priced_mortgage_l.md": {
+    "mtime": 1797625758.712755,
+    "seen": 1797658643.755706,
+    "ast_hash": "23d360f12363918a9836763e6060c74d",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/23_appendix_o_to_part_1026_illustrative_written_sou.md": {
+    "mtime": 1797625758.7129202,
+    "seen": 1797658643.755706,
+    "ast_hash": "d5033a1ad0d534a2b7187901a317e261",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/24_appendix_p_to_part_1026_reserved.md": {
+    "mtime": 1797625758.7130318,
+    "seen": 1797658643.755706,
+    "ast_hash": "4bedaca96ef2bb9df3ea3ca29683ec20",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1026_reg_z_tila/25_supplement_i_to_part_1026_official_interpretatio.md": {
+    "mtime": 1797625758.8289902,
+    "seen": 1797658643.755706,
+    "ast_hash": "7d04ccebab21e95607ef29676749cc7f",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1030_reg_dd_tisa/00_overview.md": {
+    "mtime": 1797625767.9357727,
+    "seen": 1797658643.7557068,
+    "ast_hash": "54dc96f74ed35e6348495c10f7e34302",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1030_reg_dd_tisa/01_appendix_a_to_part_1030_annual_percentage_yield.md": {
+    "mtime": 1797625767.9370477,
+    "seen": 1797658643.7557068,
+    "ast_hash": "43890f263905cc0b0f03288c2d1348bb",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1030_reg_dd_tisa/02_appendix_b_to_part_1030_model_clauses_and_sample.md": {
+    "mtime": 1797625767.9377089,
+    "seen": 1797658643.7557068,
+    "ast_hash": "9addfa5f51c220ed47de2b1c2bebc512",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1030_reg_dd_tisa/03_appendix_c_to_part_1030_effect_on_state_laws.md": {
+    "mtime": 1797625767.9381585,
+    "seen": 1797658643.7557068,
+    "ast_hash": "8c636858ca9220cf83c833332a760ff7",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1030_reg_dd_tisa/04_appendix_d_to_part_1030_issuance_of_official_int.md": {
+    "mtime": 1797625767.938344,
+    "seen": 1797658643.755708,
+    "ast_hash": "01338af8e07705fd2f6af02ba6ad3412",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_1030_reg_dd_tisa/05_supplement_i_to_part_1030_official_interpretatio.md": {
+    "mtime": 1797625767.94236,
+    "seen": 1797658643.755708,
+    "ast_hash": "175623f21dc3e1081554dee5a4ffe366",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/00_overview.md": {
+    "mtime": 1797625778.1669042,
+    "seen": 1797658643.755708,
+    "ast_hash": "5937abaae85afbe76e645c1d579b0ce8",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/01_subpart_a_general.md": {
+    "mtime": 1797625778.1687675,
+    "seen": 1797658643.755708,
+    "ast_hash": "3983805b40dd7a06b3f4764d36a5d302",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/02_subpart_b_availability_of_funds_and_disclosure_o.md": {
+    "mtime": 1797625778.1713135,
+    "seen": 1797658643.755709,
+    "ast_hash": "7e12c7effd0854977f47f318210057bd",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/03_subpart_c_collection_of_checks.md": {
+    "mtime": 1797625778.173474,
+    "seen": 1797658643.755709,
+    "ast_hash": "f2d84cb50ef30b197cb9fcf919f97975",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/04_subpart_d_substitute_checks.md": {
+    "mtime": 1797625778.175019,
+    "seen": 1797658643.755709,
+    "ast_hash": "59f0c9390cb12043ea2722cbf20b6f07",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/05_appendix_a_to_part_229_routing_number_guide_to_n.md": {
+    "mtime": 1797625778.1753974,
+    "seen": 1797658643.75571,
+    "ast_hash": "ba5d30dfbeee8d78538e7b0a9334b64a",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/06_appendix_b_to_part_229_reserved.md": {
+    "mtime": 1797625778.1757143,
+    "seen": 1797658643.75571,
+    "ast_hash": "909309f80cfbe852c3451eaf14b55a0a",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/07_appendix_c_to_part_229_model_availability_policy.md": {
+    "mtime": 1797625778.1777124,
+    "seen": 1797658643.75571,
+    "ast_hash": "99ebf7741d3cad9c79c7d957b5da385e",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/08_appendix_d_to_part_229_reserved.md": {
+    "mtime": 1797625778.1778796,
+    "seen": 1797658643.75571,
+    "ast_hash": "68ff7e6739a563a642021dbcdad3ce22",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/09_appendix_e_to_part_229_commentary.md": {
+    "mtime": 1797625778.193242,
+    "seen": 1797658643.755711,
+    "ast_hash": "35f1a1932fd01a7d2f345f69d8287edb",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_229_reg_cc_funds_avail/10_appendix_f_to_part_229_official_board_interpreta.md": {
+    "mtime": 1797625778.195923,
+    "seen": 1797658643.755711,
+    "ast_hash": "857ae729914306e991b2262b86a0cddc",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_328_fdic_signage_advertising/00_overview.md": {
+    "mtime": 1797636235.4881978,
+    "seen": 1797658643.755711,
+    "ast_hash": "0de161dc65fe2108b67624abe636771a",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_328_fdic_signage_advertising/01_subpart_a_fdic_official_signs_and_advertisement.md": {
+    "mtime": 1797636235.4899528,
+    "seen": 1797658643.755711,
+    "ast_hash": "8b93177e8eb862aa1eca930d2fb8eedb",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_328_fdic_signage_advertising/02_subpart_b_false_advertising_misrepresentation_of.md": {
+    "mtime": 1797636235.491421,
+    "seen": 1797658643.755712,
+    "ast_hash": "bf155f3dd3f4effac6a2ed09222f2cc1",
+    "semantic_hash": ""
+  },
+  "corpus/primary/12_cfr_330_fdic_deposit_insurance/part_330.md": {
+    "mtime": 1797625778.833632,
+    "seen": 1797658643.755712,
+    "ast_hash": "74d41269bb1887f2dae6cbac5ee4c793",
+    "semantic_hash": ""
+  },
+  "corpus/primary/15_usc_esign/15_usc_7001.md": {
+    "mtime": 1797637280.272322,
+    "seen": 1797658643.755712,
+    "ast_hash": "c134451078231b2c3a53e44be09eabca",
+    "semantic_hash": ""
+  },
+  "corpus/primary/15_usc_fcra/15_usc_1681a.md": {
+    "mtime": 1797637279.4471476,
+    "seen": 1797658643.755712,
+    "ast_hash": "5e8e54c4ab6122be33082927a55a012d",
+    "semantic_hash": ""
+  },
+  "corpus/primary/15_usc_fcra/15_usc_1681b.md": {
+    "mtime": 1797637279.6772285,
+    "seen": 1797658643.755713,
+    "ast_hash": "335cb5ac37daf2f2f69b076b1cc05662",
+    "semantic_hash": ""
+  },
+  "corpus/primary/15_usc_fcra/15_usc_1681g.md": {
+    "mtime": 1797637279.89969,
+    "seen": 1797658643.755713,
+    "ast_hash": "22a9a39f09e43d886adf0505433ce317",
+    "semantic_hash": ""
+  },
+  "corpus/primary/15_usc_fcra/15_usc_1681m.md": {
+    "mtime": 1797637280.0846705,
+    "seen": 1797658643.755713,
+    "ast_hash": "f732d22d352354555abebe7c709fef08",
+    "semantic_hash": ""
+  },
+  "corpus/primary/16_cfr_314_ftc_safeguards/part_314.md": {
+    "mtime": 1797625779.206392,
+    "seen": 1797658643.755714,
+    "ast_hash": "2aaf12fd88c06a1ef191fa6893c461e8",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/00_overview.md": {
+    "mtime": 1797625783.2207334,
+    "seen": 1797658643.755714,
+    "ast_hash": "f36fe9292cc70c68ed3291929a473cb9",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/01_subpart_a_general_definitions.md": {
+    "mtime": 1797625783.2230022,
+    "seen": 1797658643.755714,
+    "ast_hash": "ff724e4f56ed904c0f1b9d7cb4652b18",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/02_subpart_b_programs.md": {
+    "mtime": 1797625783.223908,
+    "seen": 1797658643.755714,
+    "ast_hash": "85440fc71d2e2a80e90380f8b1faf8c6",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/03_subpart_c_reports_required_to_be_made.md": {
+    "mtime": 1797625783.228302,
+    "seen": 1797658643.7557151,
+    "ast_hash": "03027cc4c779f5932a9f65fb5557c6e5",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/04_subpart_d_records_required_to_be_maintained.md": {
+    "mtime": 1797625783.2296307,
+    "seen": 1797658643.7557151,
+    "ast_hash": "c7db63727d6320e854c0530abf519cc0",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/05_subpart_e_special_information_sharing_procedures.md": {
+    "mtime": 1797625783.2307959,
+    "seen": 1797658643.7557151,
+    "ast_hash": "75ade3c0ae5b08c79796554307dd43fa",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/06_subpart_f_special_standards_of_diligence_prohibi.md": {
+    "mtime": 1797625783.2341576,
+    "seen": 1797658643.7557151,
+    "ast_hash": "b415c24f7ab49963a6bdbb07627d6029",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/07_subpart_g_administrative_rulings.md": {
+    "mtime": 1797625783.2347045,
+    "seen": 1797658643.755716,
+    "ast_hash": "5b44bd46b074f413ea9ef35730a06f20",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/08_subpart_h_enforcement_penalties_and_forfeiture.md": {
+    "mtime": 1797625783.2353709,
+    "seen": 1797658643.755716,
+    "ast_hash": "0adc35be4c4e5cd81ea27a162b361a8f",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/09_subpart_i_summons.md": {
+    "mtime": 1797625783.2359965,
+    "seen": 1797658643.755719,
+    "ast_hash": "69b6e5449f83e70584196edce828c3d2",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1010_bsa_general/10_subpart_j_miscellaneous.md": {
+    "mtime": 1797625783.2378185,
+    "seen": 1797658643.755719,
+    "ast_hash": "7d6d501a3d4223b86326609470f3d3e8",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1020_bsa_banks_cip/00_overview.md": {
+    "mtime": 1797625784.506552,
+    "seen": 1797658643.755719,
+    "ast_hash": "2d5456c84f3f3e51a98c3d32dd69b625",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1020_bsa_banks_cip/01_subpart_a_definitions.md": {
+    "mtime": 1797625784.5068874,
+    "seen": 1797658643.75572,
+    "ast_hash": "17a034eb10b5c805ec1b00a03ecafffa",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1020_bsa_banks_cip/02_subpart_b_programs.md": {
+    "mtime": 1797625784.5077884,
+    "seen": 1797658643.75572,
+    "ast_hash": "3426b2e55b9321bab91b93d5c34db115",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1020_bsa_banks_cip/03_subpart_c_reports_required_to_be_made_by_banks.md": {
+    "mtime": 1797625784.5092196,
+    "seen": 1797658643.75572,
+    "ast_hash": "1304bea39d85a83fa3178d87a09be5b1",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1020_bsa_banks_cip/04_subpart_d_records_required_to_be_maintained_by_b.md": {
+    "mtime": 1797625784.5101428,
+    "seen": 1797658643.75572,
+    "ast_hash": "824ca8284bdb862c8800526ad93d769c",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1020_bsa_banks_cip/05_subpart_e_special_information_sharing_procedures.md": {
+    "mtime": 1797625784.5103374,
+    "seen": 1797658643.7557209,
+    "ast_hash": "ffe0a8feb5439d1a6c946dcdc1eec59d",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1020_bsa_banks_cip/06_subpart_f_special_standards_of_diligence_prohibi.md": {
+    "mtime": 1797625784.5105295,
+    "seen": 1797658643.7557209,
+    "ast_hash": "6b572881baedaed40b08302f43f87666",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1022_bsa_msb/00_overview.md": {
+    "mtime": 1797625789.4465222,
+    "seen": 1797658643.7557209,
+    "ast_hash": "3793d9eff6745f41182f0ed34318cc3e",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1022_bsa_msb/01_subpart_a_definitions.md": {
+    "mtime": 1797625789.4467518,
+    "seen": 1797658643.755722,
+    "ast_hash": "e77004681b240dff92c4e12ccd175226",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1022_bsa_msb/02_subpart_b_programs.md": {
+    "mtime": 1797625789.447177,
+    "seen": 1797658643.755722,
+    "ast_hash": "c6988014f261ca04e7b04a0ef4121541",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1022_bsa_msb/03_subpart_c_reports_required_to_be_made_by_money_s.md": {
+    "mtime": 1797625789.4486287,
+    "seen": 1797658643.755722,
+    "ast_hash": "0befe2664b6cbae82a9a182301284940",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1022_bsa_msb/04_subpart_d_records_required_to_be_maintained_by_m.md": {
+    "mtime": 1797625789.4490838,
+    "seen": 1797658643.755722,
+    "ast_hash": "8d5e467b196f8b5a97259b58018205db",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1022_bsa_msb/05_subpart_e_special_information_sharing_procedures.md": {
+    "mtime": 1797625789.4493997,
+    "seen": 1797658643.755723,
+    "ast_hash": "bc7c8957405926bb42e74e3858582ace",
+    "semantic_hash": ""
+  },
+  "corpus/primary/31_cfr_1022_bsa_msb/06_subpart_f_special_standards_of_diligence_prohibi.md": {
+    "mtime": 1797625789.4496067,
+    "seen": 1797658643.755723,
+    "ast_hash": "b7e6aad12ed8ad7543bd6121e0094efc",
+    "semantic_hash": ""
+  },
+  "draft_reg_e_wallet_claim.md": {
+    "mtime": 1797612151.529935,
+    "seen": 1797658643.755723,
+    "ast_hash": "241cb78eaca714351a2cb56857ad9cef",
+    "semantic_hash": ""
+  },
+  "drafts/landing_page_fdic_regdd.md": {
+    "mtime": 1797641949.083553,
+    "seen": 1797658643.755723,
+    "ast_hash": "4d7e50d5bb5234f2146720981fb4bd1e",
+    "semantic_hash": ""
+  },
+  "drafts/paycheck-advance-reg-memo.md": {
+    "mtime": 1797618941.6715724,
+    "seen": 1797658643.755724,
+    "ast_hash": "d17472ac52bc4cbd4cd9c61181719de6",
+    "semantic_hash": ""
+  },
+  "evals/fintech_bench.yaml": {
+    "mtime": 1797657922.6583016,
+    "seen": 1797658643.755724,
+    "ast_hash": "0b5bffd1aabd0332ff191719fb351d9f",
+    "semantic_hash": ""
+  },
+  "intake/README.md": {
+    "mtime": 1797595867.7002244,
+    "seen": 1797658643.755724,
+    "ast_hash": "d98ff5dc6ed6461d28176fa9edbb3a16",
+    "semantic_hash": ""
+  },
+  "work/audit/chunk_4539.txt": {
+    "mtime": 1797641288.0106547,
+    "seen": 1797658643.755724,
+    "ast_hash": "23a03887db8fbe19f8b143bcbe5320e4",
+    "semantic_hash": ""
+  },
+  "work/audit/chunk_4564.txt": {
+    "mtime": 1797641288.1406157,
+    "seen": 1797658643.7557251,
+    "ast_hash": "639e8e025b0224ccb09f486345f17d88",
+    "semantic_hash": ""
+  },
+  "work/audit/chunk_4565.txt": {
+    "mtime": 1797641288.2578297,
+    "seen": 1797658643.7557251,
+    "ast_hash": "10ecfdf70e69fd37352fb39f9c5f1f3a",
+    "semantic_hash": ""
+  },
+  "work/audit/chunk_4566.txt": {
+    "mtime": 1797641288.390532,
+    "seen": 1797658643.7557251,
+    "ast_hash": "8575f5205aaba9d279d16ed7b264f5a4",
+    "semantic_hash": ""
+  },
+  "work/audit/chunk_4567.txt": {
+    "mtime": 1797641288.5162942,
+    "seen": 1797658643.7557251,
+    "ast_hash": "0cd511e1cbc81bee80626e8112d8836c",
+    "semantic_hash": ""
+  },
+  "work/audit/chunk_4568.txt": {
+    "mtime": 1797641288.644314,
+    "seen": 1797658643.755726,
+    "ast_hash": "a0d21b1fb96196c6093f9cb6530e9322",
+    "semantic_hash": ""
+  },
+  "work/audit/chunk_4569.txt": {
+    "mtime": 1797641288.7702198,
+    "seen": 1797658643.755726,
+    "ast_hash": "452d9b3bd5a2d7c793c2df3185edc298",
+    "semantic_hash": ""
+  },
+  "work/audit/chunk_4570.txt": {
+    "mtime": 1797641288.8897448,
+    "seen": 1797658643.755726,
+    "ast_hash": "3b2214ed77d3af4a6e79f17b4a4a5438",
+    "semantic_hash": ""
+  },
+  "work/audit/full_4445.txt": {
+    "mtime": 1797641287.2532778,
+    "seen": 1797658643.755727,
+    "ast_hash": "addf647211fcd57a4b707c20b424d178",
+    "semantic_hash": ""
+  },
+  "work/audit/full_4446.txt": {
+    "mtime": 1797641287.3769128,
+    "seen": 1797658643.755727,
+    "ast_hash": "4ac819cf51699b31be2344983e498c6b",
+    "semantic_hash": ""
+  },
+  "work/audit/full_4450.txt": {
+    "mtime": 1797641287.5011885,
+    "seen": 1797658643.755727,
+    "ast_hash": "ba5ff9d2b22e8701b5eb425e3a4e44a3",
+    "semantic_hash": ""
+  },
+  "work/audit/full_4452.txt": {
+    "mtime": 1797641287.6215959,
+    "seen": 1797658643.755727,
+    "ast_hash": "79dc11429d23c32f3d68c982c78e4d0e",
+    "semantic_hash": ""
+  },
+  "work/audit/full_4459.txt": {
+    "mtime": 1797641287.7514317,
+    "seen": 1797658643.7557278,
+    "ast_hash": "44e50e72428e8033ed41b21e41c9885c",
+    "semantic_hash": ""
+  },
+  "work/audit/full_4462.txt": {
+    "mtime": 1797641287.8789017,
+    "seen": 1797658643.7557278,
+    "ast_hash": "033a9d7e31dee3896328570074107a04",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5240.txt": {
+    "mtime": 1797641285.7803822,
+    "seen": 1797658643.7557278,
+    "ast_hash": "8b74b712c58f56276314b7e4f0d11de5",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5241.txt": {
+    "mtime": 1797641285.8848712,
+    "seen": 1797658643.7557278,
+    "ast_hash": "36be7b510225e7047c86449a0197b1b2",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5247.txt": {
+    "mtime": 1797641286.013373,
+    "seen": 1797658643.755729,
+    "ast_hash": "f3443d7826858b4b9b25ce167472ff72",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5248.txt": {
+    "mtime": 1797641286.1164384,
+    "seen": 1797658643.755729,
+    "ast_hash": "da63588b4267f2d981ed6d5e71ffe387",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5250.txt": {
+    "mtime": 1797641286.2288215,
+    "seen": 1797658643.755729,
+    "ast_hash": "2f5c97009844460e8b5a79e5c403dcab",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5255.txt": {
+    "mtime": 1797641286.3385944,
+    "seen": 1797658643.755729,
+    "ast_hash": "d1e66c15c9fd113329fc4b1078004959",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5258.txt": {
+    "mtime": 1797641286.4436712,
+    "seen": 1797658643.75573,
+    "ast_hash": "dac4e2a8a1b9a7ee0bc0878b8158407a",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5259.txt": {
+    "mtime": 1797641286.5585806,
+    "seen": 1797658643.75573,
+    "ast_hash": "d51c0d36f40ee3af09a0de4c1a4c6f15",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5266.txt": {
+    "mtime": 1797641286.6668801,
+    "seen": 1797658643.75573,
+    "ast_hash": "d6d1e60c305463cf3b3b7c124cf51ae6",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5279.txt": {
+    "mtime": 1797641286.7772932,
+    "seen": 1797658643.75573,
+    "ast_hash": "d13dd50bf7d5b03e4c0573b417e72e98",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5281.txt": {
+    "mtime": 1797641286.899155,
+    "seen": 1797658643.7557309,
+    "ast_hash": "c5059f0cca8ee6cdf316cb5c9e3657a7",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5288.txt": {
+    "mtime": 1797641287.0089676,
+    "seen": 1797658643.7557309,
+    "ast_hash": "2fb8db424cfc9e8cb9385a054dc10696",
+    "semantic_hash": ""
+  },
+  "work/audit/full_5295.txt": {
+    "mtime": 1797641287.1249475,
+    "seen": 1797658643.7557309,
+    "ast_hash": "97cf2e3524cc6b615f3d60fc69a0893a",
+    "semantic_hash": ""
+  },
+  "work/inline/paycheck-advance-tila-20261218/FROZEN_BASELINE.md": {
+    "mtime": 1797617272.2547421,
+    "seen": 1797658643.7557309,
+    "ast_hash": "227b0b099f0fa35df03ffbbe0a260adf",
+    "semantic_hash": ""
+  },
+  "work/inline/paycheck-advance-tila-20261218/review/examiner-redteam.md": {
+    "mtime": 1797618309.8552055,
+    "seen": 1797658643.755732,
+    "ast_hash": "c56cca63c3cd921e29fc0cb2ae135118",
+    "semantic_hash": ""
+  },
+  "work/inline/paycheck-advance-tila-20261218/scouts/lending-reg-z.md": {
+    "mtime": 1797617882.693323,
+    "seen": 1797658643.755732,
+    "ast_hash": "dfaa350ac8c8861c3bb5a9c0d51d7761",
+    "semantic_hash": ""
+  },
+  "work/inline/paycheck-advance-tila-20261218/scouts/payments-reg-e.md": {
+    "mtime": 1797617671.0098016,
+    "seen": 1797658643.755732,
+    "ast_hash": "ad918feda36be5fd4bb6488da2c7451c",
+    "semantic_hash": ""
+  },
+  "work/inline/paycheck-advance-tila-20261218/scouts/udaap-disclosures.md": {
+    "mtime": 1797617451.464293,
+    "seen": 1797658643.755732,
+    "ast_hash": "4e7fc15258a0a4e472e123de2b4e6bf9",
+    "semantic_hash": ""
+  },
+  "work/inline/reg-e-pos-unauthorized-addenda.md": {
+    "mtime": 1797624508.171158,
+    "seen": 1797658643.755733,
+    "ast_hash": "de6b5bec1e4138fb4c17e0e2f6477595",
+    "semantic_hash": ""
+  },
+  "work/inline/reg-e-pos-unauthorized-draft.md": {
+    "mtime": 1797624737.3815155,
+    "seen": 1797658643.755733,
+    "ast_hash": "6a79340a36764bd721bd671c314abf16",
+    "semantic_hash": ""
+  },
+  "work/inline_query.md": {
+    "mtime": 1797617272.2499492,
+    "seen": 1797658643.755733,
+    "ast_hash": "3a089339d1bf46edd067a5fda42229ac",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/_raw_pdfs/ffiec_bsa_ach.pdf": {
+    "mtime": 1797597890.1456864,
+    "seen": 1797658643.755734,
+    "ast_hash": "2bfa0675e66e466595a37f69e0adf084",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/_raw_pdfs/ffiec_bsa_cdd.pdf": {
+    "mtime": 1797597837.678926,
+    "seen": 1797658643.755734,
+    "ast_hash": "65faa2fc99a9f13ee74a43deeb4158f4",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/_raw_pdfs/ffiec_bsa_cip.pdf": {
+    "mtime": 1797597820.41389,
+    "seen": 1797658643.755734,
+    "ast_hash": "7720ed71a2887931edd3df36bf2c52b2",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/_raw_pdfs/ffiec_bsa_ofac.pdf": {
+    "mtime": 1797597857.0306046,
+    "seen": 1797658643.755734,
+    "ast_hash": "afa3a869d3468a5517df5fb19dd55ebc",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/_raw_pdfs/ftc_dark_patterns_report.pdf": {
+    "mtime": 1797597788.4638422,
+    "seen": 1797658643.7557352,
+    "ast_hash": "7311ccbdc88361918312e895da899220",
+    "semantic_hash": ""
+  },
+  "corpus/exam_manuals/_raw_pdfs/ftc_dotcom_disclosures.pdf": {
+    "mtime": 1797597667.0038033,
+    "seen": 1797658643.7557352,
+    "ast_hash": "4a2417636619827c3af53a3a583b8902",
+    "semantic_hash": ""
+  }
+}

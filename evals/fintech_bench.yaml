@@ -1,0 +1,86 @@
+# FinTech Regulatory & Product Counseling Eval Suite (RegTest)
+# Suites:
+#   - core: 6 multi-statute stress tests across the loaded corpus
+#   - regression: 2 baseline A/A+ questions to catch regressions after SKILL.md updates
+
+questions:
+  - id: fdic_328_reg_dd_mmf
+    suite: core
+    domains: ["12 CFR Part 328", "12 CFR Part 1030 (Reg DD)", "UDAAP", "E-SIGN"]
+    prompt: >-
+      Our FinTech app offers a consumer checking account through a sponsor bank
+      and wants to run a landing page that says "FDIC-Insured up to $250,000 —
+      Zero Fees, 4.50% APY" with the FDIC logo in our header, while also letting
+      users sweep idle cash into a money-market fund in the same app. What can we
+      say, what disclosures are required, and what will get us flagged under FDIC
+      Part 328 and Reg DD?
+
+  - id: reg_z_bnpl_pay_in_4
+    suite: core
+    domains: ["12 CFR Part 1026 (Reg Z)", "12 CFR Part 1005 (Reg E)", "Rule Currency"]
+    prompt: >-
+      We're launching a 0% interest "Pay-in-4" installment product repaid via
+      debit card over 6 weeks, with a $5 late fee and an optional $3
+      instant-funding fee. Does Reg Z treat us as a credit card issuer or require
+      TILA disclosures, and how do consumer disputes work between Reg Z and Reg E?
+
+  - id: reg_cc_mobile_rdc_hold
+    suite: core
+    domains: ["12 CFR Part 229 (Reg CC)"]
+    prompt: >-
+      A customer who opened a savings account at our sponsor bank 6 months ago
+      just opened a new checking account in our app and deposited a $6,500
+      cashier's check via mobile remote deposit capture on a Friday at 6:00 PM
+      ET. Can we apply a Reg CC "new account" hold, when must the funds be made
+      available, and what hold notice must we send?
+
+  - id: bsa_aml_tprm_baas
+    suite: core
+    domains: ["31 CFR Part 1020 (BSA/AML)", "FFIEC BSA/AML", "Interagency TPRM"]
+    prompt: >-
+      In our BaaS checking program, our FinTech handles onboarding, KYC/CIP
+      collection, and transaction monitoring, while our sponsor bank holds the
+      charter. Can the sponsor bank legally rely on our CIP, who has to file SARs
+      if we detect structuring, and what can we tell the sponsor bank or our
+      customer if we freeze the account?
+
+  - id: reg_p_fcra_data_sharing
+    suite: core
+    domains: ["12 CFR Part 1016 (Reg P)", "15 U.S.C. 1681a/1681m (FCRA)", "12 CFR Part 1022 (Reg V)"]
+    prompt: >-
+      We want to share our checking customers' transaction history and balances
+      with (1) an affiliated lending entity to pre-screen them for personal
+      loans, and (2) an unaffiliated insurance partner for targeted offers. What
+      notices and opt-outs do Reg P and FCRA/Reg V require before we turn this on?
+
+  - id: reg_f_digital_collections
+    suite: core
+    domains: ["12 CFR Part 1006 (Reg F / FDCPA)", "15 U.S.C. 7001 (E-SIGN)"]
+    prompt: >-
+      Our FinTech services personal loans originated by our sponsor bank and
+      wants to use automated SMS, email, and phone calls to collect on accounts
+      that are 30 days past due. Does Reg F (FDCPA) apply to us, how often can we
+      call or text, and what do we have to do to deliver a valid validation
+      notice electronically?
+
+  - id: reg_e_new_account_error_resolution
+    suite: regression
+    domains: ["12 CFR Part 1005 (Reg E)"]
+    prompt: >-
+      A consumer opens a new checking account through our FinTech app (sponsored
+      by our partner bank) with a first deposit on May 1. On May 15, the consumer
+      calls our support line to report an unauthorized $400 debit card
+      transaction that posted after the first deposit. We ask them for written
+      confirmation. What are our exact error-resolution deadlines, when can we
+      withhold provisional credit if they don't send written confirmation, and
+      what disclosures or operational checks apply?
+
+  - id: reg_b_fcra_ai_adverse_action
+    suite: regression
+    domains: ["12 CFR Part 1002 (Reg B)", "15 U.S.C. 1681m/1681g (FCRA)", "15 U.S.C. 7001 (E-SIGN)"]
+    prompt: >-
+      We use an AI underwriting model to deny a consumer's personal loan
+      application based on cash-flow data and a consumer credit report. Can our
+      adverse action notice just say "failed internal underwriting criteria" or
+      "insufficient cash flow," how many days do we have to send it, and what
+      else must it include?

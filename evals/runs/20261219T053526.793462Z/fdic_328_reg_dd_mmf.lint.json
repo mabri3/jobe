@@ -1,0 +1,11 @@
+{
+  "target": "/Users/bharris/Programs/RegTest/evals/runs/20261219T053526.793462Z/fdic_328_reg_dd_mmf_draft.md",
+  "mode": "general",
+  "corpus_files_loaded": 177,
+  "indexed_cfr_sections": 411,
+  "verified_citations_count": 47,
+  "unverified_citations": [],
+  "placeholders": [],
+  "missing_sections": [],
+  "status": "PASS"
+}

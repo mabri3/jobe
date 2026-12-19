@@ -1,0 +1,15 @@
+=== corpus/primary/12_cfr_1030_reg_dd_tisa/05_supplement_i_to_part_1030_official_interpretatio.md:617-628 | Section 1030.8—Advertising ===
+
+1. *Tiered-rate accounts.* An advertisement for a tiered-rate account that states an annual percentage yield must also state the annual percentage yield for each tier, along with corresponding minimum balance requirements. Any interest rates stated must appear in conjunction with the applicable annual percentage yields for each tier.
+
+2. *Stepped-rate accounts.* An advertisement that states an interest rate for a stepped-rate account must state all the interest rates and the time period that each rate is in effect.
+
+3. *Representative examples.* An advertisement that states an annual percentage yield for a given type of account (such as a time account for a specified term) need not state the annual percentage yield applicable to other time accounts offered by the institution or indicate that other maturity terms are available. In an advertisement stating that rates for an account may vary depending on the amount of the initial deposit or the term of a time account, institutions need not list each balance level and term offered. Instead, the advertisement may:
+
+i. Provide a representative example of the annual percentage yields offered, clearly described as such. For example, if an institution offers a $25 bonus on all time accounts and the annual percentage yield will vary depending on the term selected, the institution may provide a disclosure of the annual percentage yield as follows: “For example, our 6-month certificate of deposit currently pays a 3.15% annual percentage yield.”
+
+ii. Indicate that various rates are available, such as by stating short-term and longer-term maturities along with the applicable annual percentage yields: “We offer certificates of deposit with annual percentage yields that depend on the maturity you choose. For example, our one-month CD earns a 2.75% APY. Or, earn a 5.25% APY for a three-year CD.”
+
+*(c) When additional disclosures are required.*
+
+[NOTE: This section spans 6 chunks (ids: 4564, 4565, 4566, 4567, 4568, 4569). Run --read 4567 --full-section to read all provisos and subsections.]

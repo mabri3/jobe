@@ -1,0 +1,27 @@
+=== corpus/primary/12_cfr_1030_reg_dd_tisa/05_supplement_i_to_part_1030_official_interpretatio.md:655-678 | Section 1030.8—Advertising ===
+
+1. *Discretionary penalties.* Institutions imposing early withdrawal penalties on a case-by-case basis may disclose that they “may” (rather than “will”) impose a penalty if such a disclosure accurately describes the account terms.
+
+*(d) Bonuses.*
+
+1. *General reference to “bonus.”* General statements such as “bonus checking” or “get a bonus when you open a checking account” do not trigger the bonus disclosures.
+
+*(e) Exemption for certain advertisements.*
+
+*(e)(1) Certain media.*
+
+*Paragraph (e)(1)(i).*
+
+1. *Internet advertisements.* The exemption for advertisements made through broadcast or electronic media does not extend to advertisements posted on the Internet or sent by email.
+
+*Paragraph (e)(1)(iii).*
+
+1. *Tiered-rate accounts.* Solicitations for a tiered-rate account made through telephone response machines must provide the annual percentage yields and the balance requirements applicable to each tier.
+
+*(e)(2) Indoor signs.*
+
+*Paragraph (e)(2)(i).*
+
+1. *General.* Indoor signs include advertisements displayed on computer screens, banners, preprinted posters, and chalk or peg boards. Any advertisement inside the premises that can be retained by a consumer (such as a brochure or a printout from a computer) is not an indoor sign.
+
+[NOTE: This section spans 6 chunks (ids: 4564, 4565, 4566, 4567, 4568, 4569). Run --read 4569 --full-section to read all provisos and subsections.]

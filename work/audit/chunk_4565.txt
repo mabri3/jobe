@@ -1,0 +1,15 @@
+=== corpus/primary/12_cfr_1030_reg_dd_tisa/05_supplement_i_to_part_1030_official_interpretatio.md:593-604 | Section 1030.8—Advertising ===
+
+6. *Specific account services.* Institutions may advertise a specific account service or feature as free if no fee is imposed for that service or feature. For example, institutions offering an account that is free of deposit or withdrawal fees could advertise that fact, as long as the advertisement does not mislead consumers by implying that the account is free and that no other fee (a monthly service fee, for example) may be charged.
+
+7. *Free for limited time.* If an account (or a specific account service) is free only for a limited period of time—for example, for one year following the account opening—the account (or service) may be advertised as free if the time period is also stated.
+
+8. *Conditions not related to deposit accounts.* Institutions may advertise accounts as “free” for consumers meeting conditions not related to deposit accounts, such as the consumer's age. For example, institutions may advertise a NOW account as “free for persons over 65 years old,” even though a maintenance or activity fee is assessed on accounts held by consumers 65 or younger.
+
+9. *Electronic advertising.* If an electronic advertisement (such as an advertisement appearing on an Internet Web site) displays a triggering term (such as a bonus or annual percentage yield) the advertisement must clearly refer the consumer to the location where the additional required information begins. For example, an advertisement that includes a bonus or annual percentage yield may be accompanied by a link that directly takes the consumer to the additional information.
+
+10. *Examples.* Examples of advertisements that would ordinarily be misleading, inaccurate, or misrepresent the deposit contract are:
+
+i. Representing an overdraft service as a “line of credit,” unless the service is subject to Regulation Z, 12 CFR part 1026.
+
+[NOTE: This section spans 6 chunks (ids: 4564, 4565, 4566, 4567, 4568, 4569). Run --read 4565 --full-section to read all provisos and subsections.]

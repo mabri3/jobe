@@ -1,0 +1,53 @@
+=== corpus/primary/12_cfr_1030_reg_dd_tisa/05_supplement_i_to_part_1030_official_interpretatio.md:19-68 | Section 1030.2—Definitions ===
+
+#### Section 1030.2—Definitions
+
+(a) Account.
+
+1. *Covered accounts.* Examples of accounts subject to the regulation are:
+
+i. Interest-bearing and noninterest-bearing accounts.
+
+ii. Deposit accounts opened as a condition of obtaining a credit card.
+
+iii. Accounts denominated in a foreign currency.
+
+iv. Individual retirement accounts (IRAs) and simplified employee pension (SEP) accounts.
+
+v. Payable on death (POD) or “Totten trust” accounts.
+
+2. *Other accounts.* Examples of accounts not subject to the regulation are:
+
+i. Mortgage escrow accounts for collecting taxes and property insurance premiums.
+
+ii. Accounts established to make periodic disbursements on construction loans.
+
+iii. Trust accounts opened by a trustee pursuant to a formal written trust agreement (not merely declarations of trust on a signature card such as a “Totten trust,” or an IRA and SEP account).
+
+iv. Accounts opened by an executor in the name of a decedent's estate.
+
+3. *Other investments.* The term “account” does not apply to all products of a depository institution. Examples of products not covered are:
+
+i. Government securities.
+
+ii. Mutual funds.
+
+iii. Annuities.
+
+iv. Securities or obligations of a depository institution.
+
+v. Contractual arrangements such as repurchase agreements, interest rate swaps, and bankers acceptances.
+
+(b) Advertisement.
+
+1. *Covered messages.* Advertisements include commercial messages in visual, oral, or print media that invite, offer, or otherwise announce generally to prospective customers the availability of consumer accounts—such as:
+
+i. Telephone solicitations.
+
+ii. Messages on automated teller machine (ATM) screens.
+
+iii. Messages on a computer screen in an institution's lobby (including any printout) other than a screen viewed solely by the institution's employee.
+
+iv. Messages in a newspaper, magazine, or promotional flyer or on radio.
+
+[NOTE: This section spans 5 chunks (ids: 4539, 4540, 4541, 4542, 4543). Run --read 4539 --full-section to read all provisos and subsections.]

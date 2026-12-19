@@ -1,0 +1,7 @@
+=== corpus/primary/12_cfr_328_fdic_signage_advertising/01_subpart_a_fdic_official_signs_and_advertisement.md:79-84 | § 328.5 Signs for digital deposit-taking channels. ===
+
+#### § 328.5 Signs for digital deposit-taking channels.
+
+(a) *Scope.* This section governs signage for digital deposit-taking channels, including insured depository institutions' websites and web-based or mobile applications, that offer the ability to make deposits electronically and provide access to deposits at insured depository institutions. This section does not apply to ATMs and like devices as described in § 328.4.
+
+(b) *Design.* In general, the “FDIC” in the FDIC official digital sign shall be displayed in bold, navy blue or black, and the “*FDIC-Insured—Backed by the full faith and credit of the U.S. Government”* shall be displayed in smaller type, in italic, and with navy blue or black lettering. The entire FDIC official digital sign shall be displayed in Source Sans Pro Web or similar font. For an FDIC official digital sign that would be illegible if displayed in the colors listed in this paragraph (b), due to the color of the background, the FDIC official digital sign shall be displayed in white to contrast with the background, and must otherwise comply with the other format requirements listed in this paragraph (b). The official digital sign required by the provisions of this section shall have the following design, for which wrapping may be permitted to address space constraints:

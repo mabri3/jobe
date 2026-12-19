@@ -1,0 +1,41 @@
+=== corpus/primary/12_cfr_1030_reg_dd_tisa/05_supplement_i_to_part_1030_official_interpretatio.md:555-592 | Section 1030.8—Advertising ===
+
+#### Section 1030.8—Advertising
+
+*(a) Misleading or inaccurate advertisements.*
+
+1. *General.* All advertisements are subject to the rule against misleading or inaccurate advertisements, even though the disclosures applicable to various media differ.
+
+2. *Indoor signs.* An indoor sign advertising an annual percentage yield is not misleading or inaccurate when:
+
+i. For a tiered-rate account, it also provides the lower dollar amount of the tier corresponding to the advertised annual percentage yield.
+
+ii. For a time account, it also provides the term required to obtain the advertised annual percentage yield.
+
+3. *Fees affecting “free” accounts.* For purposes of determining whether an account can be advertised as “free” or “no cost,” maintenance and activity fees include:
+
+i. Any fee imposed when a minimum balance requirement is not met, or when consumers exceed a specified number of transactions.
+
+ii. Transaction and service fees that consumers reasonably expect to be imposed on a regular basis.
+
+iii. A flat fee, such as a monthly service fee.
+
+iv. Fees imposed to deposit, withdraw, or transfer funds, including per-check or per-transaction charges (for example, $.25 for each withdrawal, whether by check or in person).
+
+4. *Other fees.* Examples of fees that are not maintenance or activity fees include:
+
+i. Fees not required to be disclosed under § 1030.4(b)(4).
+
+ii. Check printing fees.
+
+iii. Balance inquiry fees.
+
+iv. Stop-payment fees and fees associated with checks returned unpaid.
+
+v. Fees assessed against a dormant account.
+
+vi. Fees for ATM or electronic transfer services (such as preauthorized transfers or home banking services) not required to obtain an account.
+
+5. *Similar terms.* An advertisement may not use the term “fees waived” if a maintenance or activity fee may be imposed because it is similar to the terms “free” or “no cost.”
+
+[NOTE: This section spans 6 chunks (ids: 4564, 4565, 4566, 4567, 4568, 4569). Run --read 4564 --full-section to read all provisos and subsections.]

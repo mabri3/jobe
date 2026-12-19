@@ -1,0 +1,29 @@
+=== corpus/primary/12_cfr_1030_reg_dd_tisa/05_supplement_i_to_part_1030_official_interpretatio.md:629-654 | Section 1030.8—Advertising ===
+
+1. *Trigger terms.* The following are examples of information stated in advertisements that are not “trigger” terms:
+
+i. “One, three, and five year CDs available.”
+
+ii. “Bonus rates available.”
+
+iii. “1% over our current rates,” so long as the rates are not determinable from the advertisement.
+
+*(c)(2) Time annual percentage yield is offered.*
+
+1. *Specified date.* If an advertisement discloses an annual percentage yield as of a specified date, that date must be recent in relation to the publication or broadcast frequency of the media used, taking into account the particular circumstances or production deadlines involved. For example, the printing date of a brochure printed once for a deposit account promotion that will be in effect for six months would be considered “recent,” even though rates change during the six-month period. Rates published in a daily newspaper or on television must reflect rates offered shortly before (or on) the date the rates are published or broadcast.
+
+2. *Reference to date of publication.* An advertisement may refer to the annual percentage yield as being accurate as of the date of publication, if the date is on the publication itself. For instance, an advertisement in a periodical may state that a rate is “current through the date of this issue,” if the periodical shows the date.
+
+*(c)(5) Effect of fees.*
+
+1. *Scope.* This requirement applies only to maintenance or activity fees described in comment 8(a).
+
+*(c)(6) Features of time accounts.*
+
+(c)(6)(i) Time requirements.
+
+1. *Club accounts.* If a club account has a maturity date but the term may vary depending on when the account is opened, institutions may use a phrase such as: “The maturity date of this club account is November 15; its term varies depending on when the account is opened.”
+
+*(c)(6)(ii) Early withdrawal penalties.*
+
+[NOTE: This section spans 6 chunks (ids: 4564, 4565, 4566, 4567, 4568, 4569). Run --read 4568 --full-section to read all provisos and subsections.]
