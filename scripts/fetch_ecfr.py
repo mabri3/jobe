@@ -3,7 +3,7 @@
 
 Converts eCFR XML into subpart-split Markdown and official PDFs (CFPB Supervision
 Manual, FTC .com Disclosures, FTC Dark Patterns, Interagency TPRM, FFIEC BSA/AML
-CIP/CDD/OFAC/ACH) into clean, grep-friendly Markdown using `pypdf`.
+CIP/CDD/OFAC/ACH) into clean, grep-friendly Markdown using macOS PDFKit.
 
 Examples:
     python3 scripts/fetch_ecfr.py --preset fintech --manuals
@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import io
 import json
 import re
 import subprocess
@@ -255,37 +254,14 @@ def write_part_markdown(
 
 
 def write_pdf_markdown(pdf_bytes: bytes, manuals_dir: Path, name: str, url: str, chunk_pages: int) -> list[Path]:
-    from pypdf import PdfReader
+    if __package__:
+        from .pdf_to_md import extract_pages, write_pages
+    else:
+        from pdf_to_md import extract_pages, write_pages
 
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    total = len(reader.pages)
-    header = f"<!-- Source: {name} ({total} pages) -->\n<!-- URL: {url} -->\n\n"
-    written: list[Path] = []
-
-    if chunk_pages <= 0 or total <= chunk_pages:
-        manuals_dir.mkdir(parents=True, exist_ok=True)
-        chunks = [header, f"# {name}\n"]
-        for i, page in enumerate(reader.pages, start=1):
-            txt = (page.extract_text() or "").strip()
-            if txt:
-                chunks.append(f"\n## Page {i}\n\n{txt}\n")
-        out_path = manuals_dir / f"{name}.md"
-        out_path.write_text("\n".join(chunks), encoding="utf-8")
-        return [out_path]
-
-    sub_dir = manuals_dir / name
-    sub_dir.mkdir(parents=True, exist_ok=True)
-    for start in range(0, total, chunk_pages):
-        end = min(start + chunk_pages, total)
-        chunks = [header, f"# {name} (Pages {start + 1}–{end})\n"]
-        for i in range(start, end):
-            txt = (reader.pages[i].extract_text() or "").strip()
-            if txt:
-                chunks.append(f"\n## Page {i + 1}\n\n{txt}\n")
-        out_path = sub_dir / f"pages_{start + 1:04d}_{end:04d}.md"
-        out_path.write_text("\n".join(chunks), encoding="utf-8")
-        written.append(out_path)
-    return written
+    pages = extract_pages(pdf_bytes)
+    header = f"<!-- Source: {name} ({len(pages)} pages) -->\n<!-- URL: {url} -->\n\n"
+    return write_pages(pages, manuals_dir, name, header, chunk_pages)
 
 
 def parse_spec(spec: str) -> tuple[int, str, str]:

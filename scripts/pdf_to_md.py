@@ -25,25 +25,77 @@ def slugify(text: str, max_len: int = 64) -> str:
     return s[:max_len].strip("_") or "document"
 
 
+def extract_pages(data: bytes) -> list[str]:
+    """Read each text layer using macOS PDFKit via the standard library."""
+    if sys.platform != "darwin":
+        raise RuntimeError("PDF conversion requires macOS PDFKit")
+    from ctypes import CDLL, CFUNCTYPE, c_bool, c_char_p, c_size_t, c_void_p
+
+    # objc_msgSend needs a concrete signature for each selector on Apple Silicon.
+    objc = CDLL("/usr/lib/libobjc.dylib")
+    pdfkit = CDLL("/System/Library/Frameworks/PDFKit.framework/PDFKit")
+    get_class = CFUNCTYPE(c_void_p, c_char_p)(("objc_getClass", objc))
+    selector = CFUNCTYPE(c_void_p, c_char_p)(("sel_registerName", objc))
+
+    def method(result, *types):
+        return CFUNCTYPE(result, c_void_p, c_void_p, *types)(("objc_msgSend", objc))
+
+    send = method(c_void_p)
+    pdf_class = get_class(b"PDFDocument")
+    if not pdfkit or not pdf_class:
+        raise RuntimeError("PDFKit could not load PDFDocument")
+    pool = send(get_class(b"NSAutoreleasePool"), selector(b"new"))
+    try:
+        buf = method(c_void_p, c_char_p, c_size_t)(
+            get_class(b"NSData"), selector(b"dataWithBytes:length:"), data, len(data)
+        )
+        doc = method(c_void_p, c_void_p)(
+            send(pdf_class, selector(b"alloc")), selector(b"initWithData:"), buf
+        )
+        if not doc:
+            raise ValueError("Invalid PDF document")
+        send(doc, selector(b"autorelease"))
+        if method(c_bool)(doc, selector(b"isLocked")):
+            raise ValueError("PDF document is locked")
+        count = method(c_size_t)(doc, selector(b"pageCount"))
+        if not count:
+            raise ValueError("PDF has no pages")
+        get_page = method(c_void_p, c_size_t)
+        utf8 = method(c_char_p)
+        pages = []
+        for index in range(count):
+            page = get_page(doc, selector(b"pageAtIndex:"), index)
+            if not page:
+                raise ValueError(f"Cannot read PDF page {index + 1}")
+            text = send(page, selector(b"string"))
+            raw = utf8(text, selector(b"UTF8String")) if text else b""
+            pages.append((raw or b"").decode("utf-8").strip())
+        return pages
+    finally:
+        method(None)(pool, selector(b"drain"))
+
+
 def convert_pdf(
     pdf_path: Path,
     out_dir: Path,
     chunk_pages: int = 60,
     name_override: str | None = None,
 ) -> list[Path]:
-    from pypdf import PdfReader
-
-    reader = PdfReader(str(pdf_path))
-    total = len(reader.pages)
+    pages = extract_pages(pdf_path.read_bytes())
+    total = len(pages)
     name = slugify(name_override or pdf_path.stem)
     header = f"<!-- Source: {name} ({total} pages, converted from {pdf_path.name}) -->\n\n"
+    return write_pages(pages, out_dir, name, header, chunk_pages)
+
+
+def write_pages(pages: list[str], out_dir: Path, name: str, header: str, chunk_pages: int) -> list[Path]:
+    total = len(pages)
     written: list[Path] = []
 
     if chunk_pages <= 0 or total <= chunk_pages:
         out_dir.mkdir(parents=True, exist_ok=True)
         chunks = [header, f"# {name}\n"]
-        for i, page in enumerate(reader.pages, start=1):
-            txt = (page.extract_text() or "").strip()
+        for i, txt in enumerate(pages, start=1):
             if txt:
                 chunks.append(f"\n## Page {i}\n\n{txt}\n")
         out_path = out_dir / f"{name}.md"
@@ -56,7 +108,7 @@ def convert_pdf(
         end = min(start + chunk_pages, total)
         chunks = [header, f"# {name} (Pages {start + 1}–{end})\n"]
         for i in range(start, end):
-            txt = (reader.pages[i].extract_text() or "").strip()
+            txt = pages[i]
             if txt:
                 chunks.append(f"\n## Page {i + 1}\n\n{txt}\n")
         out_path = sub_dir / f"pages_{start + 1:04d}_{end:04d}.md"
