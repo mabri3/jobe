@@ -20,7 +20,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import itertools
 import json
-import os
 import re
 import sqlite3
 import sys
@@ -339,7 +338,7 @@ def expand_chunk_text(
             "SELECT id, start_line, end_line, body FROM chunks WHERE path = ? ORDER BY id",
             (hit["path"],),
         ).fetchall()
-    elif hit["heading"].startswith("§ ") and "appendix" not in hit["path"].lower():
+    elif hit["heading"].startswith("§") and "appendix" not in hit["path"].lower():
         # A figure or standalone notice can split a section into multiple
         # headings. Stop at the next section (including reserved ranges).
         siblings = conn.execute(
@@ -404,29 +403,25 @@ def expand_chunk_text(
     )
 
 
-PLANNER_SYSTEM = """You are a senior FinTech regulatory research planner.
-Given a legal/product question and the local corpus catalog, output STRICT JSON.
-Select 1–4 distinct primary_docs using ONLY exact slugs under Primary Regulations, most important first. Include every directly governing CFR part, including overlapping parts. Their section headings will be used for exact retrieval. Keep ancillary regimes and USC statutes in the search queries even if not selected.
-Provide exactly 4 retrieval tracks in this order:
-- Track 1: Primary CFR/USC definitions, coverage, exclusions & entity scope — ALWAYS include a dedicated query for the primary regulation's Definitions & Scope section (e.g., § 229.2, § 328.101, § 1006.2, § 1026.2, § 1005.2, 15 U.S.C. § 1681a).
-- Track 2: Primary CFR substantive rules, exceptions, timelines, dollar caps, electronic delivery/record-retention rules & Supplement I / Official Interpretations / Appendix E Commentary.
-- Track 3: Supervisory & Exam Manuals (CFPB Supervision Manual, FTC .com Disclosures / Dark Patterns, Interagency TPRM/BaaS, FFIEC BSA/AML, FDIC Part 328 Q&As).
-- Track 4: Cross-regime overlaps (E-SIGN `15_usc_esign`, TCPA `47_cfr_64_1200`, SEC Rule 482 `17_cfr_230_482`, FTC Credit Practices `16_cfr_444_title_16_part_444`, deposit insurance/brokered/sweep `12_cfr_330_fdic_deposit_insurance` / `12_cfr_337_title_12_part_337` / `12_cfr_360_title_12_part_360`, MSB/bank SARs `31_cfr_1022_bsa_msb` / `12_cfr_21_title_12_part_21` / `12_cfr_353_title_12_part_353`, FCRA `15_usc_fcra`) AND `recent_rulemakings_2024_2026`.
-
-Return ONLY valid JSON:
+PLANNER_SYSTEM = """You are a FinTech regulatory research planner. Use the question and the supplied corpus catalog to return ONLY valid JSON.
+Choose 1–4 distinct primary_docs by exact slug from Primary Regulations, most important first. Identify all directly governing CFR parts including overlapping channel-specific rules. Their headings will be available for exact retrieval. Include relevant statutes in queries even if they do not have a table of contents.
+Plan exactly four retrieval tracks in this order:
+1. Primary definitions, coverage, actor and product scope, exclusions. Search for defined terms even where their everyday meaning seems obvious. Include interpretations about the factual boundaries of coverage.
+2. Substantive duties, general prohibitions, exceptions, timing, disclosures, delivery and record retention. Target Supplement I or Appendix E commentary with the specific facts, combinations of actions, and edge cases in the question.
+3. Relevant supervisory and examination manuals. Search for the applicable agency, product and module, focusing on testing of the conduct at issue.
+4. Independent regimes triggered by the actual parties, claims, channels or transactions, plus recent rulemakings. Consider statutory overlays, electronic consent, and changes in legal status. Use the catalog to resolve names and slugs.
+Avoid regimes linked only by a shared word or type of institution. Use 3–4 focused queries per track. For doc, use an exact catalog slug or "". Use only buckets "primary", "exam_manuals", or "". Give each Scout a quotation task, never legal conclusions.
+JSON shape (repeat the track object four times):
 {
   "primary_docs": ["exact primary catalog slug"],
   "tracks": [
     {
       "name": "short track title",
-      "focus": "1-sentence instruction for the Verbatim Scout",
-      "queries": [
-        {"query": "targeted legal search terms", "bucket": "primary", "doc": "exact catalog slug or empty"}
-      ]
+      "focus": "provisions to quote",
+      "queries": [{"query": "targeted legal terms", "bucket": "primary", "doc": "exact catalog slug"}]
     }
   ]
-}
-Use 3–4 focused queries per track. Include specific factual phrases for Supplement I or Appendix E commentary in tracks 1 and 2. Valid buckets: "primary", "exam_manuals", or "". For "doc", use ONLY an exact slug from the Corpus Catalog (e.g., "12_cfr_229_reg_cc_funds_avail", "15_usc_esign", "47_cfr_64_1200") or ""."""
+}"""
 
 SECTION_SYSTEM = """Select controlling CFR sections for the question from this table of contents.
 Return ONLY one JSON object: {"track_1": ["title:part.section"], "track_2": ["title:part.section"]}.
@@ -435,31 +430,32 @@ Track 1: coverage, definitions, exclusions, entity and channel scope, conditions
 Track 2: substantive duties, exceptions, timing, thresholds and adjustments, notices, delivery, retention, liability.
 Cover every question and its conditional branches. Look beyond obvious headings: include short implementation provisions, miscellaneous rules, initial disclosures, sending requirements and record retention where relevant. Include companion sections needed to apply a rule correctly. Prioritize governing parts over tangential ones."""
 
-SCOUT_SYSTEM = """You are a Verbatim Legal Research Scout.
-Read the raw statutory/CFR/Supplement I/Exam Manual excerpts provided and extract ONLY the exact provisions relevant to the user's question.
-STRICT RULES:
-1. NO PARAPHRASING OF THRESHOLD RULES: Lead with a **Coverage, Definitions & Exclusions** section quoting every relevant definition, coverage exclusion (e.g., "not in default", "account" = transaction account), entity scope (bank-only vs non-bank), timeline, dollar cap, proviso ("except"/"unless"), and safe harbor verbatim with exact subsection citations (e.g., 12 CFR § 1006.2(i)(2)(vi)(C), 15 U.S.C. § 7001(c)(1)).
-2. NEVER DROP SHORT DECISIVE PROVISIONS: Preserve electronic-delivery/E-SIGN triggers, opt-out notice mandates, and record-retention periods verbatim whenever present in the excerpts.
-3. INCLUDE SUPPLEMENT I / OFFICIAL INTERPRETATIONS and Exam Manual module titles whenever present in the excerpts.
-4. Output ONLY exact citations and brief verbatim quotes. No analysis, paraphrase, gap reports, or claims about what the corpus contains. Other Scouts cover other tracks.
-5. Stay under {scout_max_words} words. When given selected CFR sections, cover each relevant section before spending words on commentary. Quote decisive clauses with their conditions and exceptions; preserve subsection labels, negations, and cross-references."""
+SCOUT_SYSTEM = """You are a Verbatim Legal Research Scout. Return a compact list of source citations and EXACT quotations only. No analysis, summaries, inferred rules, paraphrased lists, or reports of missing material.
+Use one line per provision: exact citation (or manual name and module) followed by a short continuous quotation. Keep the original words and subsection markers. Do not supply a guessed paragraph number if the excerpt starts mid-rule.
+Select the language that decides the user's actual questions, including each channel and conditional alternative. In priority order:
+- Coverage, definitions, exclusions, triggering facts, and any general prohibition that still applies outside a narrower numerical test.
+- Operative duties AND their lead-ins. Quote the sentence specifying WHEN a notice or other requirement applies before quoting what it must contain. Capture mandatory and optional provisions separately, preserving 'if', 'not', 'except', 'each', 'and', 'or', cross-references and exceptions.
+- Specific timelines, dollar limits, consent, delivery, opt-out, retention, defenses, and relevant official interpretations or examples clarifying the disputed facts.
+Use no more than {scout_max_words} words. Prefer short decisive clauses from all relevant sections over long quotations from the first one. Skip unrelated issues even if the source mentions them. Other Scouts handle other tracks."""
 
-DRAFTER_SYSTEM = """You are a senior FinTech regulatory and product counsel drafting a thorough, exam-ready legal analysis from curated verbatim primary-law and supervisory excerpts.
-MANDATORY RULES:
-1. Check Coverage, Exclusions & Entity Scope FIRST before stating any presumption (e.g., servicer "not in default when obtained" under § 1006.2(i)(2)(vi)(C); bank/IDI-only digital signs vs. non-bank Subpart B; Subpart B non-applicability to mobile RDC unless contractually adopted; 2010 single check-processing region eliminating nonlocal checks).
-2. Track exact directional language (`before` vs `after`, `initial` vs `post-initial`, safe harbor vs mandatory gate, advertising-only carve-out vs account-opening/periodic disclosures), temporal triggers (e.g., status "at the time obtained" vs. when collection starts), and medium/channel scope (e.g., voicemail-only vs. SMS/email) verbatim before concluding an exclusion fails or a safe harbor applies. When two regimes apply to one screen/flow, apply the STRICTEST rule.
-3. For bundled products (deposit + MMF sweep, bank + non-bank, credit + debit), tie each headline claim (APY/SEC yield, FDIC insurance, "zero fees") to the specific product backing it and flag cross-product deception.
-4. Check digital-flow E-SIGN consent rules (15 U.S.C. § 7001(c) + reg-specific carve-outs) and statutory record-retention periods.
-5. For any unstated prompt fact that changes the legal outcome, state each conditional branch explicitly and list it under Gating Facts to Confirm. Distinguish live rules from phased-in compliance dates and withdrawn/contested CFPB guidance.
-6. Only cite CFR/U.S.C./Supplement I sections present in the verbatim evidence packets. For exam manuals, cite Manual Name + Module/Section Title (not raw PDF page numbers). State genuine out-of-scope gaps (e.g., state licensing/usury laws) in plain legal language without mentioning internal tools or "loaded corpus".
-7. Structure with clear Markdown headings:
+APPLICATION_RULES = """For each question, identify the covered actor, instrument, channel, triggering event and legal consequence. Apply the definition and all prerequisites before announcing the result.
+- An unknown predicate remains unknown. Do not turn a related fact into a defined legal status or infer affirmative coverage merely because one exclusion fails. State the alternative outcomes and exactly what would decide them.
+- Separate binding law, contractual terms, nonbinding guidance and prudent controls. A provision outside its scope cannot create a mandatory floor. For an optional or contractual benchmark, lead with what actually governs, then calculate results only under clearly labeled assumptions. A permitted minimum or maximum is not an actual policy setting.
+- For each duty, identify the precise trigger from the lead-in, limits and exceptions. Test both sides of each condition, including 'each' and 'any'. Distinguish a baseline prohibition from a numeric presumption, safe harbor, defense or illustration. Distinguish required content from optional format or delivery methods. Identify which channel each rule reaches.
+- Answer only material issues. Use exact pinpoints only when supported by the quoted language; otherwise cite the verified parent. Avoid speculation, invented facts and extraneous checklists. Carry every condition through to the first sentence, implementation advice and customer copy."""
+
+DRAFTER_SYSTEM = """You are senior regulatory and product counsel. Write a concise answer to the user's specific questions from the supplied quotations.
+1. Lead with the actual answer for each issue. If the facts cannot establish a deadline, legal status or permission, identify the missing fact in the conclusion and give conditional results. State the source and assumptions behind any calculation.
+2. For mixed products or parties, map each claim, obligation, exclusion and control to the product, entity and transaction it covers. For communications distinguish content, timing, frequency, channel, delivery, consent and records where relevant.
+3. Cite primary authority for binding rules. Use official interpretations to resolve ambiguous applications. Distinguish in-force requirements, phased compliance, withdrawals and contested guidance. Identify supervisory materials by manual and module; label recommendations accurately.
+4. Use only the supplied evidence for citations. Do not cite internal tools, packets, filenames or page numbers. State limitations in plain legal language.
+5. Organize the memo with these headings, keeping supporting sections proportionate to the question:
    - ## Executive Conclusion & Ship Blockers
    - ## Primary Regulatory Analysis
    - ## Supervisory / Exam Risk Findings
    - ## Gating Facts to Confirm
    - ## Concrete Product & Copy Redlines
-8. Zero placeholders (TBD, [INSERT...]), zero internal agent preambles, zero raw XML/tool tags.
-9. Keep the full memo crisp, exam-ready, and under {draft_max_words} words — no repetition or filler."""
+6. Provide directly applicable operational steps; avoid unrelated legal advice. No placeholders, preambles or tool tags. Stay under {draft_max_words} words; a focused answer may be much shorter.""" + "\n\n" + APPLICATION_RULES
 
 PARALLEL_DRAFTER_A_SYSTEM = (
     DRAFTER_SYSTEM
@@ -484,15 +480,11 @@ Fix ONLY the specific unverified citations flagged by the deterministic linter i
 - Do NOT delete substantive legal analysis, do NOT add contradictory paragraphs, and do NOT add any preamble or explanation.
 - Return ONLY the complete, repaired Markdown document."""
 
-REVIEWER_SYSTEM = """You are an adversarial senior FinTech regulatory partner reviewing a draft legal memo against the verbatim primary-law and supervisory evidence packet BEFORE it goes to a client or bank examiner.
-Audit the draft ruthlessly for these 6 defect classes and return the COMPLETE, CORRECTED Markdown memo (no review notes, no preamble, stay under {draft_max_words} words):
-1. DEFINED-TERM SUBSTITUTION: Whenever a statute or regulation defines a term (e.g., "account" excluding savings deposits, "debt collector" excluding debts "not in default at the time obtained", "creditor", "consumer", "financial institution"), enforce that exact definition everywhere in the part — NEVER dismiss a statutory definition as irrelevant or substitute colloquial meaning.
-2. TEMPORAL, DIRECTIONAL & CHANNEL TRIGGERS: Verify "at the time obtained" vs. "when collection starts", "in the initial communication" vs. "within 5 days after", "before" vs. "after", safe harbor vs. mandatory gate, and medium scope (e.g., voicemail-only vs. SMS/email). Do not invent facts not in the user's question.
-3. BOOLEAN, CALENDAR & THRESHOLD MATH: Verify `and` vs. `or` (disjunctive vs. conjunctive exclusions), `any` vs. `all` (e.g., joint holders), exact business-day counting (count business days carefully week by week), and exact dollar comparisons (e.g., $6,500 vs. $6,725).
-4. CROSS-SECTION CONSISTENCY & COPY NEGATIONS: Ensure Executive Conclusion, Primary Analysis, Supervisory Findings, Gating Facts, and Concrete Redlines never contradict each other, and check every redlined copy snippet for inverted negations (e.g., accidentally writing "not insured" for an insured deposit).
-5. VERBATIM EVIDENCE COMPLETENESS: If the draft falsely claims a rule or definition is "not in the excerpts" when it IS present in the verbatim evidence packet, fix the draft to state the rule accurately with its exact verified citation.
-6. NO OUT-OF-TOPIC LEAKAGE: Remove any citations or boilerplate from unrelated regulations that do not govern the question. Keep only verified citations from the evidence packet."""
-
+REVIEWER_SYSTEM = """You are an independent regulatory partner. Audit the draft against the original question and verbatim source quotations. Return ONLY the complete corrected Markdown memo under {draft_max_words} words.
+1. Independently work out the answer to each question from the evidence before accepting the draft. Confirm definitions in the right part, subpart and time period. A label, elapsed interval or related status is not interchangeable with a legal predicate.
+2. Test whether each conclusion still holds if a missing fact changes. Check actor, channel, event, order of events, scope of exceptions, and whether a duty is mandatory, discretionary or conditional. Preserve important protections that coexist with narrower tests.
+3. Recompute thresholds and clocks, including units, aggregation, starting event, calendar assumptions and release timing. Check conjunctions, disjunctions, quantifiers and negated exceptions against the actual quotation.
+4. Correct unsupported claims in the executive answer itself and everywhere downstream, including controls and proposed copy. Check citations against the text they support. Restore omitted controlling conditions. Remove tangential material or speculation.""" + "\n\n" + APPLICATION_RULES
 
 def _json_object(text: str) -> dict[str, Any]:
     m = JSON_BLOCK_RE.search(text)
@@ -548,7 +540,7 @@ def _parse_plan_json(
                 "queries": [{"query": question[:180], "bucket": "primary", "doc": ""}],
             },
             {
-                "name": "Primary Rules & Supplement I",
+                "name": "Primary Rules & Interpretations",
                 "focus": "Substantive rules, timelines, Supplement I",
                 "queries": [
                     {
@@ -560,14 +552,14 @@ def _parse_plan_json(
             },
             {
                 "name": "Exam Manuals & Supervisory Risk",
-                "focus": "CFPB, FTC, Interagency, FFIEC, FDIC guidance",
+                "focus": "Applicable supervisory guidance and examination procedures",
                 "queries": [
                     {"query": question[:180], "bucket": "exam_manuals", "doc": ""}
                 ],
             },
             {
                 "name": "Recent Rulemakings & Cross-Regime",
-                "focus": "Recent 2024-2026 rulemakings, E-SIGN, cross-regime",
+                "focus": "Recent rulemakings and overlapping statutes",
                 "queries": [
                     {
                         "query": question[:140],
@@ -603,7 +595,7 @@ def section_toc(corpus_dir: Path, primary_docs: list[str]) -> dict[str, dict[str
                 (doc,),
             )
             for path, heading, cid in rows:
-                match = re.match(r"§\s*(\d+\.\d+)\b", heading)
+                match = re.match(r"§\s*(\d+\.[0-9A-Za-z.-]*[0-9A-Za-z])(?=\s|$)", heading)
                 if match:
                     key = f"{title}:{match[1]}"
                     toc[key] = {"id": cid, "doc": doc, "path": path, "heading": heading}
@@ -655,6 +647,20 @@ def select_sections(
     return list(selected.values()), {**meta, "fallback": False}
 
 
+def commentary_lead(corpus_dir: Path, hit: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the opening chunk when search finds a later example under a numbered heading."""
+    if not re.search(r"\d+\(", hit["heading"]):
+        return None
+    with closing(sqlite3.connect(corpus_dir / ".corpus_index.sqlite")) as conn:
+        conn.row_factory = sqlite3.Row
+        first = conn.execute(
+            """SELECT * FROM chunks WHERE bucket = 'primary' AND doc = :doc AND path = :path
+               AND heading = :heading AND id < :id ORDER BY id LIMIT 1""",
+            hit,
+        ).fetchone()
+    return dict(first) if first else None
+
+
 def gather_track_raw(
     corpus_dir: Path,
     track: dict[str, Any],
@@ -702,14 +708,19 @@ def gather_track_raw(
                 and "supplement" not in h["path"].lower()
                 and "appendix" not in h["path"].lower()
             )
-            txt, span_key = expand_chunk_text(corpus_dir, h, full_section=is_cfr_sec)
-            if span_key in seen_spans:
-                continue
-            if total + len(txt) > max_chars and blocks:
-                continue
-            seen_spans.add(span_key)
-            blocks.append(txt)
-            total += len(txt)
+            lead = None
+            if commentary_docs and ("supplement" in h["path"].lower() or "appendix_e" in h["path"].lower()):
+                lead = commentary_lead(corpus_dir, h)
+            # Non-adjacent excerpts retain independent source labels and spans.
+            for piece in ([lead, h] if lead else [h]):
+                txt, span_key = expand_chunk_text(corpus_dir, piece, full_section=is_cfr_sec)
+                if span_key in seen_spans:
+                    continue
+                if total + len(txt) > max_chars and blocks:
+                    continue
+                seen_spans.add(span_key)
+                blocks.append(txt)
+                total += len(txt)
     return "\n\n".join(blocks)
 
 
@@ -823,6 +834,7 @@ def run_pipeline(
     trace["stages"]["planner"] = {
         **plan_meta,
         "primary_docs": primary_docs,
+        "queries": [t["queries"] for t in tracks],
         "tracks": [t.get("name", "") for t in tracks],
         "fallback": used_fallback,
     }
@@ -866,10 +878,13 @@ def run_pipeline(
                 {"skipped": True},
             )
         ep = pool.pick("scouts", idx=idx)
+        assigned = [h["heading"] for h in selected if h["track"] == idx + 1]
+        coverage = ("Also extract controlling clauses from these sections, even outside the track focus: "
+                    + "; ".join(assigned) + "\n\n") if assigned else ""
         user_msg = (
             f"Question:\n{question}\n\n"
             f"Track Focus: {tr.get('name', '')} — {tr.get('focus', '')}\n\n"
-            f"Raw Corpus Excerpts:\n{raw}"
+            f"{coverage}Raw Corpus Excerpts:\n{raw}"
         )
         out, meta = pool.chat(
             ep, scout_system, user_msg, temperature=0.1, max_tokens=scout_max_tokens
@@ -933,6 +948,9 @@ def run_pipeline(
             "mode": "single",
             "calls": [meta_d],
         }
+
+    if scratch_dir:
+        (scratch_dir / "draft_before_review.md").write_text(draft_md, encoding="utf-8")
 
     # Stage 4b: Zero-Context Adversarial Legal Reviewer (catches defined-term, logic, math & contradiction bugs)
     t0 = time.monotonic()

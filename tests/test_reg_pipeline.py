@@ -1,7 +1,10 @@
 """Offline retrieval checks against the local RegTest corpus, with no model calls."""
 
 import json
+import sqlite3
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from scripts import reg_pipeline as pipeline
@@ -14,6 +17,84 @@ ESIGN = "15_usc_esign"
 
 
 class SectionRetrievalTest(unittest.TestCase):
+    def test_unrelated_parts_with_the_same_number(self):
+        """Neither the title nor exceptions can be inferred from a familiar slug."""
+        with TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            docs = ["7_cfr_888_inventory", "8_cfr_888_permits"]
+            index = "## Primary Regulations\n" + "".join(f"- `{d}`\n" for d in docs)
+            plan = {"primary_docs": docs, "tracks": [{"queries": []}] * 4}
+            tracks, slugs, _ = pipeline._parse_plan_json(
+                json.dumps(plan), "test", index
+            )
+            rows = [
+                (
+                    "primary",
+                    docs[0],
+                    "inventory.md",
+                    "§ 888.10b-2 Scope",
+                    "Applies to bins.",
+                ),
+                ("primary", docs[0], "inventory.md", "Figure 1", "Except sealed bins."),
+                (
+                    "primary",
+                    docs[0],
+                    "inventory.md",
+                    "§ 888.11 [Reserved]",
+                    "Reserved.",
+                ),
+                (
+                    "primary",
+                    docs[1],
+                    "permit.md",
+                    "§ 888.10b-2 Delivery",
+                    "Deliver permits by post.",
+                ),
+                (
+                    "primary",
+                    docs[1],
+                    "Appendix_E.md",
+                    "§ 888.12 Examples",
+                    "Example only.",
+                ),
+                (
+                    "primary",
+                    docs[0],
+                    "Supplement.md",
+                    "§ 888.13 Comments",
+                    "Comment only.",
+                ),
+                (
+                    "exam_manuals",
+                    docs[1],
+                    "manual.md",
+                    "§ 888.14 Advice",
+                    "Manual only.",
+                ),
+            ]
+            with sqlite3.connect(corpus / ".corpus_index.sqlite") as db:
+                db.execute(
+                    "CREATE TABLE chunks (id INTEGER PRIMARY KEY, bucket, doc, path, heading, body, start_line, end_line)"
+                )
+                db.executemany(
+                    "INSERT INTO chunks VALUES (NULL, ?, ?, ?, ?, ?, 1, 1)", rows
+                )
+            db.close()
+            toc = pipeline.section_toc(corpus, slugs)
+            self.assertEqual(list(toc), ["7:888.10b-2", "8:888.10b-2"])
+            pool = Mock()
+            pool.chat.return_value = (
+                '{"track_1":["7:888.10b-2"],"track_2":["8:888.10b-2"]}',
+                {},
+            )
+            hits, _ = pipeline.select_sections(pool, "test", toc, 8192)
+            raw, _ = pipeline.retrieve_tracks(corpus, tracks, hits)
+            self.assertIn("Applies to bins.\n\nExcept sealed bins.", raw[0])
+            self.assertNotIn("Reserved", raw[0])
+            self.assertNotIn("permits", raw[0])
+            self.assertIn("Deliver permits by post.", raw[1])
+            self.assertEqual(raw[2:], ["", ""])
+
     def test_catalog_and_toc(self):
         plan = {
             "primary_docs": [
