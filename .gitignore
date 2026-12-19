@@ -1,0 +1,15 @@
+# Local embedding model and server binaries
+/.local_embed/
+
+# Local scratch files and search traces
+/work/
+/corpus/.search_trace.jsonl
+/corpus/.corpus_index.sqlite-*
+
+# Python caches
+.ruff_cache/
+__pycache__/
+*.py[cod]
+
+# macOS metadata
+.DS_Store
