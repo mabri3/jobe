@@ -1,0 +1,134 @@
+"""Offline retrieval checks against the local RegTest corpus, with no model calls."""
+
+import json
+import unittest
+from unittest.mock import Mock, patch
+
+from scripts import reg_pipeline as pipeline
+
+CORPUS = pipeline.ROOT / "corpus"
+REG_F = "12_cfr_1006_reg_f_fdcpa"
+REG_CC = "12_cfr_229_reg_cc_funds_avail"
+FDIC = "12_cfr_328_fdic_signage_advertising"
+ESIGN = "15_usc_esign"
+
+
+class SectionRetrievalTest(unittest.TestCase):
+    def test_catalog_and_toc(self):
+        plan = {
+            "primary_docs": [
+                "1006",
+                "cfpb_supervision_exam_manual",
+                REG_F,
+                REG_F,
+                REG_CC,
+                FDIC,
+                ESIGN,
+                "47_cfr_64_1200",
+            ],
+            "tracks": [{"queries": []}] * 4,
+        }
+        _, docs, fallback = pipeline._parse_plan_json(
+            json.dumps(plan), "test", (CORPUS / "INDEX.md").read_text()
+        )
+        self.assertFalse(fallback)
+        self.assertEqual(docs, [REG_F, REG_CC, FDIC, ESIGN])
+        toc = pipeline.section_toc(CORPUS, docs)
+        self.assertEqual(toc["12:1006.100"]["heading"], "§ 1006.100 Record retention.")
+        self.assertIn("12:229.17", toc)
+        for hit in toc.values():
+            self.assertIn(hit["doc"], (REG_F, REG_CC, FDIC))
+            self.assertNotRegex(hit["path"].lower(), "appendix|supplement")
+
+    def test_rejects_unlisted_ids_and_truncated_output(self):
+        toc = pipeline.section_toc(CORPUS, [REG_F])
+        pool = Mock()
+        selected, _ = pipeline.select_sections(pool, "test", {}, 8192)
+        pool.chat.assert_not_called()
+        self.assertFalse(selected)
+        for text, reason in [
+            ("not JSON", "stop"),
+            (json.dumps({"track_1": list(toc)[:8]}), "length"),
+            (
+                json.dumps(
+                    {
+                        "track_1": list(toc)[:7],
+                        "track_2": [
+                            "12:1006.2",
+                            "12:1006.100 | § 1006.2 Definitions.",
+                            "31:1006.100",
+                        ],
+                    }
+                ),
+                "stop",
+            ),
+        ]:
+            pool.chat.return_value = (text, {"finish_reason": reason})
+            selected, meta = pipeline.select_sections(pool, "test", toc, 8192)
+            self.assertFalse(selected)
+            self.assertTrue(meta["fallback"])
+
+    def test_nested_heading_stops_before_next_rule(self):
+        hit = pipeline.section_toc(CORPUS, [FDIC])["12:328.5"]
+        text, _ = pipeline.expand_chunk_text(CORPUS, hit, full_section=True)
+        self.assertIn("Figure 1 to Paragraph (b)", text)
+        self.assertIn("Display of FDIC official digital sign.", text)
+        self.assertNotIn("§ 328.6 Official advertising", text)
+
+    @patch.object(pipeline.legal_lint, "append_lint_trace")
+    @patch.object(pipeline.search_corpus, "default_embed_url", return_value=None)
+    def test_exact_sections_reach_scouts_only(self, _embed, _log):
+        tracks = [
+            {"queries": [{"query": query, "bucket": bucket, "doc": doc}]}
+            for query, bucket, doc in [
+                ("new account savings deposit", "primary", REG_CC),
+                ("telephone call frequency", "primary", REG_F),
+                ("debt collection", "exam_manuals", "cfpb_supervision_exam_manual"),
+                ("electronic consumer consent", "primary", ESIGN),
+            ]
+        ]
+        plan = {"primary_docs": [REG_F, REG_CC], "tracks": tracks}
+        keys = [
+            "12:1006." + n for n in ("6", "14", "18", "22", "34", "38", "42", "100")
+        ]
+        selection = {
+            "track_1": ["12:229.2", "12:1006.2 | § 1006.2 Definitions."],
+            "track_2": keys + ["12:1006.2", "12:1006.999"],
+        }
+        messages = {}
+        pool = Mock()
+        pool.pick.side_effect = lambda role, idx=None: f"{role}:{idx}"
+
+        def chat(endpoint, system, user, **kwargs):
+            messages[endpoint] = user
+            if system == pipeline.PLANNER_SYSTEM:
+                return json.dumps(plan), {}
+            if system == pipeline.SECTION_SYSTEM:
+                return json.dumps(selection), {"finish_reason": "stop"}
+            return "Scout quotation" if endpoint.startswith("scouts:") else "Memo", {}
+
+        pool.chat.side_effect = chat
+        _, trace = pipeline.run_pipeline("Question", pool)
+        self.assertEqual(trace["config"]["scout_max_words"], 1000)
+        self.assertEqual(
+            [item["section"] for item in trace["selected_sections"]],
+            ["12:229.2", "12:1006.2", *keys],
+        )
+        coverage, rules, manuals, other = (messages[f"scouts:{i}"] for i in range(4))
+        self.assertIn("§ 229.2 Definitions. [SECTION WINDOW]", coverage)
+        self.assertIn("§ 1006.2 Definitions. [FULL SECTION]", coverage)
+        self.assertIn("appendix_e", coverage)
+        self.assertGreater(len(rules), 36000)
+        for key in keys:
+            self.assertEqual(rules.count("| § " + key.split(":")[1] + " "), 1)
+        self.assertIn("15 U.S.C. 7001(c)", rules)
+        self.assertIn("three years after the date of the call.", rules)
+        self.assertIn("supplement_i", rules)
+        self.assertIn("cfpb_supervision_exam_manual", manuals)
+        self.assertIn("15_usc_7001.md [FULL SECTION]", other)
+        self.assertIn("recent_rulemakings_2024_2026.md", other)
+        draft_prompt = messages["drafter:None"]
+        self.assertEqual(draft_prompt.count("Scout quotation"), 4)
+        self.assertNotIn("primary_docs", draft_prompt)
+        self.assertNotIn("12:1006", draft_prompt)
+        self.assertNotIn("corpus/", draft_prompt)

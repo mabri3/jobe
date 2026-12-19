@@ -1,0 +1,1115 @@
+#!/usr/bin/env python3
+"""Direct-to-llama-server parallel FinTech legal pipeline (zero OpenCode, zero pip deps).
+
+Pipeline stages:
+  1. Planner -> primary catalog slugs + 4 tracks; TOC selector -> exact CFR sections
+  2. SQLite section expansion + in-process hybrid BM25 / vector retrieval
+  3. 4 Parallel Verbatim Scouts (split 2/2 across Q and M) -> clean verbatim evidence packets
+  4. Zero-context Fresh Drafter (single or optional --parallel-draft 2-way split)
+  5. In-process legal_lint.py gate + optional 1-shot citation repair
+
+Usage:
+  python3 scripts/reg_pipeline.py "Your FinTech legal question..."
+  python3 scripts/reg_pipeline.py --question-file q.txt --parallel-draft --drafter q
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import itertools
+import json
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+
+import legal_lint  # noqa: E402
+import search_corpus  # noqa: E402
+
+DEFAULT_MODELS_YAML = ROOT / "evals/models.yaml"
+DEFAULT_PLANNER_MAX_TOKENS = 8192
+DEFAULT_SCOUT_MAX_TOKENS = 8192
+DEFAULT_DRAFTER_MAX_TOKENS = 32768
+DEFAULT_PARALLEL_DRAFTER_MAX_TOKENS = 24576
+DEFAULT_SCOUT_MAX_WORDS = 1000
+DEFAULT_DRAFT_MAX_WORDS = 2200
+THINK_RE = re.compile(r"<think>[\s\S]*?</think>\s*", re.IGNORECASE)
+JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+
+
+def parse_models_yaml(path: Path) -> dict[str, Any]:
+    """Minimal zero-dependency YAML parser for evals/models.yaml."""
+    data: dict[str, Any] = {"endpoints": {}, "roles": {}}
+    section = None
+    cur_ep = None
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        key, sep, val = line.strip().partition(":")
+        if not sep:
+            continue
+        key, val = key.strip(), val.strip()
+        if indent == 0:
+            section = key
+            cur_ep = None
+            data.setdefault(section, {})
+        elif indent == 2 and section == "endpoints":
+            cur_ep = key
+            data["endpoints"][cur_ep] = {}
+        elif indent == 4 and section == "endpoints" and cur_ep:
+            if val.isdigit():
+                data["endpoints"][cur_ep][key] = int(val)
+            else:
+                data["endpoints"][cur_ep][key] = val.strip("'\"")
+        elif indent == 2 and section == "roles":
+            if val.startswith("[") and val.endswith("]"):
+                items = [
+                    x.strip().strip("'\"") for x in val[1:-1].split(",") if x.strip()
+                ]
+                data["roles"][key] = items
+            else:
+                data["roles"][key] = [val.strip("'\"")] if val else []
+    return data
+
+
+def _strip_think(text: str) -> str:
+    return THINK_RE.sub("", text).strip()
+
+
+class EndpointPool:
+    """Thread-safe OpenAI-compatible HTTP client with per-endpoint slot semaphores."""
+
+    def __init__(self, config: dict[str, Any]):
+        self.endpoints: dict[str, dict[str, Any]] = {}
+        self.sems: dict[str, threading.Semaphore] = {}
+        self.models: dict[str, str] = {}
+        self._lock = threading.Lock()
+        self._rr: dict[str, itertools.cycle] = {}
+        self.roles: dict[str, list[str]] = {
+            k: list(v) for k, v in config.get("roles", {}).items()
+        }
+
+        for name, cfg in config.get("endpoints", {}).items():
+            base = str(cfg["base_url"]).rstrip("/")
+            slots = int(cfg.get("slots", 1))
+            timeout = int(cfg.get("timeout", 300))
+            self.endpoints[name] = {
+                "base_url": base,
+                "slots": slots,
+                "timeout": timeout,
+                "model": cfg.get("model"),
+            }
+            self.sems[name] = threading.Semaphore(max(1, slots))
+
+    def override_role(self, role: str, names_csv: str | None) -> None:
+        if not names_csv:
+            return
+        names = [x.strip() for x in names_csv.split(",") if x.strip()]
+        for n in names:
+            if n not in self.endpoints:
+                raise ValueError(
+                    f"Unknown endpoint {n!r} for role {role!r}; available: {sorted(self.endpoints)}"
+                )
+        self.roles[role] = names
+
+    def pick(self, role: str, idx: int | None = None) -> str:
+        candidates = self.roles.get(role) or list(self.endpoints.keys())
+        if not candidates:
+            raise ValueError(f"No endpoints configured for role {role!r}")
+        if idx is not None:
+            return candidates[idx % len(candidates)]
+        with self._lock:
+            if role not in self._rr:
+                self._rr[role] = itertools.cycle(candidates)
+            return next(self._rr[role])
+
+    def _resolve_model(self, ep_name: str) -> str:
+        with self._lock:
+            if ep_name in self.models:
+                return self.models[ep_name]
+        ep = self.endpoints[ep_name]
+        if ep.get("model"):
+            model_id = str(ep["model"])
+        else:
+            model_id = "local-model"
+            try:
+                req = urllib.request.Request(f"{ep['base_url']}/models")
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    items = payload.get("data") or []
+                    if items and items[0].get("id"):
+                        model_id = str(items[0]["id"])
+            except Exception:
+                pass
+        with self._lock:
+            self.models[ep_name] = model_id
+        return model_id
+
+    def chat(
+        self,
+        ep_name: str,
+        system: str,
+        user: str,
+        *,
+        temperature: float = 0.1,
+        max_tokens: int = 8192,
+        retries: int = 1,
+        fast_json: bool = False,
+    ) -> tuple[str, dict[str, Any]]:
+        ep = self.endpoints[ep_name]
+        model_id = self._resolve_model(ep_name)
+        url = f"{ep['base_url']}/chat/completions"
+        payload = {
+            "model": model_id,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if fast_json:
+            payload["response_format"] = {"type": "json_object"}
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        body = json.dumps(payload).encode("utf-8")
+
+        last_err: Exception | None = None
+        for attempt in range(retries + 1):
+            t0 = time.monotonic()
+            with self.sems[ep_name]:
+                try:
+                    req = urllib.request.Request(
+                        url, data=body, headers={"Content-Type": "application/json"}
+                    )
+                    with urllib.request.urlopen(req, timeout=ep["timeout"]) as resp:
+                        raw = json.loads(resp.read().decode("utf-8"))
+                    choice = raw["choices"][0]
+                    msg = choice["message"]
+                    content = _strip_think(str(msg.get("content") or ""))
+                    if not content and msg.get("reasoning_content"):
+                        content = _strip_think(str(msg["reasoning_content"]))
+                    meta = {
+                        "endpoint": ep_name,
+                        "model": model_id,
+                        "elapsed_s": round(time.monotonic() - t0, 2),
+                        "retries": attempt,
+                        "finish_reason": choice.get("finish_reason"),
+                        "usage": raw.get("usage") or {},
+                    }
+                    return content, meta
+                except Exception as exc:
+                    last_err = exc
+                    if attempt < retries:
+                        time.sleep(2.0)
+        raise RuntimeError(f"Endpoint {ep_name} ({url}) failed: {last_err}")
+
+
+def hybrid_search_ids(
+    corpus_dir: Path,
+    query: str,
+    bucket: str | None = None,
+    doc: str | None = None,
+    top: int = 6,
+    commentary_docs: tuple[str, ...] = (),
+) -> list[dict[str, Any]]:
+    """Run in-process Hybrid BM25 + Vector RRF search against corpus/.corpus_index.sqlite."""
+    db_path = corpus_dir / ".corpus_index.sqlite"
+    if not db_path.exists():
+        return []
+    conn = sqlite3.connect(db_path)
+    fts_q, _ = search_corpus.build_fts_query(query, expand=True)
+    # Restrict both rankings before taking top-k: primary text otherwise crowds
+    # out the official interpretations of the very same section.
+    where, params = [], []
+    if bucket in search_corpus.BUCKETS:
+        where.append("c.bucket = ?")
+        params.append(bucket)
+    if commentary_docs:
+        where.append("c.doc IN (" + ",".join("?" for _ in commentary_docs) + ")")
+        params.extend(commentary_docs)
+        where.append(
+            "(c.path LIKE '%supplement%' OR c.path LIKE '%appendix_e%comment%')"
+        )
+    elif doc:
+        where.append("(c.doc LIKE ? OR c.path LIKE ?)")
+        params.extend([f"%{doc}%", f"%{doc}%"])
+    filters = " AND ".join(where) or "1"
+
+    try:
+        bm25_rows = conn.execute(
+            f"""
+            SELECT c.id FROM chunks_fts
+            JOIN chunks c ON c.id = chunks_fts.rowid
+            WHERE chunks_fts MATCH ? AND {filters}
+            ORDER BY bm25(chunks_fts, 4.0, 1.0, 2.0)
+            LIMIT ?
+            """,
+            [fts_q, *params, max(top * 5, 25)],
+        ).fetchall()
+    except sqlite3.OperationalError:
+        bm25_rows = []
+
+    scores: dict[int, float] = {}
+    for rank, (cid,) in enumerate(bm25_rows, start=1):
+        scores[cid] = scores.get(cid, 0.0) + 1.0 / (60.0 + rank)
+
+    vec_count = conn.execute("SELECT COUNT(*) FROM chunk_vectors").fetchone()[0]
+    embed_url = search_corpus.default_embed_url() if vec_count > 0 else None
+    if vec_count > 0 and embed_url:
+        try:
+            raw_q = search_corpus.fetch_embeddings(
+                [f"search_query: {query}"], embed_url, "nomic-embed-text", timeout=5
+            )[0]
+            v_rows = conn.execute(
+                f"SELECT v.chunk_id, v.vec FROM chunk_vectors v JOIN chunks c ON c.id = v.chunk_id WHERE {filters}",
+                params,
+            ).fetchall()
+            if v_rows:
+                import math
+                import struct
+
+                norm = math.sqrt(sum(x * x for x in raw_q)) or 1.0
+                q_list = [x / norm for x in raw_q]
+                fmt = f"<{len(q_list)}e"
+                scored = [
+                    (sum(a * b for a, b in zip(q_list, struct.unpack(fmt, r[1]))), r[0])
+                    for r in v_rows
+                ]
+                scored.sort(key=lambda t: t[0], reverse=True)
+                for rank, (_, cid) in enumerate(scored[: max(top * 5, 25)], start=1):
+                    scores[cid] = scores.get(cid, 0.0) + 1.0 / (60.0 + rank)
+        except Exception:
+            pass
+
+    ranked = sorted(scores, key=lambda cid: scores[cid], reverse=True)[:top]
+    out: list[dict[str, Any]] = []
+    for cid in ranked:
+        row = conn.execute(
+            "SELECT id, bucket, doc, path, heading, start_line, end_line, body FROM chunks WHERE id = ?",
+            (cid,),
+        ).fetchone()
+        if row:
+            out.append(
+                {
+                    "id": row[0],
+                    "bucket": row[1],
+                    "doc": row[2],
+                    "path": row[3],
+                    "heading": row[4],
+                    "start_line": row[5],
+                    "end_line": row[6],
+                    "body": row[7],
+                }
+            )
+    conn.close()
+    if not out and doc and not commentary_docs:
+        return hybrid_search_ids(corpus_dir, query, bucket=bucket, doc=None, top=top)
+    return out
+
+
+def expand_chunk_text(
+    corpus_dir: Path,
+    hit: dict[str, Any],
+    full_section: bool,
+    max_section_chars: int = 22000,
+) -> tuple[str, tuple[str, str, int, int]]:
+    """Return formatted excerpt text and a dedup key (path, heading, start_line, end_line)."""
+    if not full_section:
+        key = (hit["path"], hit["heading"], hit["start_line"], hit["end_line"])
+        txt = f"=== {hit['path']}:{hit['start_line']}-{hit['end_line']} | {hit['heading']} ===\n{hit['body']}"
+        return txt, key
+    conn = sqlite3.connect(corpus_dir / ".corpus_index.sqlite")
+    is_usc = "usc" in hit["path"].lower()
+    if is_usc:
+        siblings = conn.execute(
+            "SELECT id, start_line, end_line, body FROM chunks WHERE path = ? ORDER BY id",
+            (hit["path"],),
+        ).fetchall()
+    elif hit["heading"].startswith("§ ") and "appendix" not in hit["path"].lower():
+        # A figure or standalone notice can split a section into multiple
+        # headings. Stop at the next section (including reserved ranges).
+        siblings = conn.execute(
+            """SELECT id, start_line, end_line, body FROM chunks
+               WHERE path = :path AND bucket = 'primary' AND doc = :doc
+                 AND id >= (SELECT MIN(id) FROM chunks WHERE path = :path AND heading = :heading)
+                 AND id < COALESCE((SELECT MIN(id) FROM chunks
+                     WHERE path = :path AND id > :id AND heading LIKE '§%' AND heading != :heading),
+                     9223372036854775807)
+               ORDER BY id""",
+            hit,
+        ).fetchall()
+    else:
+        siblings = conn.execute(
+            "SELECT id, start_line, end_line, body FROM chunks WHERE path = ? AND heading = ? ORDER BY id",
+            (hit["path"], hit["heading"]),
+        ).fetchall()
+    conn.close()
+    if not siblings:
+        if "body" not in hit:
+            raise ValueError(
+                f"Section no longer indexed: {hit['path']} | {hit['heading']}"
+            )
+        key = (hit["path"], hit["heading"], hit["start_line"], hit["end_line"])
+        txt = f"=== {hit['path']}:{hit['start_line']}-{hit['end_line']} | {hit['heading']} ===\n{hit['body']}"
+        return txt, key
+    label_heading = hit["path"].rsplit("/", 1)[-1] if is_usc else hit["heading"]
+    full_body = "\n\n".join(r[3] for r in siblings)
+    if len(full_body) <= max_section_chars:
+        s0, e1 = siblings[0][1], siblings[-1][2]
+        key = (hit["path"], label_heading, s0, e1)
+        return (
+            f"=== {hit['path']}:{s0}-{e1} | {label_heading} [FULL SECTION] ===\n{full_body}",
+            key,
+        )
+    # Mega-section (e.g., 47 CFR § 64.1200): return a contiguous window centered on the matched chunk
+    pos = next((i for i, r in enumerate(siblings) if r[0] == hit["id"]), 0)
+    lo = hi = pos
+    total = len(siblings[pos][3])
+    while True:
+        grew = False
+        if (
+            hi + 1 < len(siblings)
+            and total + len(siblings[hi + 1][3]) + 2 <= max_section_chars
+        ):
+            hi += 1
+            total += len(siblings[hi][3]) + 2
+            grew = True
+        if lo - 1 >= 0 and total + len(siblings[lo - 1][3]) + 2 <= max_section_chars:
+            lo -= 1
+            total += len(siblings[lo][3]) + 2
+            grew = True
+        if not grew:
+            break
+    window = siblings[lo : hi + 1]
+    s0, e1 = window[0][1], window[-1][2]
+    body = "\n\n".join(r[3] for r in window)
+    key = (hit["path"], label_heading, s0, e1)
+    return (
+        f"=== {hit['path']}:{s0}-{e1} | {label_heading} [SECTION WINDOW] ===\n{body}",
+        key,
+    )
+
+
+PLANNER_SYSTEM = """You are a senior FinTech regulatory research planner.
+Given a legal/product question and the local corpus catalog, output STRICT JSON.
+Select 1–4 distinct primary_docs using ONLY exact slugs under Primary Regulations, most important first. Include every directly governing CFR part, including overlapping parts. Their section headings will be used for exact retrieval. Keep ancillary regimes and USC statutes in the search queries even if not selected.
+Provide exactly 4 retrieval tracks in this order:
+- Track 1: Primary CFR/USC definitions, coverage, exclusions & entity scope — ALWAYS include a dedicated query for the primary regulation's Definitions & Scope section (e.g., § 229.2, § 328.101, § 1006.2, § 1026.2, § 1005.2, 15 U.S.C. § 1681a).
+- Track 2: Primary CFR substantive rules, exceptions, timelines, dollar caps, electronic delivery/record-retention rules & Supplement I / Official Interpretations / Appendix E Commentary.
+- Track 3: Supervisory & Exam Manuals (CFPB Supervision Manual, FTC .com Disclosures / Dark Patterns, Interagency TPRM/BaaS, FFIEC BSA/AML, FDIC Part 328 Q&As).
+- Track 4: Cross-regime overlaps (E-SIGN `15_usc_esign`, TCPA `47_cfr_64_1200`, SEC Rule 482 `17_cfr_230_482`, FTC Credit Practices `16_cfr_444_title_16_part_444`, deposit insurance/brokered/sweep `12_cfr_330_fdic_deposit_insurance` / `12_cfr_337_title_12_part_337` / `12_cfr_360_title_12_part_360`, MSB/bank SARs `31_cfr_1022_bsa_msb` / `12_cfr_21_title_12_part_21` / `12_cfr_353_title_12_part_353`, FCRA `15_usc_fcra`) AND `recent_rulemakings_2024_2026`.
+
+Return ONLY valid JSON:
+{
+  "primary_docs": ["exact primary catalog slug"],
+  "tracks": [
+    {
+      "name": "short track title",
+      "focus": "1-sentence instruction for the Verbatim Scout",
+      "queries": [
+        {"query": "targeted legal search terms", "bucket": "primary", "doc": "exact catalog slug or empty"}
+      ]
+    }
+  ]
+}
+Use 3–4 focused queries per track. Include specific factual phrases for Supplement I or Appendix E commentary in tracks 1 and 2. Valid buckets: "primary", "exam_manuals", or "". For "doc", use ONLY an exact slug from the Corpus Catalog (e.g., "12_cfr_229_reg_cc_funds_avail", "15_usc_esign", "47_cfr_64_1200") or ""."""
+
+SECTION_SYSTEM = """Select controlling CFR sections for the question from this table of contents.
+Return ONLY one JSON object: {"track_1": ["title:part.section"], "track_2": ["title:part.section"]}.
+Copy ONLY the IDs to the left of | (e.g. "12:1234.5"), never the heading text. Use 8–14 DISTINCT IDs TOTAL across both lists. Aim for 12–14 including companion sections; if fewer than 8 exist, return them all. No ranges, subsections, commentary or explanations.
+Track 1: coverage, definitions, exclusions, entity and channel scope, conditions for applying the rules.
+Track 2: substantive duties, exceptions, timing, thresholds and adjustments, notices, delivery, retention, liability.
+Cover every question and its conditional branches. Look beyond obvious headings: include short implementation provisions, miscellaneous rules, initial disclosures, sending requirements and record retention where relevant. Include companion sections needed to apply a rule correctly. Prioritize governing parts over tangential ones."""
+
+SCOUT_SYSTEM = """You are a Verbatim Legal Research Scout.
+Read the raw statutory/CFR/Supplement I/Exam Manual excerpts provided and extract ONLY the exact provisions relevant to the user's question.
+STRICT RULES:
+1. NO PARAPHRASING OF THRESHOLD RULES: Lead with a **Coverage, Definitions & Exclusions** section quoting every relevant definition, coverage exclusion (e.g., "not in default", "account" = transaction account), entity scope (bank-only vs non-bank), timeline, dollar cap, proviso ("except"/"unless"), and safe harbor verbatim with exact subsection citations (e.g., 12 CFR § 1006.2(i)(2)(vi)(C), 15 U.S.C. § 7001(c)(1)).
+2. NEVER DROP SHORT DECISIVE PROVISIONS: Preserve electronic-delivery/E-SIGN triggers, opt-out notice mandates, and record-retention periods verbatim whenever present in the excerpts.
+3. INCLUDE SUPPLEMENT I / OFFICIAL INTERPRETATIONS and Exam Manual module titles whenever present in the excerpts.
+4. Output ONLY exact citations and brief verbatim quotes. No analysis, paraphrase, gap reports, or claims about what the corpus contains. Other Scouts cover other tracks.
+5. Stay under {scout_max_words} words. When given selected CFR sections, cover each relevant section before spending words on commentary. Quote decisive clauses with their conditions and exceptions; preserve subsection labels, negations, and cross-references."""
+
+DRAFTER_SYSTEM = """You are a senior FinTech regulatory and product counsel drafting a thorough, exam-ready legal analysis from curated verbatim primary-law and supervisory excerpts.
+MANDATORY RULES:
+1. Check Coverage, Exclusions & Entity Scope FIRST before stating any presumption (e.g., servicer "not in default when obtained" under § 1006.2(i)(2)(vi)(C); bank/IDI-only digital signs vs. non-bank Subpart B; Subpart B non-applicability to mobile RDC unless contractually adopted; 2010 single check-processing region eliminating nonlocal checks).
+2. Track exact directional language (`before` vs `after`, `initial` vs `post-initial`, safe harbor vs mandatory gate, advertising-only carve-out vs account-opening/periodic disclosures), temporal triggers (e.g., status "at the time obtained" vs. when collection starts), and medium/channel scope (e.g., voicemail-only vs. SMS/email) verbatim before concluding an exclusion fails or a safe harbor applies. When two regimes apply to one screen/flow, apply the STRICTEST rule.
+3. For bundled products (deposit + MMF sweep, bank + non-bank, credit + debit), tie each headline claim (APY/SEC yield, FDIC insurance, "zero fees") to the specific product backing it and flag cross-product deception.
+4. Check digital-flow E-SIGN consent rules (15 U.S.C. § 7001(c) + reg-specific carve-outs) and statutory record-retention periods.
+5. For any unstated prompt fact that changes the legal outcome, state each conditional branch explicitly and list it under Gating Facts to Confirm. Distinguish live rules from phased-in compliance dates and withdrawn/contested CFPB guidance.
+6. Only cite CFR/U.S.C./Supplement I sections present in the verbatim evidence packets. For exam manuals, cite Manual Name + Module/Section Title (not raw PDF page numbers). State genuine out-of-scope gaps (e.g., state licensing/usury laws) in plain legal language without mentioning internal tools or "loaded corpus".
+7. Structure with clear Markdown headings:
+   - ## Executive Conclusion & Ship Blockers
+   - ## Primary Regulatory Analysis
+   - ## Supervisory / Exam Risk Findings
+   - ## Gating Facts to Confirm
+   - ## Concrete Product & Copy Redlines
+8. Zero placeholders (TBD, [INSERT...]), zero internal agent preambles, zero raw XML/tool tags.
+9. Keep the full memo crisp, exam-ready, and under {draft_max_words} words — no repetition or filler."""
+
+PARALLEL_DRAFTER_A_SYSTEM = (
+    DRAFTER_SYSTEM
+    + "\n\nPARALLEL SECTION ASSIGNMENT: Write ONLY these two sections completely and thoroughly:\n"
+    "1. ## Executive Conclusion & Ship Blockers\n"
+    "2. ## Primary Regulatory Analysis\n"
+    "Do NOT write Supervisory/Exam Risk Findings, Gating Facts, or Redlines (handled by a parallel drafter)."
+)
+
+PARALLEL_DRAFTER_B_SYSTEM = (
+    DRAFTER_SYSTEM
+    + "\n\nPARALLEL SECTION ASSIGNMENT: Write ONLY these three sections completely and thoroughly:\n"
+    "1. ## Supervisory / Exam Risk Findings\n"
+    "2. ## Gating Facts to Confirm\n"
+    "3. ## Concrete Product & Copy Redlines\n"
+    "Do NOT write Executive Conclusion or Primary Regulatory Analysis (handled by a parallel drafter)."
+)
+
+REPAIR_SYSTEM = """You are a precise legal citation editor.
+Fix ONLY the specific unverified citations flagged by the deterministic linter in the draft below.
+- If a subsection does not exist in the verbatim evidence, replace it with the exact verified subsection from the evidence or cite the verified parent section.
+- Do NOT delete substantive legal analysis, do NOT add contradictory paragraphs, and do NOT add any preamble or explanation.
+- Return ONLY the complete, repaired Markdown document."""
+
+REVIEWER_SYSTEM = """You are an adversarial senior FinTech regulatory partner reviewing a draft legal memo against the verbatim primary-law and supervisory evidence packet BEFORE it goes to a client or bank examiner.
+Audit the draft ruthlessly for these 6 defect classes and return the COMPLETE, CORRECTED Markdown memo (no review notes, no preamble, stay under {draft_max_words} words):
+1. DEFINED-TERM SUBSTITUTION: Whenever a statute or regulation defines a term (e.g., "account" excluding savings deposits, "debt collector" excluding debts "not in default at the time obtained", "creditor", "consumer", "financial institution"), enforce that exact definition everywhere in the part — NEVER dismiss a statutory definition as irrelevant or substitute colloquial meaning.
+2. TEMPORAL, DIRECTIONAL & CHANNEL TRIGGERS: Verify "at the time obtained" vs. "when collection starts", "in the initial communication" vs. "within 5 days after", "before" vs. "after", safe harbor vs. mandatory gate, and medium scope (e.g., voicemail-only vs. SMS/email). Do not invent facts not in the user's question.
+3. BOOLEAN, CALENDAR & THRESHOLD MATH: Verify `and` vs. `or` (disjunctive vs. conjunctive exclusions), `any` vs. `all` (e.g., joint holders), exact business-day counting (count business days carefully week by week), and exact dollar comparisons (e.g., $6,500 vs. $6,725).
+4. CROSS-SECTION CONSISTENCY & COPY NEGATIONS: Ensure Executive Conclusion, Primary Analysis, Supervisory Findings, Gating Facts, and Concrete Redlines never contradict each other, and check every redlined copy snippet for inverted negations (e.g., accidentally writing "not insured" for an insured deposit).
+5. VERBATIM EVIDENCE COMPLETENESS: If the draft falsely claims a rule or definition is "not in the excerpts" when it IS present in the verbatim evidence packet, fix the draft to state the rule accurately with its exact verified citation.
+6. NO OUT-OF-TOPIC LEAKAGE: Remove any citations or boilerplate from unrelated regulations that do not govern the question. Keep only verified citations from the evidence packet."""
+
+
+def _json_object(text: str) -> dict[str, Any]:
+    m = JSON_BLOCK_RE.search(text)
+    raw = m.group(1).strip() if m else text.strip()
+    start, end = raw.find("{"), raw.rfind("}")
+    if start != -1 and end != -1:
+        raw = raw[start : end + 1]
+    try:
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _parse_plan_json(
+    text: str, question: str, index_md: str
+) -> tuple[list[dict[str, Any]], list[str], bool]:
+    obj = _json_object(text)
+    tracks = obj.get("tracks")
+    if (
+        isinstance(tracks, list)
+        and len(tracks) == 4
+        and all(
+            isinstance(t, dict)
+            and isinstance(t.get("queries"), list)
+            and all(isinstance(q, dict) for q in t["queries"])
+            for t in tracks
+        )
+    ):
+        primary = index_md.partition("## Primary Regulations")[2].partition("\n## ")[0]
+        catalog = set(re.findall(r"^- `([^`]+)`", primary, re.MULTILINE))
+        requested = obj.get("primary_docs")
+        docs = (
+            [d for d in requested if isinstance(d, str) and d in catalog]
+            if isinstance(requested, list)
+            else []
+        )
+        # Older plans still carry catalog slugs in the two primary tracks.
+        if not docs:
+            docs = [
+                q["doc"]
+                for t in tracks[:2]
+                for q in t["queries"]
+                if isinstance(q.get("doc"), str) and q["doc"] in catalog
+            ]
+        return tracks, list(dict.fromkeys(docs))[:4], False
+    # Safe fallback if planner JSON is malformed
+    return (
+        [
+            {
+                "name": "Primary Coverage & Exclusions",
+                "focus": "Coverage, definitions, exclusions, entity scope",
+                "queries": [{"query": question[:180], "bucket": "primary", "doc": ""}],
+            },
+            {
+                "name": "Primary Rules & Supplement I",
+                "focus": "Substantive rules, timelines, Supplement I",
+                "queries": [
+                    {
+                        "query": f"{question[:140]} Supplement I Official Interpretations",
+                        "bucket": "primary",
+                        "doc": "",
+                    }
+                ],
+            },
+            {
+                "name": "Exam Manuals & Supervisory Risk",
+                "focus": "CFPB, FTC, Interagency, FFIEC, FDIC guidance",
+                "queries": [
+                    {"query": question[:180], "bucket": "exam_manuals", "doc": ""}
+                ],
+            },
+            {
+                "name": "Recent Rulemakings & Cross-Regime",
+                "focus": "Recent 2024-2026 rulemakings, E-SIGN, cross-regime",
+                "queries": [
+                    {
+                        "query": question[:140],
+                        "bucket": "exam_manuals",
+                        "doc": "recent_rulemakings",
+                    }
+                ],
+            },
+        ],
+        [],
+        True,
+    )
+
+
+def section_toc(corpus_dir: Path, primary_docs: list[str]) -> dict[str, dict[str, Any]]:
+    """Map title:part.section to the first chunk of each selectable CFR section."""
+    db = corpus_dir / ".corpus_index.sqlite"
+    toc = {}
+    if not primary_docs or not db.exists():
+        return toc
+    with closing(sqlite3.connect(db)) as conn:
+        for doc in primary_docs:
+            # USC statutes have nested headings and remain path-based hybrid hits.
+            title, sep, _ = doc.partition("_cfr_")
+            if not sep:
+                continue
+            rows = conn.execute(
+                """SELECT path, heading, MIN(id) FROM chunks
+                   WHERE bucket = 'primary' AND doc = ? AND heading LIKE '§%'
+                     AND LOWER(path) NOT LIKE '%supplement%' AND LOWER(path) NOT LIKE '%appendix%'
+                     AND heading NOT LIKE '%[Reserved]%'
+                   GROUP BY path, heading ORDER BY MIN(id)""",
+                (doc,),
+            )
+            for path, heading, cid in rows:
+                match = re.match(r"§\s*(\d+\.\d+)\b", heading)
+                if match:
+                    key = f"{title}:{match[1]}"
+                    toc[key] = {"id": cid, "doc": doc, "path": path, "heading": heading}
+    return toc
+
+
+def select_sections(
+    pool: EndpointPool,
+    question: str,
+    toc: dict[str, dict[str, Any]],
+    max_tokens: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Only TOC keys can become hits; the model never supplies a path, SQL or source text."""
+    if not toc:
+        return [], {"skipped": True, "fallback": "no CFR headings"}
+    rows = {f"{key} | {hit['heading']}": key for key, hit in toc.items()}
+    headings = "\n".join(rows)
+    ep = pool.pick("planner")
+    try:
+        text, meta = pool.chat(
+            ep,
+            SECTION_SYSTEM,
+            f"Question:\n{question}\n\nCFR table of contents:\n{headings}\n\n"
+            f"Return {min(8, len(toc))}–{min(14, len(toc))} different IDs across the two tracks.",
+            temperature=0.0,
+            max_tokens=min(max_tokens, 4096),
+            fast_json=True,
+            retries=0,
+        )
+    except RuntimeError as exc:
+        return [], {"endpoint": ep, "fallback": str(exc)}
+    obj = _json_object(text)
+    selected = {}
+    for track in (1, 2):
+        keys = obj.get(f"track_{track}")
+        if isinstance(keys, list):
+            for item in keys:
+                if not isinstance(item, str):
+                    continue
+                # Some endpoints copy an entire TOC row. Accept it only verbatim.
+                key = rows.get(item, item)
+                if key in toc and key not in selected and len(selected) < 14:
+                    selected[key] = {**toc[key], "section": key, "track": track}
+    if meta.get("finish_reason") == "length" or len(selected) < min(8, len(toc)):
+        return [], {
+            **meta,
+            "fallback": f"incomplete selection ({len(selected)} valid IDs)",
+        }
+    return list(selected.values()), {**meta, "fallback": False}
+
+
+def gather_track_raw(
+    corpus_dir: Path,
+    track: dict[str, Any],
+    max_chars: int = 36000,
+    *,
+    commentary_docs: tuple[str, ...] = (),
+) -> str:
+    seen_spans: set[tuple[str, str, int, int]] = set()
+    blocks: list[str] = []
+    total = 0
+    queries = track.get("queries") or []
+    hits_per_query: list[list[dict[str, Any]]] = []
+    for qobj in queries[:4]:
+        q = str(qobj.get("query") or "").strip()
+        if not q:
+            continue
+        bkt = str(qobj.get("bucket") or "").strip() or None
+        doc = str(qobj.get("doc") or "").strip() or None
+        # Once the section selector has covered a part, use these queries for
+        # its commentary. Other sources (including USC) keep normal retrieval.
+        commentary = ()
+        if (
+            commentary_docs
+            and bkt in (None, "primary")
+            and (not doc or doc in commentary_docs)
+        ):
+            commentary = (doc,) if doc else commentary_docs
+            bkt = "primary"
+        hits_per_query.append(
+            hybrid_search_ids(
+                corpus_dir, q, bucket=bkt, doc=doc, top=4, commentary_docs=commentary
+            )
+        )
+    # Round-robin across queries by rank so query #1 cannot starve queries #2-#4
+    max_rank = max((len(h) for h in hits_per_query), default=0)
+    for rank in range(max_rank):
+        for hits in hits_per_query:
+            if rank >= len(hits):
+                continue
+            h = hits[rank]
+            # Expand full CFR section or USC statute for primary bucket; keep chunk for long manuals/commentary
+            is_cfr_sec = (
+                h["bucket"] == "primary"
+                and ("§" in h["heading"] or "usc" in h["path"].lower())
+                and "supplement" not in h["path"].lower()
+                and "appendix" not in h["path"].lower()
+            )
+            txt, span_key = expand_chunk_text(corpus_dir, h, full_section=is_cfr_sec)
+            if span_key in seen_spans:
+                continue
+            if total + len(txt) > max_chars and blocks:
+                continue
+            seen_spans.add(span_key)
+            blocks.append(txt)
+            total += len(txt)
+    return "\n\n".join(blocks)
+
+
+def retrieve_tracks(
+    corpus_dir: Path, tracks: list[dict[str, Any]], selected: list[dict[str, Any]]
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Give every selection its full expansion/window, independent of the hybrid budget."""
+    exact = [[] for _ in tracks]
+    spans = []
+    for hit in selected:
+        text, (_, _, start, end) = expand_chunk_text(corpus_dir, hit, full_section=True)
+        exact[hit["track"] - 1].append(text)
+        spans.append(
+            {
+                **hit,
+                "start_line": start,
+                "end_line": end,
+                "window": "[SECTION WINDOW]" in text,
+            }
+        )
+
+    docs = tuple(dict.fromkeys(hit["doc"] for hit in selected))
+
+    def gather(idx: int) -> str:
+        if not exact[idx]:
+            return gather_track_raw(corpus_dir, tracks[idx])
+        sections = "\n\n".join(exact[idx])
+        # Reserve space for interpretations even when the rules alone exceed 36k.
+        extra = gather_track_raw(
+            corpus_dir,
+            tracks[idx],
+            max_chars=max(12000, 36000 - len(sections)),
+            commentary_docs=docs,
+        )
+        return f"Selected CFR sections:\n{sections}" + (
+            f"\n\nAdditional excerpts:\n{extra}" if extra else ""
+        )
+
+    with ThreadPoolExecutor(max_workers=len(tracks)) as ex:
+        raw = list(ex.map(gather, range(len(tracks))))
+    return raw, spans
+
+
+def run_pipeline(
+    question: str,
+    pool: EndpointPool,
+    *,
+    corpus_dir: Path = ROOT / "corpus",
+    scratch_dir: Path | None = None,
+    parallel_draft: bool = False,
+    planner_max_tokens: int = DEFAULT_PLANNER_MAX_TOKENS,
+    scout_max_tokens: int = DEFAULT_SCOUT_MAX_TOKENS,
+    drafter_max_tokens: int | None = None,
+    scout_max_words: int = DEFAULT_SCOUT_MAX_WORDS,
+    draft_max_words: int = DEFAULT_DRAFT_MAX_WORDS,
+) -> tuple[str, dict[str, Any]]:
+    t_total = time.monotonic()
+    effective_drafter_max_tokens = (
+        drafter_max_tokens
+        if drafter_max_tokens is not None
+        else (
+            DEFAULT_PARALLEL_DRAFTER_MAX_TOKENS
+            if parallel_draft
+            else DEFAULT_DRAFTER_MAX_TOKENS
+        )
+    )
+    effective_repair_max_tokens = (
+        drafter_max_tokens
+        if drafter_max_tokens is not None
+        else DEFAULT_DRAFTER_MAX_TOKENS
+    )
+    trace: dict[str, Any] = {
+        "parallel_draft": parallel_draft,
+        "config": {
+            "planner_max_tokens": planner_max_tokens,
+            "scout_max_tokens": scout_max_tokens,
+            "drafter_max_tokens": effective_drafter_max_tokens,
+            "repair_max_tokens": effective_repair_max_tokens,
+            "scout_max_words": scout_max_words,
+            "draft_max_words": draft_max_words,
+        },
+        "stages": {},
+    }
+    if scratch_dir:
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+
+    scout_system = SCOUT_SYSTEM.format(scout_max_words=scout_max_words)
+    drafter_system = DRAFTER_SYSTEM.format(draft_max_words=draft_max_words)
+    parallel_drafter_a_system = PARALLEL_DRAFTER_A_SYSTEM.format(
+        draft_max_words=draft_max_words
+    )
+    parallel_drafter_b_system = PARALLEL_DRAFTER_B_SYSTEM.format(
+        draft_max_words=draft_max_words
+    )
+
+    # Stage 1a: Fast Planner (high max_tokens so thinking tokens never truncate JSON)
+    index_md = (
+        (corpus_dir / "INDEX.md").read_text(encoding="utf-8")
+        if (corpus_dir / "INDEX.md").exists()
+        else ""
+    )
+    planner_ep = pool.pick("planner")
+    plan_txt, plan_meta = pool.chat(
+        planner_ep,
+        PLANNER_SYSTEM,
+        f"Corpus catalog:\n{index_md[:6000]}\n\nQuestion:\n{question}",
+        temperature=0.0,
+        max_tokens=planner_max_tokens,
+    )
+    tracks, primary_docs, used_fallback = _parse_plan_json(plan_txt, question, index_md)
+    trace["stages"]["planner"] = {
+        **plan_meta,
+        "primary_docs": primary_docs,
+        "tracks": [t.get("name", "") for t in tracks],
+        "fallback": used_fallback,
+    }
+
+    # Stage 1b: Select from real CFR headings only; fall back to hybrid on failure.
+    toc = section_toc(corpus_dir, primary_docs)
+    selected, selector_meta = select_sections(pool, question, toc, planner_max_tokens)
+    trace["stages"]["section_selector"] = {**selector_meta, "toc_size": len(toc)}
+
+    # Stage 2: Exact CFR text plus hybrid commentary, statutes, manuals and cross-regime hits.
+    t0 = time.monotonic()
+    raw_by_track, trace["selected_sections"] = retrieve_tracks(
+        corpus_dir, tracks, selected
+    )
+    # Always include recent_rulemakings_2024_2026.md in track 4 if not already present
+    rm_path = corpus_dir / "exam_manuals/recent_rulemakings_2024_2026.md"
+    if (
+        rm_path.exists()
+        and raw_by_track
+        and "recent_rulemakings_2024_2026.md" not in raw_by_track[-1]
+    ):
+        raw_by_track[-1] = (
+            raw_by_track[-1]
+            + "\n\n=== corpus/exam_manuals/recent_rulemakings_2024_2026.md ===\n"
+            + rm_path.read_text(encoding="utf-8")
+        ).strip()
+    trace["stages"]["retrieval"] = {
+        "elapsed_s": round(time.monotonic() - t0, 2),
+        "raw_chars": [len(x) for x in raw_by_track],
+    }
+
+    # Stage 3: 4 Parallel Verbatim Scouts (split evenly across Q and M)
+    t0 = time.monotonic()
+
+    def _run_scout(idx: int) -> tuple[str, dict[str, Any]]:
+        tr = tracks[idx]
+        raw = raw_by_track[idx]
+        if not raw.strip():
+            return (
+                f"### Scout {idx + 1}: {tr.get('name', '')}\n(No relevant excerpts retrieved.)",
+                {"skipped": True},
+            )
+        ep = pool.pick("scouts", idx=idx)
+        user_msg = (
+            f"Question:\n{question}\n\n"
+            f"Track Focus: {tr.get('name', '')} — {tr.get('focus', '')}\n\n"
+            f"Raw Corpus Excerpts:\n{raw}"
+        )
+        out, meta = pool.chat(
+            ep, scout_system, user_msg, temperature=0.1, max_tokens=scout_max_tokens
+        )
+        if scratch_dir:
+            (scratch_dir / f"scout_{idx + 1}.md").write_text(out, encoding="utf-8")
+        return f"### Scout {idx + 1}: {tr.get('name', '')}\n{out}", meta
+
+    with ThreadPoolExecutor(max_workers=len(tracks)) as ex:
+        scout_results = list(ex.map(_run_scout, range(len(tracks))))
+    evidence_packet = "\n\n".join(txt for txt, _ in scout_results)
+    trace["stages"]["scouts"] = {
+        "elapsed_s": round(time.monotonic() - t0, 2),
+        "calls": [m for _, m in scout_results],
+        "evidence_chars": len(evidence_packet),
+    }
+
+    # Stage 4: Zero-Context Fresh Drafter (single or optional --parallel-draft)
+    t0 = time.monotonic()
+    drafter_user = f"Question:\n{question}\n\nVerified Verbatim Evidence Packets:\n{evidence_packet}"
+    if parallel_draft:
+        ep_a = pool.pick("parallel_drafters", idx=0)
+        ep_b = pool.pick("parallel_drafters", idx=1)
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            fut_a = ex.submit(
+                pool.chat,
+                ep_a,
+                parallel_drafter_a_system,
+                drafter_user,
+                temperature=0.1,
+                max_tokens=effective_drafter_max_tokens,
+            )
+            fut_b = ex.submit(
+                pool.chat,
+                ep_b,
+                parallel_drafter_b_system,
+                drafter_user,
+                temperature=0.1,
+                max_tokens=effective_drafter_max_tokens,
+            )
+            part_a, meta_a = fut_a.result()
+            part_b, meta_b = fut_b.result()
+        draft_md = f"{part_a.strip()}\n\n{part_b.strip()}\n"
+        trace["stages"]["drafter"] = {
+            "elapsed_s": round(time.monotonic() - t0, 2),
+            "mode": "parallel",
+            "calls": [meta_a, meta_b],
+        }
+    else:
+        ep_d = pool.pick("drafter")
+        draft_md, meta_d = pool.chat(
+            ep_d,
+            drafter_system,
+            drafter_user,
+            temperature=0.1,
+            max_tokens=effective_drafter_max_tokens,
+        )
+        draft_md = draft_md.strip() + "\n"
+        trace["stages"]["drafter"] = {
+            "elapsed_s": round(time.monotonic() - t0, 2),
+            "mode": "single",
+            "calls": [meta_d],
+        }
+
+    # Stage 4b: Zero-Context Adversarial Legal Reviewer (catches defined-term, logic, math & contradiction bugs)
+    t0 = time.monotonic()
+    ep_rev = pool.pick("repair")
+    reviewer_system = REVIEWER_SYSTEM.format(draft_max_words=draft_max_words)
+    review_user = (
+        f"Question:\n{question}\n\n"
+        f"Draft Memo to Audit & Fix:\n{draft_md}\n\n"
+        f"Verified Verbatim Evidence Packets:\n{evidence_packet}"
+    )
+    reviewed_md, review_meta = pool.chat(
+        ep_rev,
+        reviewer_system,
+        review_user,
+        temperature=0.1,
+        max_tokens=effective_repair_max_tokens,
+    )
+    if reviewed_md.strip():
+        draft_md = reviewed_md.strip() + "\n"
+    trace["stages"]["reviewer"] = {
+        "elapsed_s": round(time.monotonic() - t0, 2),
+        **review_meta,
+    }
+
+    # Stage 5: In-process legal_lint.py Gate + optional 1-shot citation repair
+    t0 = time.monotonic()
+    lint_report = legal_lint.lint_text(
+        draft_md, "<direct-pipeline>", corpus_dir, "general"
+    )
+    legal_lint.append_lint_trace(corpus_dir, lint_report)
+    repaired = False
+    repair_meta = None
+    if lint_report["status"] == "FAIL" and (
+        lint_report["unverified_citations"] or lint_report["placeholders"]
+    ):
+        ep_r = pool.pick("repair")
+        issues = json.dumps(
+            {
+                "unverified_citations": lint_report["unverified_citations"],
+                "placeholders": lint_report["placeholders"],
+            },
+            indent=2,
+        )
+        repair_user = (
+            f"Linter Errors to Fix:\n{issues}\n\n"
+            f"Current Draft:\n{draft_md}\n\n"
+            f"Verified Verbatim Evidence:\n{evidence_packet}"
+        )
+        fixed_md, repair_meta = pool.chat(
+            ep_r,
+            REPAIR_SYSTEM,
+            repair_user,
+            temperature=0.0,
+            max_tokens=effective_repair_max_tokens,
+        )
+        if fixed_md.strip():
+            draft_md = fixed_md.strip() + "\n"
+            repaired = True
+            lint_report = legal_lint.lint_text(
+                draft_md, "<direct-pipeline-repaired>", corpus_dir, "general"
+            )
+            legal_lint.append_lint_trace(corpus_dir, lint_report)
+
+    if scratch_dir:
+        (scratch_dir / "draft.md").write_text(draft_md, encoding="utf-8")
+
+    trace["stages"]["lint"] = {
+        "elapsed_s": round(time.monotonic() - t0, 2),
+        "status": lint_report["status"],
+        "verified_citations": lint_report["verified_citations_count"],
+        "unverified_citations": lint_report["unverified_citations"],
+        "repaired": repaired,
+        "repair_meta": repair_meta,
+    }
+    trace["total_elapsed_s"] = round(time.monotonic() - t_total, 2)
+    return draft_md, trace
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Direct-to-llama-server parallel FinTech legal pipeline."
+    )
+    parser.add_argument("question", nargs="?", help="Legal/product question text")
+    parser.add_argument("--question-file", type=Path, help="Read question from file")
+    parser.add_argument(
+        "--models-config",
+        type=Path,
+        default=DEFAULT_MODELS_YAML,
+        help="Path to models.yaml",
+    )
+    parser.add_argument(
+        "--planner",
+        help="Override planner endpoint(s), comma-separated (e.g. speedy or q,m)",
+    )
+    parser.add_argument(
+        "--scouts", help="Override scout endpoint(s), comma-separated (e.g. q,m)"
+    )
+    parser.add_argument(
+        "--drafter", help="Override drafter endpoint(s), comma-separated (e.g. q or m)"
+    )
+    parser.add_argument(
+        "--parallel-draft",
+        action="store_true",
+        help="Split drafting across 2 parallel Fresh Drafters",
+    )
+    parser.add_argument(
+        "--drafter-max-tokens",
+        type=int,
+        default=None,
+        help=f"Max tokens for Drafter and Repair (default: {DEFAULT_DRAFTER_MAX_TOKENS} single / {DEFAULT_PARALLEL_DRAFTER_MAX_TOKENS} per side in --parallel-draft)",
+    )
+    parser.add_argument(
+        "--scout-max-tokens",
+        type=int,
+        default=DEFAULT_SCOUT_MAX_TOKENS,
+        help=f"Max tokens per Scout call (default: {DEFAULT_SCOUT_MAX_TOKENS})",
+    )
+    parser.add_argument(
+        "--planner-max-tokens",
+        type=int,
+        default=DEFAULT_PLANNER_MAX_TOKENS,
+        help=f"Max tokens for Planner call (default: {DEFAULT_PLANNER_MAX_TOKENS})",
+    )
+    parser.add_argument(
+        "--scout-max-words",
+        type=int,
+        default=DEFAULT_SCOUT_MAX_WORDS,
+        help=f"Target max words per Scout packet (default: {DEFAULT_SCOUT_MAX_WORDS})",
+    )
+    parser.add_argument(
+        "--draft-max-words",
+        type=int,
+        default=DEFAULT_DRAFT_MAX_WORDS,
+        help=f"Target max words for the drafted memo (default: {DEFAULT_DRAFT_MAX_WORDS})",
+    )
+    parser.add_argument(
+        "--scratch-dir",
+        type=Path,
+        help="Optional directory to save scout_*.md and draft.md",
+    )
+    parser.add_argument(
+        "--trace-out", type=Path, help="Optional path to save timing/usage JSON trace"
+    )
+    args = parser.parse_args()
+
+    q = (
+        args.question_file.read_text(encoding="utf-8").strip()
+        if args.question_file
+        else (args.question or "").strip()
+    )
+    if not q:
+        parser.error("Provide a question argument or --question-file")
+
+    cfg = parse_models_yaml(args.models_config)
+    pool = EndpointPool(cfg)
+    pool.override_role("planner", args.planner)
+    pool.override_role("scouts", args.scouts)
+    pool.override_role("drafter", args.drafter)
+    if args.drafter and args.parallel_draft:
+        pool.override_role("parallel_drafters", args.drafter)
+
+    answer, trace = run_pipeline(
+        q,
+        pool,
+        scratch_dir=args.scratch_dir,
+        parallel_draft=args.parallel_draft,
+        planner_max_tokens=args.planner_max_tokens,
+        scout_max_tokens=args.scout_max_tokens,
+        drafter_max_tokens=args.drafter_max_tokens,
+        scout_max_words=args.scout_max_words,
+        draft_max_words=args.draft_max_words,
+    )
+    if args.trace_out:
+        args.trace_out.write_text(json.dumps(trace, indent=2), encoding="utf-8")
+    sys.stdout.write(answer)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

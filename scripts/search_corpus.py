@@ -171,7 +171,8 @@ def write_index_md(corpus_dir: Path, files: list[tuple[str, Path]], chunk_count:
 
 
 def _embed_rows(conn: sqlite3.Connection, rows: list[tuple[int, str, str, str]], embed_url: str, embed_model: str, already: int, total: int) -> None:
-    import numpy as np
+    import math
+    import struct
 
     batch_size = 32
     for i in range(0, len(rows), batch_size):
@@ -181,10 +182,9 @@ def _embed_rows(conn: sqlite3.Connection, rows: list[tuple[int, str, str, str]],
         vecs = fetch_embeddings(texts, embed_url, embed_model)
         to_insert = []
         for (cid, _, _, _), v in zip(batch, vecs):
-            arr = np.asarray(v, dtype=np.float32)
-            norm = float(np.linalg.norm(arr)) or 1.0
-            arr = (arr / norm).astype(np.float16)
-            to_insert.append((cid, len(arr), arr.tobytes()))
+            norm = math.sqrt(sum(x * x for x in v)) or 1.0
+            blob = struct.pack(f"<{len(v)}e", *(x / norm for x in v))
+            to_insert.append((cid, len(v), blob))
         conn.executemany("INSERT OR REPLACE INTO chunk_vectors (chunk_id, dim, vec) VALUES (?, ?, ?)", to_insert)
         conn.commit()
         if (i // batch_size) % 10 == 0 or i + batch_size >= len(rows):
@@ -342,27 +342,18 @@ def search_index(
             if v_rows:
                 cids = [r[0] for r in v_rows]
                 top_k = max(top * 5, 30)
-                try:
-                    import numpy as np
+                import math
+                import struct
 
-                    q_vec = np.asarray(raw_q, dtype=np.float32)
-                    q_vec /= float(np.linalg.norm(q_vec)) or 1.0
-                    mat = np.vstack([np.frombuffer(r[1], dtype=np.float16).astype(np.float32) for r in v_rows])
-                    sims = mat @ q_vec
-                    top_idx = [int(i) for i in np.argsort(sims)[::-1][:top_k]]
-                except ImportError:
-                    import math
-                    import struct
-
-                    norm = math.sqrt(sum(x * x for x in raw_q)) or 1.0
-                    q_list = [x / norm for x in raw_q]
-                    fmt = f"<{len(q_list)}e"
-                    scored = [
-                        (sum(a * b for a, b in zip(q_list, struct.unpack(fmt, r[1]))), idx)
-                        for idx, r in enumerate(v_rows)
-                    ]
-                    scored.sort(key=lambda t: t[0], reverse=True)
-                    top_idx = [idx for _, idx in scored[:top_k]]
+                norm = math.sqrt(sum(x * x for x in raw_q)) or 1.0
+                q_list = [x / norm for x in raw_q]
+                fmt = f"<{len(q_list)}e"
+                scored = [
+                    (sum(a * b for a, b in zip(q_list, struct.unpack(fmt, r[1]))), idx)
+                    for idx, r in enumerate(v_rows)
+                ]
+                scored.sort(key=lambda t: t[0], reverse=True)
+                top_idx = [idx for _, idx in scored[:top_k]]
                 for rank, idx in enumerate(top_idx, start=1):
                     cid = cids[idx]
                     scores[cid] = scores.get(cid, 0.0) + 1.0 / (60.0 + rank)

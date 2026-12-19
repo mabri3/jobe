@@ -8,6 +8,7 @@ Checks a generated Markdown analysis/memo against local primary texts in `corpus
    unless explicitly tagged `[UNVERIFIED — COUNSEL CHECK]` (or `[UNVERIFIED`).
 2. Flags banned placeholder tokens (TODO, TBD, [INSERT...], FIXME).
 3. Verifies required Launch Readiness sections when `--mode readiness` is passed.
+4. Appends a compact audit entry to `corpus/.lint_trace.jsonl` (unless `--no-trace`).
 
 Exit code 0 = PASS, 1 = FAIL.
 """
@@ -15,6 +16,7 @@ Exit code 0 = PASS, 1 = FAIL.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import re
 import sys
@@ -32,34 +34,22 @@ CITATION_PATTERNS = [
     ),
 ]
 
-SECTION_HEADING_RE = re.compile(
-    r"^#{2,5}\s+§+\s*(\d+\.\d+[a-z]?)\b",
-    re.MULTILINE,
-)
-
+SECTION_HEADING_RE = re.compile(r"^#{2,5}\s+§+\s*(\d+\.\d+[a-z]?)\b", re.MULTILINE)
 NEXT_MAJOR_HEADING_RE = re.compile(
-    r"^#{1,5}\s+(?:§+\s*\d+\.\d+|Subpart\b|Appendix\b|Supplement\b)",
-    re.MULTILINE,
+    r"^#{1,5}\s+(?:§+\s*\d+\.\d+|Subpart\b|Appendix\b|Supplement\b)", re.MULTILINE
 )
-
-CFR_SEC_AND_SUBS_RE = re.compile(
-    r"§+\s*(\d+\.\d+[a-z]?)((?:\([a-zA-Z0-9]+\))*)"
-)
-
+CFR_SEC_AND_SUBS_RE = re.compile(r"§+\s*(\d+\.\d+[a-z]?)((?:\([a-zA-Z0-9]+\))*)")
 SUBSECTION_TOKEN_RE = re.compile(r"\(([a-zA-Z0-9]+)\)")
-
 PLACEHOLDER_RE = re.compile(
     r"(\[TBD\]|\[INSERT[^\]]*\]|\bTODO\b|\bFIXME\b|\bXXX\b|<INSERT[^>]*>)",
     re.IGNORECASE,
 )
-
 REQUIRED_READINESS_HEADINGS = [
     "Ship Blockers",
     "Partner-Bank",
     "Engineering",
     "Open Counsel Decisions",
 ]
-
 ROMAN_AMBIGUOUS = {"i", "v", "x"}
 
 
@@ -81,123 +71,100 @@ def load_corpus_data(corpus_dir: Path) -> tuple[str, list[str], dict[str, str]]:
         except OSError:
             continue
         chunks.append(text)
-        rel = str(path.relative_to(corpus_dir))
-        files.append(rel)
+        files.append(str(path.relative_to(corpus_dir)))
 
-        # Index eCFR section blocks from primary regulatory Markdown files.
         if path.suffix.lower() == ".md" and ("primary" in path.parts or "#### §" in text):
             matches = list(SECTION_HEADING_RE.finditer(text))
             for i, m in enumerate(matches):
                 sec_num = m.group(1)
                 start = m.start()
                 end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-                # Also stop before a new Subpart/Appendix/Supplement heading if earlier.
                 next_major = NEXT_MAJOR_HEADING_RE.search(text, m.end(), end)
                 if next_major:
                     end = next_major.start()
                 block = text[start:end]
-                if sec_num in section_index:
-                    section_index[sec_num] += "\n" + block
-                else:
-                    section_index[sec_num] = block
+                section_index[sec_num] = (
+                    section_index[sec_num] + "\n" + block if sec_num in section_index else block
+                )
 
     return "\n".join(chunks), files, section_index
 
 
 def slice_top_letter_paragraph(section_text: str, letter: str) -> str | None:
     """Return the text of top-level paragraph `(a)`..`(z)` inside a CFR section."""
-    start_pat = re.compile(
-        r"^\(" + re.escape(letter) + r"\)(?:\s|\()",
-        re.MULTILINE,
-    )
-    m = start_pat.search(section_text)
-    if not m:
+    start_pat = re.compile(r"^\(" + re.escape(letter) + r"\)(?:\s|\()", re.MULTILINE)
+    matches = list(start_pat.finditer(section_text))
+    if not matches:
         return None
-    start = m.start()
-    end = len(section_text)
-    next_letter_pat = re.compile(r"^\(([a-z])\)(?:\s|\()", re.MULTILINE)
-    for nxt in next_letter_pat.finditer(section_text, m.end()):
+    m = matches[0]
+    if letter in ROMAN_AMBIGUOUS and len(matches) > 1:
+        prev_letter = chr(ord(letter) - 1)
+        prev_m = re.search(r"^\(" + re.escape(prev_letter) + r"\)(?:\s|\()", section_text, re.MULTILINE)
+        if prev_m:
+            after_prev = [cand for cand in matches if cand.start() > prev_m.start()]
+            if after_prev:
+                m = after_prev[0]
+    start, end = m.start(), len(section_text)
+    for nxt in re.finditer(r"^\(([a-z])\)(?:\s|\()", section_text[m.end():], re.MULTILINE):
         ch = nxt.group(1)
         if ch in ROMAN_AMBIGUOUS:
             continue
         if ord(ch) > ord(letter):
-            end = nxt.start()
+            end = m.end() + nxt.start()
             break
     return section_text[start:end]
 
 
 def verify_subsection_chain(
-    sec_num: str,
-    tokens: list[str],
-    section_text: str,
+    sec_num: str, tokens: list[str], section_text: str
 ) -> tuple[bool, str | None]:
     """Verify each subsection marker in `tokens` exists sequentially in `section_text`."""
     if not tokens:
         return True, None
-
-    search_text = section_text
-    remaining = tokens
-
-    # Narrow to the exact top-level letter paragraph (e.g. `(e)`) when present
-    # so a nonexistent `(e)(3)` cannot match `(3)` inside `(f)`.
+    search_text, remaining = section_text, tokens
     if len(tokens[0]) == 1 and "a" <= tokens[0] <= "z":
         scoped = slice_top_letter_paragraph(section_text, tokens[0])
         if scoped is None:
             return False, f"subsection ({tokens[0]}) not found in § {sec_num}"
-        search_text = scoped
-        remaining = tokens[1:]
+        search_text, remaining = scoped, tokens[1:]
 
     cursor = 0
     for tok in remaining:
-        # Match `(tok)` or `(*tok*)` (eCFR 5th-level italicized digits) at a structural boundary.
         pat = re.compile(
-            r"(?:^|[\s—–\-*_(])\(\*?" + re.escape(tok) + r"\*?\)(?=$|[\s.,;:—–\-*_)])",
+            r"(?:^|[\s—–\-*_()])\(\*?" + re.escape(tok) + r"\*?\)(?=$|[\s.,;:—–\-*_()])",
             re.MULTILINE,
         )
         m = pat.search(search_text, cursor)
         if not m:
             return False, f"subsection ({tok}) not found in § {sec_num}"
         cursor = m.end()
-
     return True, None
 
 
 def verify_citation(
-    citation: str,
-    corpus_text: str,
-    section_index: dict[str, str],
+    citation: str, corpus_text: str, section_index: dict[str, str]
 ) -> tuple[bool, str | None]:
     """Verify a citation against primary CFR section blocks or general corpus text."""
     if not corpus_text:
         return False, "corpus is empty"
-
-    # 1. Primary CFR section + subsection chain check.
     sec_match = CFR_SEC_AND_SUBS_RE.search(citation)
     if sec_match:
         sec_num = sec_match.group(1)
-        sub_str = sec_match.group(2) or ""
-        tokens = SUBSECTION_TOKEN_RE.findall(sub_str)
-
+        tokens = SUBSECTION_TOKEN_RE.findall(sec_match.group(2) or "")
         if sec_num in section_index:
-            if not tokens:
-                return True, None
-            return verify_subsection_chain(sec_num, tokens, section_index[sec_num])
-
-        # Section number not indexed as a primary eCFR heading; fall back to exact text match.
+            return (True, None) if not tokens else verify_subsection_chain(sec_num, tokens, section_index[sec_num])
         if citation.lower() in corpus_text.lower():
             return True, None
         if not tokens and sec_num in corpus_text:
             return True, None
         return False, f"section § {sec_num} not found in primary corpus"
 
-    # 2. Part-level CFR citation (e.g. `12 CFR Part 1005`).
     part_match = re.search(r"Part\s+(\d+)", citation, re.IGNORECASE)
     if part_match:
         if f"part {part_match.group(1)}" in corpus_text.lower():
             return True, None
         return False, f"Part {part_match.group(1)} not found in corpus"
 
-    # 3. U.S.C. or other statutory citation.
     if citation.lower() in corpus_text.lower():
         return True, None
     usc_sec = re.search(r"§+\s*(\d+[a-z0-9\-]*)", citation, re.IGNORECASE)
@@ -206,11 +173,25 @@ def verify_citation(
     return False, "citation not found in corpus"
 
 
-def lint_file(target: Path, corpus_dir: Path, mode: str) -> dict:
-    text = target.read_text(encoding="utf-8")
+def append_lint_trace(corpus_dir: Path, report: dict) -> None:
+    try:
+        entry = {
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "target": report["target"],
+            "status": report["status"],
+            "verified_count": report["verified_citations_count"],
+            "unverified": [u["citation"] for u in report["unverified_citations"]],
+            "placeholders": len(report["placeholders"]),
+        }
+        with (corpus_dir / ".lint_trace.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
+def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict:
     lines = text.splitlines()
     corpus_text, corpus_files, section_index = load_corpus_data(corpus_dir)
-
     unverified_citations: list[dict] = []
     verified_citations: list[str] = []
     placeholders: list[dict] = []
@@ -218,7 +199,6 @@ def lint_file(target: Path, corpus_dir: Path, mode: str) -> dict:
     for idx, line in enumerate(lines, start=1):
         for ph in PLACEHOLDER_RE.finditer(line):
             placeholders.append({"line": idx, "token": ph.group(0)})
-
         tagged_unverified = "[unverified" in line.lower()
         for pat in CITATION_PATTERNS:
             for m in pat.finditer(line):
@@ -240,14 +220,9 @@ def lint_file(target: Path, corpus_dir: Path, mode: str) -> dict:
             if heading.lower() not in lower_text:
                 missing_sections.append(heading)
 
-    passed = (
-        len(unverified_citations) == 0
-        and len(placeholders) == 0
-        and len(missing_sections) == 0
-    )
-
+    passed = not unverified_citations and not placeholders and not missing_sections
     return {
-        "target": str(target),
+        "target": target_label,
         "mode": mode,
         "corpus_files_loaded": len(corpus_files),
         "indexed_cfr_sections": len(section_index),
@@ -260,29 +235,24 @@ def lint_file(target: Path, corpus_dir: Path, mode: str) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Deterministic Objective Gate linter for legal/reg outputs."
-    )
-    parser.add_argument("target", type=Path, help="Markdown file to lint")
-    parser.add_argument(
-        "--corpus",
-        type=Path,
-        default=Path("corpus"),
-        help="Path to local corpus directory",
-    )
+    parser = argparse.ArgumentParser(description="Deterministic Objective Gate linter for legal/reg outputs.")
+    parser.add_argument("target", nargs="?", type=Path, help="Markdown file to lint")
+    parser.add_argument("--stdin", action="store_true", help="Read draft Markdown from stdin")
+    parser.add_argument("--no-trace", action="store_true", help="Skip appending to corpus/.lint_trace.jsonl")
+    parser.add_argument("--corpus", type=Path, default=Path("corpus"), help="Path to local corpus directory")
     parser.add_argument("--mode", choices=["general", "readiness"], default="general")
     args = parser.parse_args()
 
-    if not args.target.exists():
-        print(
-            json.dumps(
-                {"status": "FAIL", "error": f"Target file not found: {args.target}"},
-                indent=2,
-            )
-        )
-        return 1
+    if args.stdin:
+        report = lint_text(sys.stdin.read(), "<stdin>", args.corpus, args.mode)
+    else:
+        if args.target is None or not args.target.exists():
+            print(json.dumps({"status": "FAIL", "error": f"Target file not found: {args.target}"}, indent=2))
+            return 1
+        report = lint_text(args.target.read_text(encoding="utf-8"), str(args.target), args.corpus, args.mode)
 
-    report = lint_file(args.target, args.corpus, args.mode)
+    if not args.no_trace:
+        append_lint_trace(args.corpus, report)
     print(json.dumps(report, indent=2))
     return 0 if report["status"] == "PASS" else 1
 

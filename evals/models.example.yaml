@@ -1,0 +1,28 @@
+# Copy to evals/models.yaml, then set your local endpoints and slot counts.
+# Use your own OpenAI-compatible llama-server URLs. Do not commit credentials.
+
+endpoints:
+  speedy:
+    base_url: http://127.0.0.1:8080/v1
+    slots: 1
+    timeout: 300
+  q:
+    base_url: http://127.0.0.1:8082/v1
+    slots: 8
+    timeout: 300
+  m:
+    base_url: http://127.0.0.1:8083/v1
+    slots: 8
+    timeout: 300
+
+roles:
+  # Fast query planner (plan and select sections)
+  planner: [speedy, q, m]
+  # 4 parallel Verbatim Scouts (split evenly 2/2 across Q and M)
+  scouts: [q, m]
+  # Zero-context Fresh Drafter (round-robins across Q and M for multi-question runs)
+  drafter: [q, m]
+  # Optional --parallel-draft: Drafter A (Primary Law) on first, Drafter B (Exam/Redlines) on second
+  parallel_drafters: [q, m]
+  # 1-shot lint repair if legal_lint.py flags an unverified citation
+  repair: [m, q]
