@@ -22,6 +22,19 @@ At `94b1427`, run `20261220T000831.354120Z-review-only` used the saved pre-revie
 
 The first packing pass retained section references while dropping some operative paragraphs. The revised ordering prioritizes quantified tests, definitions, enumerated lists and duties. With the saved inputs from the fourth smoke, it retained the complete Scout blocks for both telephone-call presumptions, the counting unit, and both day definitions. Eight offline packet reconstructions across four runs measured 39,838–39,995 characters. These checks establish passage retention for the sampled clauses only. The revised ordering has no end-to-end grade yet. Neither suite was run because no smoke pair met the progression criterion.
 
+### PaidFish and Sol Medium review comparison
+
+Run `20261220T003113.404647Z-review-comparison` reused the two **pre-review drafts** from `e63847c` and repacked their saved Scout quotations with `f6b25b2` (39,986 characters for Reg F; 39,995 for Reg CC). Each reviewer received identical inputs and instructions for each case, with tools disabled and one attempt. All four answers passed citation lint without repair. Separate read-only `openai/gpt-6.2-sol#medium` sessions graded each answer with the existing rubric.
+
+| Reviewer | Reg F | Reg CC | Review seconds, Reg F / Reg CC |
+| --- | ---: | ---: | ---: |
+| PaidFish (`deepseek/deepseek-flash`, default) | 85 | 88 | 84 / 54 |
+| Sol Medium (`openai/gpt-6.2-sol#medium`) | 89 | 96 | 66 / 52 |
+
+Both reviewers conditioned coverage on the relevant facts, applied the call-frequency presumptions and treated the mobile-image release schedule as dependent on the bank's terms. Both missed the cumulative harassment standard and parts of the E-SIGN consent process. The Scouts omitted the general harassment standard. Packing removed five of the six quoted E-SIGN subparagraphs covering pre-consent disclosures, access and technology changes, along with the quoted contact-time restriction.
+
+The comparison took 149 seconds including grading. All eight session identities and final texts were verified. One observation per case cannot establish a general ranking. Sol also supplied the grader model. The earlier local reviews used different evidence, so their scores cannot isolate the effect of changing reviewers. This diagnostic leaves production review local and does not qualify as an end-to-end smoke or suite result.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
