@@ -343,6 +343,12 @@ Glimmer went from 0/3 fully supported at medium to 1/3 at maximum. Completions f
 
 Medium finished 3/3 and passed 2/3 in 39.52 seconds. Maximum finished 0/3 and passed 0/3 in 72.07 seconds. The fixed limit left no complete maximum-effort advice to grade for legal accuracy.
 
+### Speedy at explicit xhigh with the 8,192-token limit
+
+`20261220T155832Z-speedy-xhigh` repeated the initial assignments from `150338Z-speedy-conditional`. Two replies cut off. The already-defaulted answer finished but presumed regular collection from planned outreach and treated serving multiple banks as automatically defeating the affiliate exclusion. Speedy passed 0/3 in 99.62 seconds.
+
+The earlier requests omitted effort. On all three inputs the server's token counts at default matched `xhigh`; `high` used one fewer token. The server did not echo effort in the replies. The baseline may already have used `xhigh`. Across all three models, seven of nine maximum-effort replies hit the output limit.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
