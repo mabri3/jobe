@@ -481,6 +481,16 @@ The remaining concern was “if it never obtained ownership, obtainment is unpro
 
 All three edit sets applied and passed section citation checks. Glimmer changed 16 of 17 lines. The three concurrent calls took 272.467 seconds together, averaging 204.579 seconds per edit. Input fell from 9,802 to 9,224 tokens; output rose from 13,844 to 33,442, including 31,870 reasoning tokens. One other server slot was busy at dispatch. These were shuffled manual assessments on three variants of the same question. The five control judgments matched their earlier results. This qualifies the method for a transfer test; production and official scores are unchanged.
 
+### Glimmer self-review on a second law: Reg CC
+
+**Sol scored the complete answer 65/100.** In `20261220T191343Z-glimmer-cc` I supplied the original mobile-deposit question and selected verbatim research for four assignments: channel, account, availability and notice. Glimmer drafted and reviewed each independently. A correction saw the linked passages and standing instructions without the reviewer's reasoning. Python joined the four opinions in order. Nobody edited the assembled answer.
+
+I credited **4/5 before review and 3/5 afterward** on the existing manual checks. Both versions recognized that ordinary savings did not defeat new checking status, required the bank's actual terms and cutoff, and calculated the conditional Tuesday/Wednesday dates correctly. Both left part of the notice question open. I credited the initial mobile-coverage conclusion despite ambiguous wording about contractual deadlines. The revision expressly left direct coverage unresolved. It also introduced an unsupported claim that the 30-day period could expire before the first deposit. The notice edit usefully distinguished two timing rules.
+
+Some sections reported missing rules that another section quoted. The availability and notice drafts lacked the new-account definition that the account draft had. The supplied research also omitted the commentary expressly addressing individual notice for a new-account hold. No reviewer saw the assembled advice. Glimmer cleared the availability draft and changed 15 of 31 marked lines in the other three. Both assembled versions passed section citation lint.
+
+The 11 Glimmer calls took 18:00 wall time with four concurrent branches. Review and corrections consumed 107,782 of 140,810 output tokens. The answer grew from 3,646 to 4,305 words. Only the final answer went to OpenAI Sol through OpenCode. The earlier production score of 64 came from a different workflow. This supplied-research trial missed the above-90 target and leaves production and suite results unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
