@@ -337,6 +337,12 @@ The already-defaulted answer passed. It distinguished the two ways to meet the c
 
 Glimmer went from 0/3 fully supported at medium to 1/3 at maximum. Completions fell from 3/3 to 1/3. Reasoning tokens rose from 3,087 to 18,449 and request time from 115.50 to 341.83 seconds. The only finished answer had 35 tokens left.
 
+### Ember at maximum effort: all three answers hit the limit
+
+`20261220T155625Z-ember-max` repeated the initial assignments from `150351Z-ember-conditional` with the current standing instructions. Only effort changed. The provider confirmed `max` on all three responses. Reasoning used 22,395 of 24,576 output tokens, including all 8,192 on the email. That request returned no visible answer. Both hypothetical answers cut off.
+
+Medium finished 3/3 and passed 2/3 in 39.52 seconds. Maximum finished 0/3 and passed 0/3 in 72.07 seconds. The fixed limit left no complete maximum-effort advice to grade for legal accuracy.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
