@@ -439,6 +439,26 @@ The extra check used 180,965 reported output tokens, including 180,172 attribute
 
 On this sample the gain came during the linked review. I would test that step on unseen cases before adopting it and omit the routine second check. The 3/3 result depends on a manual judgment and partner selection of the lines to revisit.
 
+### Glimmer identifies its own challenges
+
+**All three methods found the ownership mistake without anyone marking the draft. Each finished at 2/3.** They preserved both passing opinions and repaired the faulty premise in the third. The revisions then lost a direct answer to the default hypothetical. The earlier assisted review scored 3/3 with one borderline pass.
+
+In `20261220T174556Z-glimmer-auto` the three methods shared the exact unrestricted first drafts, client files and research. A continued the drafting conversation. B started fresh with a numbered copy of the first opinion. C also saw an independently generated second opinion. Each reviewer had to pose questions, supply counterexamples or missing conditions, and link the passages relying on the same claim. The original drafting conversation branched separately for each set of questions. Python validated all edits and preserved unmarked lines. No model received grades, prior reviews or hand-selected targets.
+
+| Glimmer xhigh | Supported | Groups | Lines marked | Lines changed | New calls | Output tokens | Mean additional request time per case |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A · Self-review | 2/3 | 7 | 17 | 16 | 6 | 58,884 | 11:51 |
+| B · Fresh reviewer | 2/3 | 5 | 15 | 15 | 5 | 62,886 | 11:50 |
+| C · Fresh reviewer with both drafts | 2/3 | 4 | 11 | 10 | 8 | 92,411 | 16:18 |
+
+Every reviewer asked whether the sponsor bank could have sold the loans to the FinTech. Each connected the ownership inference to the question for the call, and the incomplete definition to the advice about a creditor collecting its own debts under another name. All three corrections addressed those points. Each reviewer also questioned whether taking over servicing necessarily meant obtaining the debt. That distinction matters. The revised opinions gave both general timing rules but left the caller to apply the assumed facts: **if the client obtained the debt when it took over servicing, the assumed default makes (vi)(C) unavailable.** That alone does not establish coverage.
+
+I required the opinion to give that conditional result. C was closest: it explained the alternative where the client obtained the debt before default and began servicing later. Crediting its implicit answer would give C 3/3. Its second draft had given the conditional answer explicitly. The three second drafts scored 0/3 on full support and served only as comparison material. I assessed shuffled opinions before seeing the method labels, with the original failure and assisted correction as controls. Both controls reproduced their earlier grades. I knew the prior cases. All nine final opinions passed section citation lint.
+
+Three new drafts, nine reviews and seven editing calls finished in 1,050.336 seconds with eight requests active at peak. B and C cleared the pre-default opinion without editing it. The table averages summed new request durations under concurrent load; C includes its second draft. The original drafts averaged 1:55 in an earlier run. The 19 new replies used 214,181 output tokens, including 203,792 attributed to reasoning. The server did not echo effective effort.
+
+This diagnostic covers three variations of one issue. No method reached the strict 3/3 threshold for moving on to Reg CC. The next question is whether the drafter can state the result on the assigned facts first, then explain how the counterexample changes it. Production and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
