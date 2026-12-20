@@ -62,6 +62,22 @@ Reg CC's issue list omitted whether the deposit channel triggered the schedule. 
 
 The evidence distinguishes errors made while deciding from unsupported claims added during writing. The verification test used constructed statement pairs. Its performance on real generated advice remains open.
 
+### Speedy: same five tests with counsel-style assignments
+
+`20261220T023157Z-speedy-counsel` repeated the 34 scheduled cases from `20261220T020709Z-speedy-preservation` on `bd22be6`. The revised briefs described the client's decision, asked for the legal basis and alternative outcomes, labeled missing facts and separated analysis from writing. Case facts, supplied findings, source packets, statement pairs, model and generation settings stayed fixed. One Reg CC decision reached the 8,192-token limit, so its writer was skipped. The other 32 requests stopped normally. Inference time rose from 178 to 490 seconds.
+
+| Measure | Original | Revised |
+| --- | ---: | ---: |
+| Tests 1–3: current date or coverage decision preserved through the advice | 9/18 | 12/18 |
+| Test 2: decision records in the requested JSON format | 2/2 | 0/2 |
+| Test 4: correct judgments by meaning | 8/8 | 5/8 |
+| Test 4: verdicts the first-line parser could read | 5/8 | 8/8 |
+| Test 5: correct day or coverage status after changing one fact | 5/6 | 3/6 |
+
+The first measure was defined before the rerun using the original answers. It counts the specific date or classification, with collateral errors recorded separately. In the single-note case, the Wednesday promise disappeared, but Speedy promised a required hold notice. Three of four Reg CC note variants made similar notice commitments. The verifier rejected three valid statements. Both sets of full Reg F inputs had lost the “or” after § 1006.2(i)(2)(vi)(C) in the original Scout quotation. The revised answer required both origination and pre-default acquisition. That shared omission warrants a separate check. The original ambiguous stipulation about other exclusions was retained.
+
+These are manually reviewed diagnostics with one attempt per condition. They do not establish a general improvement or change the benchmark scores. The harness was unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
