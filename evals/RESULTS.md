@@ -459,6 +459,18 @@ Three new drafts, nine reviews and seven editing calls finished in 1,050.336 sec
 
 This diagnostic covers three variations of one issue. No method reached the strict 3/3 threshold for moving on to Reg CC. The next question is whether the drafter can state the result on the assigned facts first, then explain how the counterexample changes it. Production and official scores are unchanged.
 
+### Glimmer self-review: answer the assigned facts first
+
+**The direct answer returned. Full support stayed at 2/3.** In `20261220T183515Z-glimmer-preserve` I repeated only Method A’s three editing requests. The original drafts, research, self-review questions, 17 authorized lines and model settings were identical. The only change was this paragraph:
+
+> First, answer the question I actually asked, applying every assumption I gave you. Then explain how the answer would change under the reviewer's counterexample. Preserve any correct conclusion that remains valid under the original assumptions.
+
+Both earlier passes survived. On the already-defaulted loans, Glimmer kept present ownership open and now gave the conditional loss of (vi)(C) and the alternative if the debt was obtained earlier while current. I credited “coincided with that default” as meaning the debt was in default when obtained, given the separate call instructions. A requirement that default begin on the date of obtainment would be incorrect.
+
+The remaining error concerned a creditor collecting its own debts. The original research included the requirement that a different name indicate third-party collection. Glimmer’s saved self-review shortened the quotation to end at “uses any name other than its own.” The new opinion asked the right question, then repeated the shortened quotation verbatim in the call advice and said a different name sufficed. I counted that as a material error. Treating the answer as shorthand for the preceding question would give 3/3. The raw replacement contained the omission before Python applied it.
+
+All three requests completed concurrently in 114.590 seconds wall time, averaging 77.234 seconds per edit. Reported output rose from 10,323 to 13,844 tokens, including 12,603 reasoning tokens in the new run. Server load differed. All three passed section citation lint. I graded shuffled opinions and reproduced the five earlier judgments before unmasking. These are manual results on one issue. The strict transfer threshold was missed; production and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
