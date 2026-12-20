@@ -298,6 +298,21 @@ All nine answers finished in 257.92 seconds of request time. I graded both runs 
 
 Ember corrected 1/3 failed answers in seven requests (48.62 seconds). The targeted questions fixed individual errors, but the replacement advice still had to stand on its own. These results leave the original scores unchanged.
 
+### Speedy: continue each incorrect answer until corrected or three turns
+
+`20261220T152035Z-speedy-followups` continued all nine incorrect answers from `150338Z-speedy-conditional`. Each turn asked for replacement advice with short quotes, citations and the questions to put to the client. The first two questions matched Ember's. The last challenged a specific error and reminded Speedy to retain any hypothetical.
+
+| Additional question | Ember: new passes / asked | Speedy: new passes / asked |
+| --- | ---: | ---: |
+| What did you take for granted? | 1/3 | 1/9 |
+| Which words satisfy each requirement, and how are the exceptions joined? | 0/2 | 1/8 |
+| Directed challenge to the remaining error | 0/2 | 2/7 |
+| **Corrected conversations** | **1/3** | **4/9** |
+
+Both first-turn successes came after the earlier partner question about what the client actually said. Speedy's first two corrections concerned loans already in default. Its two directed corrections addressed the original email and the pre-default hypothetical. Asking which conditions went on each side of “or” corrected a checklist that combined two alternative grounds. In a different reply, Speedy read “or” as “and” even when asked for the word immediately before (D).
+
+One credited email answer left out the interstate commerce or mail qualification when describing possible principal-purpose coverage. Requiring that qualification explicitly would lower Speedy to 3/9. Another credited answer had a minor pinpoint error. All 24 Speedy calls finished in 370.10 seconds of request time. These manual results concern different sets of failed conversations on one issue. They cannot rank the models or isolate a question's effect from earlier turns.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
