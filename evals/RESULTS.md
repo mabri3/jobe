@@ -129,6 +129,14 @@ Speedy accepted four of seven sentences. It caught a dropped cutoff condition an
 
 The two targeted missing-fact answers now identified default status at acquisition and the bank’s mobile-deposit terms. One of the two application checks passed. The Reg CC scope answer distinguished a contractual obligation from a federal schedule. The Reg F exclusion answer identified the relevant date but omitted the effect of pre-default acquisition. Two other Reg CC calls still asserted direct coverage. Asking each researcher for a global decision produced incompatible answers. No complete draft or official grade was generated.
 
+### Speedy: ask for the effect of just one provision
+
+`20261220T042414Z-speedy-consequence` changed only the final assignment in the six application requests from `399c8cc`. Each received its original research finding and missing-fact answer. The new question asked for the legal consequence with and without the unresolved condition.
+
+The Reg F answer now explained that acquisition before default can exclude the collection activity, and that failure of that exclusion alone leaves status open. The Reg CC answer kept the contractual distinction but dropped the Subpart C boundary. It introduced an unsupported $5,500 threshold, putting $6,500 on the wrong side of the $6,725 figure in the original packet. Neither application prompt contained a threshold.
+
+Each assignment met one of the two targeted checks, on opposite cases. The six calls took 13.54 seconds of inference versus 12.87 for the earlier six. These manual observations support testing different questions for scope and exclusions. They give no combined grade, and the two best answers came from different trials. The default evaluator remains unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
