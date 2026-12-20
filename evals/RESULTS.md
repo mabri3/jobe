@@ -100,6 +100,21 @@ The selector plus Python copying reached **5/6**. Reg CC improved from 2/3 to 3/
 
 The direct quotation response finished after 13,869 tokens, exceeded the word target by 80 and omitted the notice contents (2/3 Reg CC, 4/6 combined). The original truncated reply had shown all three Reg CC lists. The remaining selector miss was Reg F’s telephone exclusions, referenced by the selected call presumption. No production or benchmark changes.
 
+### Speedy: check the Scout’s cross-references before drafting
+
+`20261220T034859Z-speedy-references` tested one extra legal research pass in the local Speedy harness at `e81f776`. Python resolved paragraph references and ranges within complete supplied CFR sections. Speedy chose a revised set of passages and Python copied them within 1,000 words. The other three Scout inputs stayed fixed.
+
+| Diagnostic | Before check | After check |
+| --- | ---: | ---: |
+| Complete lists in the original saved selections | 4/6 | 5/6 |
+| Complete lists in fresh selections | 5/6 | 6/6 |
+| Reg F draft: substantive checks met | 1/5 | 1/5 |
+| Reg CC draft: substantive checks met | 0/5 | 0/5 |
+
+Both previously missing lists were recovered in the saved comparison, but Speedy omitted the Reg CC notice contents even with room left. All 24 passages retained by the two fresh reviews survived packing. The extra review took 41.94 seconds across the two fresh cases.
+
+All four fresh drafts passed citation lint. Both Reg F drafts missed the pre-default exclusion despite receiving it intact. Both Reg CC drafts treated the mobile upload as subject to a mandatory release schedule despite the supplied subpart headings and mobile-deposit guidance. These are manual checks using the earlier five criteria per case. Ten sequential Speedy calls completed normally. The standard harness and official grades are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
