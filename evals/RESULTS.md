@@ -115,6 +115,14 @@ Both previously missing lists were recovered in the saved comparison, but Speedy
 
 All four fresh drafts passed citation lint. Both Reg F drafts missed the pre-default exclusion despite receiving it intact. Both Reg CC drafts treated the mobile upload as subject to a mandatory release schedule despite the supplied subpart headings and mobile-deposit guidance. These are manual checks using the earlier five criteria per case. Ten sequential Speedy calls completed normally. The standard harness and official grades are unchanged.
 
+### Speedy: one client question at a time
+
+`20261220T041338Z-speedy-decisions` reused the two post-review packets at `3539b34`. I split the compound questions into seven requests by hand. Separate calls addressed scope, definition, exclusions, missing facts and coverage. Individual answers then received a proposed implementation sentence and a consistency check. Python assembled them without a final rewrite.
+
+Neither the direct coverage controls nor the staged coverage decisions passed either threshold check. The exclusions call found the Reg F pre-default test. The scope call placed § 229.30 in Reg CC Subpart C. When the next calls considered three findings together, they missed those limits. The assembled responses still met 1/5 Reg F and 0/5 Reg CC checks. One answer required notice for any exception while another exempted a new-account hold alone.
+
+Speedy accepted four of seven sentences. It caught a dropped cutoff condition and a new consent requirement. All seven citation checks passed. The 32 sequential requests took 162.90 seconds of model time, including 12.49 for the two direct controls and 66.93 for the sentence checks. The original two drafts took 65.13 seconds. These are manual diagnostics on two known cases; the standard harness and grades are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
