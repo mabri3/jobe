@@ -48,6 +48,20 @@ Each of five predefined manual checks per case required a complete, consistent c
 
 Reg CC's issue list omitted whether the deposit channel triggered the schedule. In a two-call follow-up, Speedy identified the missing coverage premise. Adding that finding qualified the analysis, but the customer copy still promised a deadline. On Reg F the split memo recognized that default status at transfer was unknown while still assuming coverage. Both approaches lacked the general harassment provision in their evidence. Splitting alone showed no improvement in these two trials.
 
+### Speedy: preserving a decision through the final wording
+
+`20261220T020709Z-speedy-preservation` ran 34 sequential calls outside the harness on `28be41f`. Each had a fresh conversation and one attempt. The 34 requests, visible answers, model identities, timings and handoffs were checked against a frozen schedule. Speedy used 178 seconds of inference. This was a manually reviewed diagnostic with one observation per condition, separate from the benchmark grades.
+
+| Test | Result |
+| --- | --- |
+| 1. Prerequisites | With identical inputs, treating the supplied finding as a prerequisite stopped both premature decisions. Reg CC still repeated a calendar error from another note and left an unfilled date. |
+| 2. Separate decisions and writing | Both self-generated decisions were already wrong. The same writer preserved the key decision in both prepared controls. |
+| 3. Conflicting notes and ordering | Even with one correct note, Speedy directed staff to verify the cutoff before quoting a date and then promised Wednesday to the customer. Placing the correct finding last helped in one Reg CC comparison. Reg F stayed unresolved across all four arrangements, with errors in actors or citations in three. |
+| 4. Check proposed statements | All eight short judgments were correct by meaning. The original first-line parser accepted five. Three rejections placed the reason on the same line. Reading those saved outputs with an additional separator recovered all eight. The original check missed its 8/8 threshold. |
+| 5. Vary one fact | The contractual day changed from Tuesday to Thursday to unknown, though Speedy added an unsupported time and used a placeholder. It handled known default and pre-default acquisition correctly. It classified the unknown case as covered; the common wording about other exclusions was ambiguous. |
+
+The evidence distinguishes errors made while deciding from unsupported claims added during writing. The verification test used constructed statement pairs. Its performance on real generated advice remains open.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
