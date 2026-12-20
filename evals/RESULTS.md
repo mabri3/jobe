@@ -190,6 +190,20 @@ Both explicit facts were quoted correctly. On the pre-default record, the junior
 
 All three finished in 36.97 seconds total. None passed the complete coverage check. The follow-ups allowed 3,072 completion tokens each, up from 1,280 for the original notes. Without a neutral follow-up, this comparison cannot isolate the effect of the partner's tone. Production and official grades are unchanged.
 
+### Speedy: does temperature help the junior correct an answer?
+
+`20261220T132051Z-speedy-temperature` repeated the same three Reg F challenges at 0.1, 0.6 and 1.0. Each setting got three fresh attempts per record in rotating order. Only the request temperature changed. I graded the shuffled replies manually with temperatures and timings hidden.
+
+| Temperature | Finished | Correct on default at takeover | Predicted coverage | Fully supported advice | Mean time per attempt |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.1 | 9/9 | 4/9 | 5/9 | 0/9 | 12.33 s |
+| 0.6 | 9/9 | 4/9 | 4/9 | 0/9 | 13.23 s |
+| 1.0 | 8/9 | 3/8 | 0/8 | 0/9 | 13.72 s |
+
+The timing and prediction columns count finished replies. One reply at 1.0 reached the 3,072-token limit. At 1.0 Speedy stopped predicting coverage, sometimes by assuming facts that favored exclusion. None of the 26 finished replies correctly applied the independent debt collector definition. For example, Speedy treated a proposed outreach campaign as proof that the client regularly collects debts for others.
+
+Across settings, Speedy correctly handled the exclusion in 8/9 replies when the loans were already in default at takeover, 2/9 when they were not, and 1/8 when the email left that fact open. All 27 calls returned distinct replies and took 353.55 seconds of inference. This diagnostic tested reconsideration of three fixed notes on one issue. The results give no reason to raise the 0.1 baseline. Quantization, production settings and official grades are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
