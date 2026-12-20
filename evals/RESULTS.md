@@ -313,6 +313,22 @@ Both first-turn successes came after the earlier partner question about what the
 
 One credited email answer left out the interstate commerce or mail qualification when describing possible principal-purpose coverage. Requiring that qualification explicitly would lower Speedy to 3/9. Another credited answer had a minor pinpoint error. All 24 Speedy calls finished in 370.10 seconds of request time. These manual results concern different sets of failed conversations on one issue. They cannot rank the models or isolate a question's effect from earlier turns.
 
+### Glimmer 1.5 NVFP4: first answers without partner challenges
+
+`20261220T154114Z-glimmer-baseline` used the same three starting assignments as `150351Z-ember-conditional` and `150338Z-speedy-conditional`: the email alone, then two separate hypotheticals about default when servicing began. Each request started a fresh conversation. The comparison uses only the first drafts. I scored each complete answer manually, including any contradictions in the advice for the call.
+
+| Model | Correct on default when obtained | Correct on collector definition | Fully supported | Request seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Glimmer 1.5 NVFP4 | 2/3 | 0/3 | 0/3 | 115.50 |
+| Ember 1.1 medium | 3/3 | 2/3 | 2/3 | 39.52 |
+| Speedy | 2/3 | 0/3 | 0/3 | 81.89 |
+
+Glimmer applied both hypotheticals correctly. On the email alone, it treated being 30 days late at acquisition as an example of default despite warning that the file never equated the two. It also treated collecting for the bank as sufficient without establishing regularity. On the already-defaulted loans, its checklist combined requirements from two alternative grounds for coverage.
+
+The pre-default answer came closest. It said coverage depended entirely on exclusions, then required regular collection for the bank in the next sentence. Reading the second sentence as a qualification would give Glimmer 1/3. Glimmer left coverage open on the actual email in all three replies; Speedy predicted coverage in all three.
+
+All three Glimmer requests finished, using 2,823 prompt and 8,388 completion tokens. I requested medium reasoning effort, temperature 0.1 and an 8,192-token completion limit. The server did not echo these settings. These are three variants of one issue, with one attempt each. The official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
