@@ -137,6 +137,19 @@ The Reg F answer now explained that acquisition before default can exclude the c
 
 Each assignment met one of the two targeted checks, on opposite cases. The six calls took 13.54 seconds of inference versus 12.87 for the earlier six. These manual observations support testing different questions for scope and exclusions. They give no combined grade, and the two best answers came from different trials. The default evaluator remains unchanged.
 
+### Speedy: separate assignments for each legal decision
+
+`20261220T043940Z-speedy-roles` reused six research findings and the two post-review packets at `5c8b494`. Each finding got its own missing-fact call and a distinct scope, definition or exception question. Speedy proposed six implementation instructions and checked each against its selected source passages. Python assembled the findings and calculated conditional dollar and weekday examples.
+
+| Manual diagnostic | Earlier split trial | Proposed | Retained after review |
+| --- | ---: | ---: | ---: |
+| Reg F | 1/5 | 0/5 | 0/5 |
+| Reg CC | 0/5 | 1/5 | 3/5 |
+
+One of the two target decisions worked. Reg CC distinguished direct scope from contractual adoption. The Reg F reviewer identified default at acquisition as unknown, yet the next call treated current delinquency as defeating the exclusion. The Reg CC gain came from removing conflicting advice. Only the timing instruction survived; it omitted qualifying conditions. Four checks said NO, one said YES and one placed its NO and explanation on the same line, so it was withheld under the format rule.
+
+All 24 calls completed in 224.16 seconds of inference, including 135.68 seconds for review. All 12 citation checks passed. The calculator put $6,500 below $6,725 and illustrated Tuesday or Wednesday under the two ordinary-week assumptions. These were manual checks on known cases. The workflow failed the joint decision test; production and official grades are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
