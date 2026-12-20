@@ -204,6 +204,12 @@ The timing and prediction columns count finished replies. One reply at 1.0 reach
 
 Across settings, Speedy correctly handled the exclusion in 8/9 replies when the loans were already in default at takeover, 2/9 when they were not, and 1/8 when the email left that fact open. All 27 calls returned distinct replies and took 353.55 seconds of inference. This diagnostic tested reconsideration of three fixed notes on one issue. The results give no reason to raise the 0.1 baseline. Quantization, production settings and official grades are unchanged.
 
+### Speedy: ask what the file supports before calling the client
+
+`20261220T134634Z-speedy-neon` tried Neon's proposed questions. The junior received the original email, any hypothetical update under its own label, and the same cited passages without the introductory list of headings. The partner asked for the missing facts and how each answer would change the advice, leaving out the word limit and the names of the two provisions.
+
+Both paralegal checks correctly identified what the emails left open. All three junior answers stopped mid-sentence at 3,072 completion tokens each, including 2,321 reasoning tokens each. The two hypothetical answers pointed the right way on the pre-default exclusion but assumed facts about the client's collection business. No answer was complete enough to send for either follow-up. Five calls took 42.89 seconds. This diagnostic has no official grade.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
