@@ -504,6 +504,20 @@ The single answer stopped calling rules missing when they appeared elsewhere in 
 
 Both passed section citation lint. The single draft used 62.6% fewer output tokens. Times exclude grading and reflect separate runs under different loads. Assignment scope, passage order and repetition changed together. This single supplied-research comparison fell short of the above-90 target. Production and suite scores are unchanged.
 
+### Reg CC: one partner check across three models
+
+**Ember’s first opinion scored highest at 88/100. Only Speedy improved its Sol score after review.** In `20261220T200710Z-cc-partner` Speedy and Ember drafted in parallel using the same email and 43 passages as Glimmer. Each model then checked its own conclusions against its quotations and the email, with instructions to preserve valid advice. I reused Glimmer’s first opinion and verified grade. OpenAI Sol through OpenCode graded each new opinion separately.
+
+| Model | Sol, first → revised | Manual, first → revised | Draft time | Review time | Combined output tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Speedy | 58 → 79 | 2/5 → 3/5 | 0:42 | 0:59 | 24,236 |
+| Ember | 88 → 82 | 4/5 → 4/5 | 0:35 | 1:07 | 39,188 |
+| Glimmer | 81 → 76 | 2/5 → 3/5 | 3:23 | 14:47 | 53,652 |
+
+Speedy corrected its claim that a new-account hold alone triggers § 229.13(g) notice. Ember omitted “not” from “need not exceed four digits” in a new quotation. Glimmer fixed the “any” versus “each” joint-holder error but suggested two start dates for the 30-day period. All six opinions passed section citation lint. None fully answered whether the mobile image or new-account status alone requires individual notice and how a separate promise changes the advice.
+
+Times exclude grading. Speedy and Glimmer ran locally; Ember used the hosted comparison route. The supplied file lacked the notice commentary. This one question gives no basis for automatically replacing a first opinion with its revision. No score exceeded 90; production and suite results are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
