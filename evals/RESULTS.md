@@ -156,6 +156,12 @@ All 24 calls completed in 224.16 seconds of inference, including 135.68 seconds 
 
 Both file checks flagged the missing fact. All four senior-style answers finished; the deposit pair still overstated aspects of direct legal reach. The junior attorney added separate caveats after every script. Three of four responses hit the 1,280-token limit, leaving neither pair complete. Ten calls took 41.97 seconds. The role and wording changed together. This diagnostic has no official grade.
 
+### Speedy: ask for only the words the partner can read aloud
+
+`20261220T051229Z-speedy-callback` changed the final sentence of the four junior-attorney requests at `b183609`. The same two facts stayed open. All four replies finished at the original cap, up from one. Visible words fell from 1,237 to 654 including the earlier partial replies, and completion tokens fell from 5,109 to 4,210.
+
+The junior correctly distinguished the servicing exclusion in the opening lines, then treated delinquency as establishing collector status. The deposit replies captured the contractual distinction but made a conditional slip requirement absolute. The revised brief improved completion; the senior-style control still handled the collector test better. No production change or official grade.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
