@@ -226,6 +226,14 @@ On the pre-default record, the draft introduced a misquotation and blamed a supp
 
 Nine calls used 54,464 completion tokens and took 238.96 seconds. I scored the answers manually with stage labels hidden, although the wording sometimes suggested the stage. One attempt per condition on a single issue gives no basis for changing production. Official grades are unchanged.
 
+### Ember 1.1: same coverage questions at maximum reasoning effort
+
+`20261220T141631Z-ember-neon` used Muse Ember 1.1 on OpenCode Go after the free endpoint rejected the first request before generation. The three initial prompts, temperature (0.1), output limit (8,192 tokens) and grading criteria matched the Speedy trial above. Each follow-up used Ember's own draft.
+
+Only one of three drafts finished. It correctly applied the exclusion for qualifying loans obtained before default. It then said Reg F applied to all loans obtained in default in a mixed portfolio, even though it had just identified missing facts about the collector's business. Losing one exclusion leaves the affirmative definition and other exclusions to check. The answer failed the full test.
+
+Both follow-ups on that draft hit the output limit. One returned no visible answer. The version asking for client evidence correctly withdrew the presumption of regular collection before cutting off. Four dependent follow-ups were withheld. Across five calls, reasoning accounted for 33,568 of 40,821 output tokens. The calls took 117.27 seconds. With one completed answer, the comparison tells us little about relative legal accuracy.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
