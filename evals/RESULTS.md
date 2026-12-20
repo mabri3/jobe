@@ -162,6 +162,10 @@ Both file checks flagged the missing fact. All four senior-style answers finishe
 
 The junior correctly distinguished the servicing exclusion in the opening lines, then treated delinquency as establishing collector status. The deposit replies captured the contractual distinction but made a conditional slip requirement absolute. The revised brief improved completion; the senior-style control still handled the collector test better. No production change or official grade.
 
+### Speedy: one sentence and a citation
+
+`20261220T051646Z-speedy-sentence` shortened the partner's assignment on the four preceding hypotheticals. Only one answer followed the format. All four completed and passed citation lint. Speedy preserved the mobile-deposit distinction but treated both servicing hypotheticals as if the loans were already in default. The saved requests differed only in “yes” versus “no.” Output fell from 654 to 607 words and from 4,210 to 4,086 completion tokens. No official grade.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
