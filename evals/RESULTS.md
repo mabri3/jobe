@@ -367,6 +367,26 @@ Glimmer started first. At the owner's request, Ember and Speedy joined it on sep
 
 Runs: `20261220T160118Z-glimmer-open`, `20261220T160643Z-ember-open`, `20261220T160649Z-speedy-open`. Each model saw three variants of one Reg F question once. No model met the 3/3 threshold for wider testing. Production settings and official scores are unchanged.
 
+### One partner challenge at maximum effort
+
+No model reached 3/3. All nine follow-ups finished. Two correct answers stayed correct, Ember fixed one and Glimmer lost one. Five still fell short. The total stayed at 3/9.
+
+I continued each conversation from the unrestricted run with its exact first answer and the same partner question about the rule, exceptions, open facts and the client's own words. Each model got one attempt per case at the same effort and temperature, without client token limits. I graded each revised answer as a whole, including express reaffirmations. The table shows the outcome of that follow-up and its additional cost.
+
+| Model | First | Email | Already in default | Before default | Revised | Reasoning tokens | Output including reasoning | Request seconds |
+| --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
+| Glimmer xhigh | 2/3 | Lost pass | Still incorrect | Kept pass | 1/3 | 19,029 | 23,389 | 324.282 |
+| Ember max | 1/3 | Still incorrect | Kept pass | Corrected | 2/3 | 33,741 | 41,568 | 114.280 |
+| Speedy xhigh | 0/3 | Still incorrect | Still incorrect | Still incorrect | 0/3 | 10,948 | 17,085 | 71.914 |
+
+Ember restored two missing conditions in the pre-default answer: use of an interstate instrumentality or mail for the principal-purpose test, and a name suggesting third-party collection for the creditor rule. I credited its conditional exclusion despite its request to recheck the assumed facts. On the email it separated ownership from origination but dropped what follows if the loans were already in default.
+
+Glimmer also corrected its ownership inference, then explicitly set aside the already-defaulted hypothetical. Its email omitted both timing outcomes. Speedy withdrew two predictions of coverage but still claimed the pre-default clause was missing words that appeared in the request.
+
+The definition check improved from 4/9 to 7/9. The timing check fell from 6/9 to 5/9. All nine passed section citation checks. The models ran in parallel across separate endpoints, taking 324.965 seconds from first start to last finish. Ember confirmed max; the local servers did not echo effort.
+
+Runs: `20261220T161645Z-glimmer-partner`, `20261220T161652Z-ember-partner`, `20261220T161659Z-speedy-partner`. This manual comparison covers three variants of one question. Without a neutral second turn it cannot isolate the effect of the challenge wording. Production and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
