@@ -248,6 +248,14 @@ All six follow-ups recognized that planned outreach leaves regular collection un
 
 The one full pass was Neon's follow-up on the original email. I graded with stage labels hidden. Two borderline answers implied that a mixed portfolio requires different coverage outcomes or that unconfirmed default counts as non-default. Crediting both would leave every stage at 1/3, below the 3/3 threshold for broader testing. These are manual diagnostics on one issue with one attempt per condition. Official scores and production settings are unchanged.
 
+### Ember 1.1: tell the junior to flag inferences and avoid inventing facts or law
+
+`20261220T144733Z-ember-facts` added one paragraph to the junior's standing instructions. The three initial requests otherwise matched the preceding medium-effort trial. Both follow-ups used each new draft. All nine answers finished in 109.21 seconds of request time.
+
+Fully supported answers rose from 1/9 to 3/9: two initial drafts, one standard follow-up and none with the additional client question. The collector definition improved from 7/9 to 8/9. Correct treatment of default at takeover fell from 6/9 to 4/9.
+
+Both new passes came on the hypothetical records. Neither survived either follow-up. The reviews kept unconfirmed facts separate from the email but omitted the result under the stated assumption. One review of the email quoted the exclusion correctly, then reversed it in the advice. I credited one draft's shorthand about a mixed portfolio because it expressly conditioned coverage on the definition and absence of other exclusions. Even with that credit, no stage met 3/3. This was one manual comparison on a single issue.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
