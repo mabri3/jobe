@@ -256,6 +256,17 @@ Fully supported answers rose from 1/9 to 3/9: two initial drafts, one standard f
 
 Both new passes came on the hypothetical records. Neither survived either follow-up. The reviews kept unconfirmed facts separate from the email but omitted the result under the stated assumption. One review of the email quoted the exclusion correctly, then reversed it in the advice. I credited one draft's shorthand about a mixed portfolio because it expressly conditioned coverage on the definition and absence of other exclusions. Even with that credit, no stage met 3/3. This was one manual comparison on a single issue.
 
+### Speedy: same instruction about facts, law and inferences
+
+`20261220T144845Z-speedy-facts` used the same standing instruction and user questions as Ember. Both models reviewed their own new drafts. Speedy's first requests otherwise matched its earlier 8,192-token trial. All nine answers used the word “inference.” Speedy still treated the sponsor bank's origination as proof of current ownership and planned automated outreach as proof of regular collection.
+
+| Model | Correct on default at takeover, before → after | Correct on collector definition | Fully supported advice |
+| --- | ---: | ---: | ---: |
+| Ember 1.1 medium | 6/9 → 4/9 | 7/9 → 8/9 | 1/9 → 3/9 |
+| Speedy | 1/9 → 4/9 | 0/9 → 0/9 | 0/9 → 0/9 |
+
+Speedy completed eight requests in the initial sequence. A local model or slot check stopped one follow-up before transmission. I sent that question once after confirming availability and scored it separately with the stage known. It passed the timing check alone. The nine requests took 236.28 seconds in total. Neither model reached three fully supported answers in any stage. This diagnostic leaves production and official scores unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
