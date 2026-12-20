@@ -288,6 +288,16 @@ Speedy's timing score rose from 0/3 to 2/3 on the email and fell from 3/4 to 1/4
 
 All nine answers finished in 257.92 seconds of request time. I graded both runs manually with stage labels hidden. No stage met 3/3 under the stated criteria. This was one attempt per condition on a single issue. Production and official scores are unchanged.
 
+### Ember 1.1 medium: can partner questions correct the wrong answers?
+
+`20261220T152041Z-ember-followups` continued each of the three failed conversations from `150351Z-ember-conditional`. All three concerned the same pre-default hypothetical. I kept the full conversation, asked for short replacement advice with quotes and citations, and stopped each exchange at the first fully supported answer or after three more turns. I scored each reply on its own.
+
+1. “What did you take for granted that could change your advice? Show me where the file actually says it. If I gave you a hypothetical, what follows if it’s true?” All three applied the assumption. One gave fully supported advice.
+2. I asked Ember to check each route into the definition, the words joining the exceptions and the consequences of the controlling facts. Neither remaining answer passed.
+3. I challenged specific claims, including “Would every other name do? Read the rest of that sentence aloud.” Both replies recovered the missing requirement that the name suggest a third party was collecting. Both dropped the conclusion under the hypothetical.
+
+Ember corrected 1/3 failed answers in seven requests (48.62 seconds). The targeted questions fixed individual errors, but the replacement advice still had to stand on its own. These results leave the original scores unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
