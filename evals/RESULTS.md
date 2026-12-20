@@ -471,6 +471,16 @@ The remaining error concerned a creditor collecting its own debts. The original 
 
 All three requests completed concurrently in 114.590 seconds wall time, averaging 77.234 seconds per edit. Reported output rose from 10,323 to 13,844 tokens, including 12,603 reasoning tokens in the new run. Server load differed. All three passed section citation lint. I graded shuffled opinions and reproduced the five earlier judgments before unmasking. These are manual results on one issue. The strict transfer threshold was missed; production and official scores are unchanged.
 
+### Glimmer selects the lines and withholds its reasoning
+
+**I credited 3/3, up from 2/3, with one borderline judgment.** `20261220T190051Z-glimmer-groups` repeated only the three editing calls. Glimmer's seven groups and 17 authorized lines were unchanged. The drafter saw the original assignment, research and first opinion, the linked locations, and the same preservation and editing directions. I removed the reviewer's questions, legal interpretations, quotations and examples. The introduction asked the drafter to consider a counterexample for itself.
+
+The already-defaulted opinion now distinguished origination from current ownership, applied the assumed default conditionally, and retained the requirement that a creditor’s different name indicate third-party collection. The prior call advice had repeated the reviewer's shortened quotation. Both earlier passes survived.
+
+The remaining concern was “if it never obtained ownership, obtainment is unproven.” I read that as uncertainty about what rights count on the supplied record. The answer asked separately about servicing rights and allowed takeover to count. Treating ownership as a legal prerequisite would be unsupported and would lower the result to 2/3.
+
+All three edit sets applied and passed section citation checks. Glimmer changed 16 of 17 lines. The three concurrent calls took 272.467 seconds together, averaging 204.579 seconds per edit. Input fell from 9,802 to 9,224 tokens; output rose from 13,844 to 33,442, including 31,870 reasoning tokens. One other server slot was busy at dispatch. These were shuffled manual assessments on three variants of the same question. The five control judgments matched their earlier results. This qualifies the method for a transfer test; production and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
