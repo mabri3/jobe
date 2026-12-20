@@ -35,6 +35,19 @@ Both reviewers conditioned coverage on the relevant facts, applied the call-freq
 
 The comparison took 149 seconds including grading. All eight session identities and final texts were verified. One observation per case cannot establish a general ranking. Sol also supplied the grader model. The earlier local reviews used different evidence, so their scores cannot isolate the effect of changing reviewers. This diagnostic leaves production review local and does not qualify as an end-to-end smoke or suite result.
 
+### Speedy: sequential decisions versus one pass
+
+`20261220T011552Z-speedy-sequential` reused the reviewer comparison's questions and repacked evidence, excluding old answers. Speedy generated five issues per question. A one-pass memo and a synthesis used identical final instructions, questions, sources and issue lists. The synthesis also received five independent findings, each from a fresh call with the full evidence and one assignment. All calls ran sequentially outside the harness.
+
+| Case | One pass | Split including planning | Fully met checks (one pass / split) |
+| --- | ---: | ---: | ---: |
+| Reg CC | 36 s | 95 s | 1 of 5 / 1 of 5 |
+| Reg F | 40 s | 108 s | 0 of 5 / 0 of 5 |
+
+Each of five predefined manual checks per case required a complete, consistent conclusion. Both approaches got parts right. All four memos passed citation lint. Direct times exclude the shared planning call (under two seconds each). No external model graded this diagnostic. These counts are separate from the benchmark scores.
+
+Reg CC's issue list omitted whether the deposit channel triggered the schedule. In a two-call follow-up, Speedy identified the missing coverage premise. Adding that finding qualified the analysis, but the customer copy still promised a deadline. On Reg F the split memo recognized that default status at transfer was unknown while still assuming coverage. Both approaches lacked the general harassment provision in their evidence. Splitting alone showed no improvement in these two trials.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
