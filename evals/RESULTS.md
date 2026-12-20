@@ -78,6 +78,20 @@ The first measure was defined before the rerun using the original answers. It co
 
 These are manually reviewed diagnostics with one attempt per condition. They do not establish a general improvement or change the benchmark scores. The harness was unchanged.
 
+### Speedy: legal research instructions and exact source copying
+
+`20261220T030009Z-speedy-scout` compared three ways to collect authorities from the same two reconstructed Scout inputs at `8b1f3c3`. The original Scout was Q, which was unavailable for this comparison. Speedy ran all eight calls sequentially. The two quotation prompts received identical user messages per case. The selection method added passage IDs, word counts and JSON output.
+
+| First Scout method | Complete lists visible | Reg F / Reg CC words | Seconds for both calls |
+| --- | ---: | ---: | ---: |
+| Current instructions | 1/6 | 3,132 / 2,400 | 41.4 |
+| Legal research assignment | 5/6 | 1,123 / 1,415 | 63.6 |
+| Legal assignment to select IDs, Python copies text | 4/6 | 945 / 945 | 30.8 |
+
+The legal brief asked for a list’s lead-in and all siblings as a single passage. Three of its five matches were in a **truncated** Reg CC reply. It omitted the Reg F telephone exclusions. The strict count requires original paragraph markers, wording and punctuation; allowing a leading marker in the citation raises the current count to 2/6. The counts stayed the same after restoration and packing. Python reproduced all 24 retained passages intact, logged one over-budget request and stayed under 1,000 words per book. The selector missed two tested lists entirely.
+
+The current Scout again dropped “or” after § 1006.2(i)(2)(vi)(C). Both alternatives preserved it. In a separate pair on the same servicing facts, the damaged quotation led Speedy to classify the activity as covered pending confirmation. Replacing only that quotation with the full list led it to apply the pre-default exclusion correctly. The pair restored multiple items together and retained the earlier ambiguity about other exclusions. One observation per condition supports checking quotation fidelity and selection separately. No harness change or benchmark grade.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
