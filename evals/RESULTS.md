@@ -166,6 +166,12 @@ The junior correctly distinguished the servicing exclusion in the opening lines,
 
 `20261220T051646Z-speedy-sentence` shortened the partner's assignment on the four preceding hypotheticals. Only one answer followed the format. All four completed and passed citation lint. Speedy preserved the mobile-deposit distinction but treated both servicing hypotheticals as if the loans were already in default. The saved requests differed only in “yes” versus “no.” Output fell from 654 to 607 words and from 4,210 to 4,086 completion tokens. No official grade.
 
+### Speedy: spell out the client's assumed answer
+
+`20261220T051829Z-speedy-explicit` repeated only the two servicing questions. Adding one sentence stating each hypothetical fact corrected the reversal: Speedy now gave opposite answers about the pre-default exclusion. It also assumed that a loan outside default was also current when obtained and treated post-default acquisition alone as establishing collector status. The broader coverage check still failed.
+
+Neither reply stopped at one sentence. The two replies grew from 193 to 356 words and from 1,889 to 2,016 completion tokens. Both passed citation lint. This was a single paired comparison on a known example. Production and official grades are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
