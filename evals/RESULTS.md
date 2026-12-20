@@ -12,10 +12,15 @@ Scores use the same independent OpenCode grader, `openai/gpt-6.2-sol#medium`. Ea
 | `5c127e8` | `20261219T232355.087217Z` | 70 | 66 | Added exact retrieval from the CFR table of contents. |
 | `970d60b` | `20261219T235223.488685Z` | 81 | 57 | Generalized scope instructions and preserved commentary lead-ins. Both selected primary sections correctly, but the Reg CC draft still treated a conditional deadline as mandatory. |
 | `669d905` | `20261220T000132.930630Z` | 70 | 49 | The missing definition and parent subpart reached the reviewers. They retained conclusions after rejecting their supporting premises. |
+| `e63847c` | `20261220T001732.943473Z` | 63 | 64 | Both evidence packets fit the target. Packing omitted a quantitative rule and time definitions. The Reg CC memo still presented a conditional schedule as mandatory. |
 
 ## Fixed-input diagnostics
 
 At `94b1427`, run `20261220T000831.354120Z-review-only` used the saved pre-review drafts and Scout packets from `669d905`. Fresh review, lint and grading yielded **64 / 43** (Reg F / Reg CC). The revised review prompt retained both erroneous coverage conclusions. Reverted the prompt and request order. This was a review-only comparison; it does not count as a smoke run.
+
+### After the fourth smoke run
+
+The first packing pass retained section references while dropping some operative paragraphs. The revised ordering prioritizes quantified tests, definitions, enumerated lists and duties. With the saved inputs from the fourth smoke, it retained the complete Scout blocks for both telephone-call presumptions, the counting unit, and both day definitions. Eight offline packet reconstructions across four runs measured 39,838–39,995 characters. These checks establish passage retention for the sampled clauses only. The revised ordering has no end-to-end grade yet. Neither suite was run because no smoke pair met the progression criterion.
 
 ## Reproducing a run
 

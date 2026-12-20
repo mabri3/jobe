@@ -225,6 +225,23 @@ class SectionRetrievalTest(unittest.TestCase):
         self.assertEqual(kept, [item for item in bodies if item in kept])
         self.assertEqual(pipeline.pack_evidence("Anything", headings, packets, spans, 10000), packets)
 
+    def test_packing_prioritizes_the_actual_test_over_repeated_topic_words(self):
+        conditions = [
+            "§ 888.12(b) A cycle means the period between inspections.",
+            "§ 888.12(c) A handler is presumed compliant for no more than two deliveries within a cycle.",
+            "§ 888.12(d) Report: (i) quantity, (ii) date, (iii) consignee.",
+        ]
+        filler = [f"§ 888.12(f) Example {n}: freight crates at storage depots." for n in range(20)]
+        packets = ["Freight\n" + "\n\n".join([*filler, *conditions]),
+                   "Other\nCheck manifests.", "Manual\nReport.", "Cross\nShipping."]
+        packed = pipeline.pack_evidence(
+            "Freight crates at storage depots", "Subpart G", packets,
+            [{"track": 1, "section": "7:888.12"}], 560,
+        )
+        self.assertLess(len(packed[0]), len(packets[0]))
+        for clause in conditions:
+            self.assertIn(clause, packed[0])
+
     def test_catalog_and_toc(self):
         plan = {
             "primary_docs": [

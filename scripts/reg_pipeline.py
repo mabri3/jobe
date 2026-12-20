@@ -952,14 +952,24 @@ def pack_evidence(
             first = (section in assigned or bool(statute)) and section not in seen
             seen.add(section)
             # Priority: recovered lists, one introduction per selected section,
-            # then question terms and scope conditions, with stable tie breaking.
-            score = (restored, first, relevance + 3 * scoped, -order)
+            # then operative tests, lists and duties before lexical relevance.
+            # Keep the definition and operative test alongside its exceptions.
+            # Counts may be written in words and share no digits with the question.
+            operative = bool(re.search(
+                r"\b(?:presum\w*|means|defined as|not later than|no (?:more|less) than|"
+                r"more than|fewer than|at least|exceeds?|within|no earlier than)\b",
+                block, re.IGNORECASE
+            ))
+            rule = bool(re.match(r"^\W*(?:\d+\s+CFR\s*)?§\s*\d+\.\d+", block))
+            duty = bool(re.search(r"\b(?:must|shall|required|provides that)\b", block, re.IGNORECASE))
+            enumerated = bool(re.search(r"\((?:iii|3|C)\)", block)) and bool(re.search(r"\((?:ii|2|B)\)", block))
+            score = (restored, first, rule and operative, scoped or duty or (rule and enumerated), relevance + 2 * rule, -order)
             candidates.append((score, idx, order, block))
 
     kept = [[] for _ in packets]
     free = char_limit - len("\n\n".join(filter(None, [headings, *headers])))
     # Primary law gets most space. Reserve room for manuals and overlapping law.
-    weights = (35, 35, 10, 20)
+    weights = (37, 37, 9, 17)
     reserved = [free * w // 100 for w in weights]
     deferred = []
     for candidate in sorted(candidates, key=lambda c: c[0], reverse=True):
