@@ -404,7 +404,7 @@ def expand_chunk_text(
 
 
 PLANNER_SYSTEM = """You are a FinTech regulatory research planner. Use the question and the supplied corpus catalog to return ONLY valid JSON.
-Choose 1–4 distinct primary_docs by exact slug from Primary Regulations, most important first. Identify all directly governing CFR parts including overlapping channel-specific rules. Their headings will be available for exact retrieval. Include relevant statutes in queries even if they do not have a table of contents.
+Choose 1–4 distinct primary_docs by exact slug from Primary Regulations, most important first. Identify all directly governing CFR parts including overlapping channel-specific rules. Their headings will be available for exact retrieval. Check single-section previews for independent restrictions on each proposed activity or technology. Include relevant statutes in queries even if they do not have a table of contents.
 Plan exactly four retrieval tracks in this order:
 1. Primary definitions, coverage, actor and product scope, exclusions. Search for defined terms even where their everyday meaning seems obvious. Include interpretations about the factual boundaries of coverage.
 2. Substantive duties, general prohibitions, exceptions, timing, disclosures, delivery and record retention. Target Supplement I or Appendix E commentary with the specific facts, combinations of actions, and edge cases in the question.
@@ -432,6 +432,7 @@ Cover every question and its conditional branches. Look beyond obvious headings:
 
 SCOUT_SYSTEM = """You are a Verbatim Legal Research Scout. Return a compact list of source citations and EXACT quotations only. No analysis, summaries, inferred rules, paraphrased lists, or reports of missing material.
 Use one line per provision: exact citation (or manual name and module) followed by a short continuous quotation. Keep the original words and subsection markers. Do not supply a guessed paragraph number if the excerpt starts mid-rule.
+Preserve scope. For each object or act in the question, quote the base definition as well as any specialized version. Where the transaction changes form, parties, or medium, preserve the definitions for BOTH forms, any equivalence rule and its limits. Keep the names of subparts and include matching commentary examples.
 Select the language that decides the user's actual questions, including each channel and conditional alternative. In priority order:
 - Coverage, definitions, exclusions, triggering facts, and any general prohibition that still applies outside a narrower numerical test.
 - Operative duties AND their lead-ins. Quote the sentence specifying WHEN a notice or other requirement applies before quoting what it must contain. Capture mandatory and optional provisions separately, preserving 'if', 'not', 'except', 'each', 'and', 'or', cross-references and exceptions.
@@ -439,6 +440,7 @@ Select the language that decides the user's actual questions, including each cha
 Use no more than {scout_max_words} words. Prefer short decisive clauses from all relevant sections over long quotations from the first one. Skip unrelated issues even if the source mentions them. Other Scouts handle other tracks."""
 
 APPLICATION_RULES = """For each question, identify the covered actor, instrument, channel, triggering event and legal consequence. Apply the definition and all prerequisites before announcing the result.
+- Before applying any rule, identify exactly what each party receives or does at each stage. Trace any change in form, medium or actor. Test the base definition, not just a specialized term. Resolve "this subpart" with the citation headings. Never carry an equivalence or special definition into another subpart without express authority. Resolve contrary scope evidence in the conclusion before calculating downstream deadlines.
 - An unknown predicate remains unknown. Do not turn a related fact into a defined legal status or infer affirmative coverage merely because one exclusion fails. State the alternative outcomes and exactly what would decide them.
 - Separate binding law, contractual terms, nonbinding guidance and prudent controls. A provision outside its scope cannot create a mandatory floor. For an optional or contractual benchmark, lead with what actually governs, then calculate results only under clearly labeled assumptions. A permitted minimum or maximum is not an actual policy setting.
 - For each duty, identify the precise trigger from the lead-in, limits and exceptions. Test both sides of each condition, including 'each' and 'any'. Distinguish a baseline prohibition from a numeric presumption, safe harbor, defense or illustration. Distinguish required content from optional format or delivery methods. Identify which channel each rule reaches.
@@ -602,6 +604,90 @@ def section_toc(corpus_dir: Path, primary_docs: list[str]) -> dict[str, dict[str
     return toc
 
 
+def catalog_previews(corpus_dir: Path, index_md: str) -> str:
+    """Make numeric single-section slugs recognizable without hard-coded aliases."""
+    primary = index_md.partition("## Primary Regulations")[2].partition("\n## ")[0]
+    docs = re.findall(r"^- `(\d+_cfr_[^`]+)`", primary, re.MULTILINE)
+    db = corpus_dir / ".corpus_index.sqlite"
+    if not docs or not db.exists():
+        return ""
+    lines = []
+    with closing(sqlite3.connect(db)) as conn:
+        for doc in docs:
+            rows = conn.execute(
+                """SELECT MIN(id), heading FROM chunks WHERE bucket = 'primary'
+                   AND doc = ? AND heading LIKE '§%' AND path NOT LIKE '%supplement%'
+                   AND path NOT LIKE '%appendix%' GROUP BY path, heading LIMIT 2""",
+                (doc,),
+            ).fetchall()
+            if len(rows) == 1:
+                body = conn.execute("SELECT body FROM chunks WHERE id = ?", (rows[0][0],)).fetchone()[0]
+                lines.append(f"{doc}: {' '.join(body.split())[:450]}")
+    return "\n".join(lines)
+
+
+def section_context(conn: sqlite3.Connection, hit: dict[str, Any], after: int | None):
+    """Recover the parent heading and a bounded continuation of long definition lists."""
+    row = conn.execute(
+        """SELECT heading FROM chunks WHERE bucket = 'primary' AND doc = :doc
+           AND path = :path AND id < :id AND heading LIKE 'Subpart %' ORDER BY id DESC LIMIT 1""",
+        hit,
+    ).fetchone()
+    parent = row[0] if row else ""
+    tail = []
+    if after is not None and re.search(r"\bdefinitions?\b", hit["heading"], re.IGNORECASE):
+        remaining = 22000
+        for start, end, body in conn.execute(
+            """SELECT start_line, end_line, body FROM chunks WHERE bucket = 'primary'
+               AND doc = :doc AND path = :path AND heading = :heading AND start_line > :after
+               AND id < COALESCE((SELECT MIN(id) FROM chunks WHERE path = :path
+                   AND id > :id AND heading LIKE '§%' AND heading != :heading), 9223372036854775807)
+               ORDER BY id""", {**hit, "after": after}
+        ):
+            if len(body) > remaining:
+                break
+            tail.append((start, end, body))
+            remaining -= len(body) + 2
+    return parent, tail
+
+
+def citation_headings(spans: list[dict[str, Any]]) -> str:
+    """Send the source hierarchy with quotations so 'this subpart' is unambiguous."""
+    lines = []
+    for span in spans:
+        title = span["doc"].partition("_")[0]
+        parent = span["subpart"]
+        lines.append(f"{title} CFR {parent + ' | ' if parent else ''}{span['heading']}")
+    if not lines:
+        return ""
+    return "CFR citation headings (scope of 'this subpart'; headings alone establish no duties):\n" + "\n".join(lines)
+
+
+def matching_interpretations(corpus_dir: Path, docs: tuple[str, ...], question: str) -> list[dict[str, Any]]:
+    """Find official interpretation headings that name the exact activity in the question."""
+    def phrases(text):
+        words = re.findall(r"[a-z0-9]+", text.lower())
+        return set(zip(words, words[1:], words[2:]))
+
+    requested = phrases(question)
+    if not requested or not docs:
+        return []
+    matches = []
+    with closing(sqlite3.connect(corpus_dir / ".corpus_index.sqlite")) as conn:
+        conn.row_factory = sqlite3.Row
+        for doc in docs:
+            for row in conn.execute(
+                """SELECT MIN(id) AS cid, heading FROM chunks WHERE bucket = 'primary' AND doc = ?
+                   AND (path LIKE '%supplement%' OR path LIKE '%appendix_e%comment%')
+                   GROUP BY path, heading ORDER BY cid""", (doc,)
+            ):
+                overlap = phrases(row["heading"]) & requested
+                if overlap:
+                    matches.append((-len(overlap), row["cid"]))
+        return [dict(conn.execute("SELECT * FROM chunks WHERE id = ?", (cid,)).fetchone())
+                for _, cid in sorted(matches)[:3]]
+
+
 def select_sections(
     pool: EndpointPool,
     question: str,
@@ -667,12 +753,13 @@ def gather_track_raw(
     max_chars: int = 36000,
     *,
     commentary_docs: tuple[str, ...] = (),
+    priority: list[dict[str, Any]] | None = None,
 ) -> str:
     seen_spans: set[tuple[str, str, int, int]] = set()
     blocks: list[str] = []
     total = 0
     queries = track.get("queries") or []
-    hits_per_query: list[list[dict[str, Any]]] = []
+    hits_per_query: list[list[dict[str, Any]]] = [[h] for h in (priority or [])]
     for qobj in queries[:4]:
         q = str(qobj.get("query") or "").strip()
         if not q:
@@ -725,22 +812,28 @@ def gather_track_raw(
 
 
 def retrieve_tracks(
-    corpus_dir: Path, tracks: list[dict[str, Any]], selected: list[dict[str, Any]]
+    corpus_dir: Path, tracks: list[dict[str, Any]], selected: list[dict[str, Any]],
+    *, interpretations: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Give every selection its full expansion/window, independent of the hybrid budget."""
     exact = [[] for _ in tracks]
     spans = []
-    for hit in selected:
-        text, (_, _, start, end) = expand_chunk_text(corpus_dir, hit, full_section=True)
-        exact[hit["track"] - 1].append(text)
-        spans.append(
-            {
-                **hit,
-                "start_line": start,
-                "end_line": end,
-                "window": "[SECTION WINDOW]" in text,
-            }
-        )
+    if selected:
+        with closing(sqlite3.connect(corpus_dir / ".corpus_index.sqlite")) as conn:
+            for hit in selected:
+                text, (_, _, start, end) = expand_chunk_text(corpus_dir, hit, full_section=True)
+                window = "[SECTION WINDOW]" in text
+                parent, tail = section_context(conn, hit, end if window else None)
+                if parent:
+                    text = parent + "\n" + text
+                span = {**hit, "start_line": start, "end_line": end, "window": window, "subpart": parent}
+                if tail:
+                    lo, hi = tail[0][0], tail[-1][1]
+                    span["continuation"] = {"start_line": lo, "end_line": hi}
+                    text += f"\n\n=== {hit['path']}:{lo}-{hi} | {hit['heading']} [CONTINUATION] ===\n"
+                    text += "\n\n".join(piece[2] for piece in tail)
+                exact[hit["track"] - 1].append(text)
+                spans.append(span)
 
     docs = tuple(dict.fromkeys(hit["doc"] for hit in selected))
 
@@ -754,6 +847,7 @@ def retrieve_tracks(
             tracks[idx],
             max_chars=max(12000, 36000 - len(sections)),
             commentary_docs=docs,
+            priority=interpretations if idx == selected[0]["track"] - 1 else None,
         )
         return f"Selected CFR sections:\n{sections}" + (
             f"\n\nAdditional excerpts:\n{extra}" if extra else ""
@@ -822,11 +916,12 @@ def run_pipeline(
         if (corpus_dir / "INDEX.md").exists()
         else ""
     )
+    previews = catalog_previews(corpus_dir, index_md)
     planner_ep = pool.pick("planner")
     plan_txt, plan_meta = pool.chat(
         planner_ep,
         PLANNER_SYSTEM,
-        f"Corpus catalog:\n{index_md[:6000]}\n\nQuestion:\n{question}",
+        f"Corpus catalog:\n{index_md[:6000]}\nSingle-section previews:\n{previews}\n\nQuestion:\n{question}",
         temperature=0.0,
         max_tokens=planner_max_tokens,
     )
@@ -846,9 +941,12 @@ def run_pipeline(
 
     # Stage 2: Exact CFR text plus hybrid commentary, statutes, manuals and cross-regime hits.
     t0 = time.monotonic()
+    cited_docs = tuple(dict.fromkeys(hit["doc"] for hit in selected))
+    interpretations = matching_interpretations(corpus_dir, cited_docs, question)
     raw_by_track, trace["selected_sections"] = retrieve_tracks(
-        corpus_dir, tracks, selected
+        corpus_dir, tracks, selected, interpretations=interpretations
     )
+    headings = citation_headings(trace["selected_sections"])
     # Always include recent_rulemakings_2024_2026.md in track 4 if not already present
     rm_path = corpus_dir / "exam_manuals/recent_rulemakings_2024_2026.md"
     if (
@@ -864,6 +962,7 @@ def run_pipeline(
     trace["stages"]["retrieval"] = {
         "elapsed_s": round(time.monotonic() - t0, 2),
         "raw_chars": [len(x) for x in raw_by_track],
+        "matching_headings": [h["heading"] for h in interpretations],
     }
 
     # Stage 3: 4 Parallel Verbatim Scouts (split evenly across Q and M)
@@ -879,6 +978,8 @@ def run_pipeline(
             )
         ep = pool.pick("scouts", idx=idx)
         assigned = [h["heading"] for h in selected if h["track"] == idx + 1]
+        if assigned and idx == selected[0]["track"] - 1:
+            assigned.extend(h["heading"] for h in interpretations)
         coverage = ("Also extract controlling clauses from these sections, even outside the track focus: "
                     + "; ".join(assigned) + "\n\n") if assigned else ""
         user_msg = (
@@ -891,11 +992,12 @@ def run_pipeline(
         )
         if scratch_dir:
             (scratch_dir / f"scout_{idx + 1}.md").write_text(out, encoding="utf-8")
+        meta["words"] = len(out.split())
         return f"### Scout {idx + 1}: {tr.get('name', '')}\n{out}", meta
 
     with ThreadPoolExecutor(max_workers=len(tracks)) as ex:
         scout_results = list(ex.map(_run_scout, range(len(tracks))))
-    evidence_packet = "\n\n".join(txt for txt, _ in scout_results)
+    evidence_packet = "\n\n".join(part for part in [headings, *(txt for txt, _ in scout_results)] if part)
     trace["stages"]["scouts"] = {
         "elapsed_s": round(time.monotonic() - t0, 2),
         "calls": [m for _, m in scout_results],

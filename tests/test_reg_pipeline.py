@@ -138,6 +138,44 @@ class SectionRetrievalTest(unittest.TestCase):
             self.assertIn("Deliver permits by post.", raw[1])
             self.assertEqual(raw[2:], ["", ""])
 
+    def test_scope_hierarchy_and_definition_continuation(self):
+        with TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            doc = "7_cfr_888_inventory"
+            index = f"## Primary Regulations\n- `{doc}`\n"
+            rows = [
+                (doc, "items.md", "Subpart A—Stores", "Subpart A—Stores"),
+                (doc, "items.md", "§ 888.1 Definitions.", "A container means a crate."),
+                (doc, "items.md", "§ 888.1 Definitions.", "x" * 21980),
+                (doc, "items.md", "Subpart B—Transport", "Subpart B—Transport"),
+                (doc, "items.md", "§ 888.2 Handling.", "For this subpart only, a sack is a crate."),
+                (doc, "supplement.md", "Bulk parcel transport", "A sack may be carried."),
+                ("7_cfr_444_other", "supplement2.md", "Bulk parcel transport", "Unrelated example."),
+            ]
+            with sqlite3.connect(corpus / ".corpus_index.sqlite") as db:
+                db.execute("CREATE TABLE chunks (id INTEGER PRIMARY KEY, bucket, doc, path, heading, body, start_line, end_line)")
+                db.executemany("INSERT INTO chunks VALUES (NULL, 'primary', ?, ?, ?, ?, ?, ?)",
+                               [(*row, i, i) for i, row in enumerate(rows, start=1)])
+            db.close()
+            toc = pipeline.section_toc(corpus, [doc])
+            hits = [{**hit, "section": key, "track": i}
+                    for i, (key, hit) in enumerate(toc.items(), start=1)]
+            matches = pipeline.matching_interpretations(corpus, (doc,), "What is bulk parcel transport?")
+            self.assertEqual([r["id"] for r in matches], [6])
+            self.assertFalse(pipeline.matching_interpretations(corpus, (doc,), "What is parcel transport?"))
+            raw, spans = pipeline.retrieve_tracks(corpus, [{"queries": []}] * 4, hits, interpretations=matches)
+            self.assertEqual(spans[0]["continuation"], {"start_line": 3, "end_line": 3})
+            self.assertIn("x" * 21980, raw[0])
+            self.assertIn("A sack may be carried.", raw[0])
+            self.assertNotIn("For this subpart only", raw[0])
+            self.assertNotIn("Unrelated example", raw[0])
+            self.assertNotIn("Subpart A", raw[1])
+            headings = pipeline.citation_headings(spans)
+            self.assertIn("7 CFR Subpart A—Stores | § 888.1", headings)
+            self.assertIn("7 CFR Subpart B—Transport | § 888.2", headings)
+            self.assertNotIn("a sack is a crate", headings)
+            self.assertEqual(pipeline.catalog_previews(corpus, index), "")
+
     def test_catalog_and_toc(self):
         plan = {
             "primary_docs": [
@@ -224,7 +262,9 @@ class SectionRetrievalTest(unittest.TestCase):
         pool.pick.side_effect = lambda role, idx=None: f"{role}:{idx}"
 
         def chat(endpoint, system, user, **kwargs):
-            messages[endpoint] = user
+            key = 'selector' if system == pipeline.SECTION_SYSTEM else endpoint
+            self.assertNotIn(key, messages)
+            messages[key] = user
             if system == pipeline.PLANNER_SYSTEM:
                 return json.dumps(plan), {}
             if system == pipeline.SECTION_SYSTEM:
@@ -242,6 +282,12 @@ class SectionRetrievalTest(unittest.TestCase):
         self.assertIn("§ 229.2 Definitions. [SECTION WINDOW]", coverage)
         self.assertIn("§ 1006.2 Definitions. [FULL SECTION]", coverage)
         self.assertIn("appendix_e", coverage)
+        self.assertIn("*Electronic check* and *electronic returned check*", coverage)
+        self.assertIn("automatic telephone dialing system", messages["planner:None"])
+        self.assertNotIn("automatic telephone dialing system", messages["selector"])
+        self.assertIn("12 CFR Subpart A—General | § 229.2", messages["drafter:None"])
+        self.assertIn("12 CFR Subpart A—General | § 229.2", messages["repair:None"])
+        self.assertNotIn("*Electronic check* and *electronic returned check*", messages["drafter:None"])
         self.assertGreater(len(rules), 36000)
         for key in keys:
             self.assertEqual(rules.count("| § " + key.split(":")[1] + " "), 1)
