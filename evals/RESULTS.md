@@ -11,6 +11,7 @@ Scores use the same independent OpenCode grader, `openai/gpt-6.2-sol#medium`. Ea
 | Iteration 2 | `20261219T224521.526980Z-sol-comparison` | 44 | 58 | Sol graded byte-identical copies of the previous drafts. |
 | `5c127e8` | `20261219T232355.087217Z` | 70 | 66 | Added exact retrieval from the CFR table of contents. |
 | `970d60b` | `20261219T235223.488685Z` | 81 | 57 | Generalized scope instructions and preserved commentary lead-ins. Both selected primary sections correctly, but the Reg CC draft still treated a conditional deadline as mandatory. |
+| `669d905` | `20261220T000132.930630Z` | 70 | 49 | The missing definition and parent subpart reached the reviewers. They retained conclusions after rejecting their supporting premises. |
 
 ## Reproducing a run
 

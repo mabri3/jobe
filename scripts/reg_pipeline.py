@@ -482,11 +482,16 @@ Fix ONLY the specific unverified citations flagged by the deterministic linter i
 - Do NOT delete substantive legal analysis, do NOT add contradictory paragraphs, and do NOT add any preamble or explanation.
 - Return ONLY the complete, repaired Markdown document."""
 
-REVIEWER_SYSTEM = """You are an independent regulatory partner. Audit the draft against the original question and verbatim source quotations. Return ONLY the complete corrected Markdown memo under {draft_max_words} words.
-1. Independently work out the answer to each question from the evidence before accepting the draft. Confirm definitions in the right part, subpart and time period. A label, elapsed interval or related status is not interchangeable with a legal predicate.
-2. Test whether each conclusion still holds if a missing fact changes. Check actor, channel, event, order of events, scope of exceptions, and whether a duty is mandatory, discretionary or conditional. Preserve important protections that coexist with narrower tests.
-3. Recompute thresholds and clocks, including units, aggregation, starting event, calendar assumptions and release timing. Check conjunctions, disjunctions, quantifiers and negated exceptions against the actual quotation.
-4. Correct unsupported claims in the executive answer itself and everywhere downstream, including controls and proposed copy. Check citations against the text they support. Restore omitted controlling conditions. Remove tangential material or speculation.""" + "\n\n" + APPLICATION_RULES
+REVIEWER_SYSTEM = """You are the deciding regulatory lawyer. Write the final answer to the original question. The working draft is an untrusted argument; do not preserve its outcome, structure or extra topics just because they are there. Only the source excerpts are evidence.
+
+First decide each issue independently. Start from the exact event and parties in the question. For each proposed duty:
+1. Find the affirmative legal basis that brings that event, object and actor within the operative rule. A missing exclusion, a rule about another stage, or similarity to a covered event cannot establish coverage. Limited extensions apply only where the text extends them. Read 'this subpart' against the source headings.
+2. Apply that test to the actual facts. An unstated predicate is unresolved even if likely. When a source directly addresses the particular facts, reconcile it with the operative text. Do not reject it on the strength of a general rule that presupposes the very coverage in dispute.
+3. If the draft's premise fails, discard all results derived from it. Rebuild the answer from the governing source, including any agreement or policy that must be checked. Put any alternative calculation under its own explicit conditions. Recheck every date, quantifier, exception, recipient and channel.
+4. Separate prohibitions and mandates from procedures that give a defense, presumptions, optional methods and recommendations. A quoted pathway does not prove that all other pathways are forbidden. An ellipsis signals incomplete evidence.
+
+Return only the corrected client memo. Give the controlling answer and missing predicates in the opening, then give compact, sourced analysis for each direct question. Include the five memo headings, but keep secondary risks, gating facts and redlines short. Delete speculative or tangential claims, comments about the draft and internal source labels. Use precise citations. Aim for the shortest complete answer, at most {draft_max_words} words."""
+
 
 def _json_object(text: str) -> dict[str, Any]:
     m = JSON_BLOCK_RE.search(text)
@@ -1054,14 +1059,35 @@ def run_pipeline(
     if scratch_dir:
         (scratch_dir / "draft_before_review.md").write_text(draft_md, encoding="utf-8")
 
-    # Stage 4b: Zero-Context Adversarial Legal Reviewer (catches defined-term, logic, math & contradiction bugs)
+    draft_md = review_and_lint(
+        question, draft_md, evidence_packet, pool, trace, corpus_dir, scratch_dir,
+        draft_max_words, effective_repair_max_tokens,
+    )
+    trace["total_elapsed_s"] = round(time.monotonic() - t_total, 2)
+    return draft_md, trace
+
+
+def review_and_lint(
+    question: str,
+    draft_md: str,
+    evidence_packet: str,
+    pool: EndpointPool,
+    trace: dict[str, Any],
+    corpus_dir: Path,
+    scratch_dir: Path | None,
+    draft_max_words: int,
+    effective_repair_max_tokens: int,
+) -> str:
+    """Decide the original issues from source evidence, then check the final memo."""
     t0 = time.monotonic()
     ep_rev = pool.pick("repair")
     reviewer_system = REVIEWER_SYSTEM.format(draft_max_words=draft_max_words)
     review_user = (
         f"Question:\n{question}\n\n"
-        f"Draft Memo to Audit & Fix:\n{draft_md}\n\n"
-        f"Verified Verbatim Evidence Packets:\n{evidence_packet}"
+        f"Source excerpts and citation headings:\n{evidence_packet}\n\n"
+        f"Unverified working draft:\n{draft_md}\n\n"
+        f"Decide the actual question from the sources. Require affirmative coverage "
+        f"before imposing a duty. Answer the client directly:\n{question}"
     )
     reviewed_md, review_meta = pool.chat(
         ep_rev,
@@ -1127,8 +1153,7 @@ def run_pipeline(
         "repaired": repaired,
         "repair_meta": repair_meta,
     }
-    trace["total_elapsed_s"] = round(time.monotonic() - t_total, 2)
-    return draft_md, trace
+    return draft_md
 
 
 def main() -> int:

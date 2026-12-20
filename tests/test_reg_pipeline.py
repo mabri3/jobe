@@ -302,3 +302,7 @@ class SectionRetrievalTest(unittest.TestCase):
         self.assertNotIn("primary_docs", draft_prompt)
         self.assertNotIn("12:1006", draft_prompt)
         self.assertNotIn("corpus/", draft_prompt)
+        review = messages["repair:None"]
+        self.assertLess(review.index("Scout quotation"), review.index("Unverified working draft:"))
+        self.assertTrue(review.endswith("Question"))
+        self.assertEqual(review.count("Scout quotation"), 4)
