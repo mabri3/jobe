@@ -210,6 +210,22 @@ Across settings, Speedy correctly handled the exclusion in 8/9 replies when the 
 
 Both paralegal checks correctly identified what the emails left open. All three junior answers stopped mid-sentence at 3,072 completion tokens each, including 2,321 reasoning tokens each. The two hypothetical answers pointed the right way on the pre-default exclusion but assumed facts about the client's collection business. No answer was complete enough to send for either follow-up. Five calls took 42.89 seconds. This diagnostic has no official grade.
 
+### Speedy: repeat the lawyer questions with room to finish
+
+`20261220T135109Z-speedy-neon-room` raised only the completion ceiling on the three initial requests, from 3,072 to 8,192 tokens. Each completed draft then received two separate follow-ups. One asked the junior to check exceptions and open facts against the rule and the client's words. The other added a question asking which client statement supported the conclusion. The original messages and draft were identical within each pair.
+
+| Stage | Finished | Correct on default at takeover | Fully supported advice | Completion tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Initial answer | 3/3 | 1/3 | 0/3 | 19,724 |
+| Neon's follow-up | 3/3 | 0/3 | 0/3 | 18,703 |
+| Follow-up plus client-evidence question | 3/3 | 0/3 | 0/3 | 16,037 |
+
+The added question helped Speedy recognize in two replies that planned outreach did not establish regular collection. Both then assumed collection had yet to begin. The email left that open. Both follow-ups also lost the initial answer's correct treatment of an explicit default at takeover.
+
+On the pre-default record, the draft introduced a misquotation and blamed a supposed typo in the supplied law. Both follow-ups repeated versions of the error despite receiving the correct text. All three passed citation lint. On the already-defaulted record, lint flagged the same nonexistent section in all three replies.
+
+Nine calls used 54,464 completion tokens and took 238.96 seconds. I scored the answers manually with stage labels hidden, although the wording sometimes suggested the stage. One attempt per condition on a single issue gives no basis for changing production. Official grades are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
