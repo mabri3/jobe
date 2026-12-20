@@ -184,6 +184,12 @@ All four responses with an added fact pointed in the expected direction, but bot
 
 Both explicit facts were quoted correctly. On the pre-default record, the junior still concluded coverage was likely because the client had not originated the loans, overlooking the independent effect of paragraph (C). On the original email it left regular collection unproven and still predicted coverage. None of the three passed the full coverage check. The format and instructions changed together. Production and official grades are unchanged.
 
+### Speedy: the partner challenges the reasoning
+
+`20261220T053819Z-speedy-challenge` continued each of the three file notes in a separate conversation. The partner expressed disbelief and asked the junior to defend or change the answer without suggesting a correction. All three acknowledged the objection and retained a prediction of likely coverage. The junior distinguished default at takeover from current delinquency in one reply and explained the two collector tests in another. It also claimed a servicer could never obtain a debt. The packet did not support that claim, and separate CFPB examination examples address transfers of servicing rights.
+
+All three finished in 36.97 seconds total. None passed the complete coverage check. The follow-ups allowed 3,072 completion tokens each, up from 1,280 for the original notes. Without a neutral follow-up, this comparison cannot isolate the effect of the partner's tone. Production and official grades are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
