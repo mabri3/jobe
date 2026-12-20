@@ -906,10 +906,81 @@ def complete_qualified_lists(raw: str, spans: list[dict[str, Any]], packet: str)
                 text = lead
             if len(text.split()) > available:
                 continue
-            passages.append(f"{pin}\n{text}")
+            passages.append(pin + "\n" + text.replace("\n\n", "\n"))
             pins.append(pin)
             available -= len(text.split())
     return "\n\n".join(passages + [packet]), pins
+
+
+
+def pack_evidence(
+    question: str, headings: str, packets: list[str], spans: list[dict[str, Any]], char_limit: int
+) -> list[str]:
+    """Budget whole quotation blocks, retaining source order and distinct sections."""
+    if len("\n\n".join(filter(None, [headings, *packets]))) <= char_limit:
+        return packets
+    terms = set(re.findall(r"[a-z0-9]{4,}", question.lower()))
+    terms -= {"what", "when", "where", "does", "have", "with", "from", "that", "into", "this", "will"}
+    headers, candidates = [], []
+    for idx, packet in enumerate(packets):
+        header, _, text = packet.partition("\n")
+        headers.append(header)
+        assigned = {h["section"].split(":")[1] for h in spans if h["track"] == idx + 1}
+        blocks = []
+        for block in re.split(r"\n\s*\n", text.strip()):
+            # Keep list continuations and shared source headings with their quotations.
+            if blocks and (blocks[-1].endswith((":", ";", "—", " or", " and"))
+                           or block.lstrip("*").lower().startswith(("same module", "same source"))):
+                blocks[-1] += "\n\n" + block
+            elif block:
+                blocks.append(block)
+        seen = set()
+        for order, block in enumerate(blocks):
+            words = set(re.findall(r"[a-z0-9]{4,}", block.lower()))
+            relevance = len(words & terms)
+            citation = re.search(r"§\s*(\d+\.[\w-]+)", block)
+            section = citation[1] if citation else ""
+            scoped = bool(re.search(
+                r"\b(?:this subpart|for (?:the )?purposes? of|does not (?:apply|include)|"
+                r"only if|except as|unless|definitions?|coverage|scope|exclusions?|(?:is|was|are|were) not|"
+                r"to the extent|notwithstanding)\b", block, re.IGNORECASE
+            ))
+            restored = bool(re.match(r"^\d+ CFR § [\w.-]+(?:\(\w+\))+\n\(", block))
+            statute = re.search(r"\d+\s+U\.?S\.?C\.?\s*§?\s*(\d+[\w-]*)", block[:100])
+            if statute:
+                section = "USC " + statute[0].split()[0] + ":" + statute[1]
+            first = (section in assigned or bool(statute)) and section not in seen
+            seen.add(section)
+            # Priority: recovered lists, one introduction per selected section,
+            # then question terms and scope conditions, with stable tie breaking.
+            score = (restored, first, relevance + 3 * scoped, -order)
+            candidates.append((score, idx, order, block))
+
+    kept = [[] for _ in packets]
+    free = char_limit - len("\n\n".join(filter(None, [headings, *headers])))
+    # Primary law gets most space. Reserve room for manuals and overlapping law.
+    weights = (35, 35, 10, 20)
+    reserved = [free * w // 100 for w in weights]
+    deferred = []
+    for candidate in sorted(candidates, key=lambda c: c[0], reverse=True):
+        _, idx, order, block = candidate
+        cost = len(block) + 2
+        if cost <= reserved[idx]:
+            kept[idx].append((order, block))
+            reserved[idx] -= cost
+            free -= cost
+        else:
+            deferred.append(candidate)
+    for _, idx, order, block in deferred:
+        cost = len(block) + 2
+        if cost <= free:
+            kept[idx].append((order, block))
+            free -= cost
+
+    # If a track consists of one indivisible oversize quotation, prefer an
+    # observable overrun to silently dropping the entire source.
+    return [header + "\n" + "\n\n".join(b for _, b in sorted(items)) if items else original
+            for header, items, original in zip(headers, kept, packets)]
 
 
 
@@ -1058,11 +1129,18 @@ def run_pipeline(
 
     with ThreadPoolExecutor(max_workers=len(tracks)) as ex:
         scout_results = list(ex.map(_run_scout, range(len(tracks))))
-    evidence_packet = "\n\n".join(part for part in [headings, *(txt for txt, _ in scout_results)] if part)
+    packets = [txt for txt, _ in scout_results]
+    packed = pack_evidence(question, headings, packets, trace["selected_sections"], 40 * scout_max_words)
+    evidence_packet = "\n\n".join(filter(None, [headings, *packed]))
+    if scratch_dir:
+        (scratch_dir / "evidence.md").write_text(evidence_packet, encoding="utf-8")
     trace["stages"]["scouts"] = {
         "elapsed_s": round(time.monotonic() - t0, 2),
         "calls": [m for _, m in scout_results],
         "evidence_chars": len(evidence_packet),
+        "before_packing_chars": len("\n\n".join(filter(None, [headings, *packets]))),
+        "packing_target_chars": 40 * scout_max_words,
+        "packed_chars": [len(txt) for txt in packed],
     }
 
     # Stage 4: Zero-Context Fresh Drafter (single or optional --parallel-draft)

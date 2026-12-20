@@ -208,6 +208,23 @@ class SectionRetrievalTest(unittest.TestCase):
         ]:
             self.assertEqual(pipeline.complete_qualified_lists(source, spans, cite), (cite, []))
 
+    def test_packing_preserves_source_blocks_and_late_sections(self):
+        headings = "7 CFR Subpart A—Containers"
+        late = "§ 888.12 For purposes of this subpart, all sealed bins are exempt."
+        filler = [f"§ 888.11({n}) " + "storage " * 12 + "rule." for n in range(20)]
+        bodies = [*filler, late]
+        packets = ["Rules\n" + "\n\n".join(bodies), "Transport\nCarriers.", "Manual\nModule.", "Other\nRule."]
+        spans = [{"track": 1, "section": f"7:888.{n}"} for n in (11, 12)]
+        packed = pipeline.pack_evidence("Exempt bins?", headings, packets, spans, 750)
+        self.assertEqual(packed, pipeline.pack_evidence("Exempt bins?", headings, packets, spans, 750))
+        self.assertLessEqual(len("\n\n".join([headings, *packed])), 750)
+        self.assertIn(late, packed[0])
+        self.assertIn(filler[0], packed[0])
+        self.assertEqual(packed[1:], packets[1:])
+        kept = packed[0].partition("\n")[2].split("\n\n")
+        self.assertEqual(kept, [item for item in bodies if item in kept])
+        self.assertEqual(pipeline.pack_evidence("Anything", headings, packets, spans, 10000), packets)
+
     def test_catalog_and_toc(self):
         plan = {
             "primary_docs": [
