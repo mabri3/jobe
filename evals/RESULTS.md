@@ -491,6 +491,19 @@ Some sections reported missing rules that another section quoted. The availabili
 
 The 11 Glimmer calls took 18:00 wall time with four concurrent branches. Review and corrections consumed 107,782 of 140,810 output tokens. The answer grew from 3,646 to 4,305 words. Only the final answer went to OpenAI Sol through OpenCode. The earlier production score of 64 came from a different workflow. This supplied-research trial missed the above-90 target and leaves production and suite results unchanged.
 
+### Reg CC: one associate with the combined research
+
+**One first opinion scored 81/100; four first opinions joined together scored 74/100.** In `20261220T194321Z-glimmer-integrated` I gave one Glimmer associate the original client email and all 43 distinct passages from the four earlier assignments, in source order with repeated copies removed. I reused the earlier four first drafts unchanged. Separate OpenAI Sol sessions through OpenCode graded both first-answer versions. The previous 65/100 was for the four opinions after self-review.
+
+| First-answer version | Sol | Manual checks | Drafting wall time | Output tokens | Words |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Four parallel assignments | 74 | 4/5 | 4:39 | 33,028 | 3,646 |
+| One integrated assignment | 81 | 2/5 | 3:23 | 12,350 | 1,711 |
+
+The single answer stopped calling rules missing when they appeared elsewhere in the file. It led with the correct effect of the $6,500 amount and kept the conditional dates. It lost two narrower checks: it omitted the Subpart C distinction despite having § 229.30(a), and quoted “each customer” before applying “any customer.” That switch changes the answer for joint holders with different account histories. Crediting only the ordinary savings result would give 3/5. Neither version fully resolved notice. The supplied file lacked the commentary expressly addressing individual notice for a new-account hold.
+
+Both passed section citation lint. The single draft used 62.6% fewer output tokens. Times exclude grading and reflect separate runs under different loads. Assignment scope, passage order and repetition changed together. This single supplied-research comparison fell short of the above-90 target. Production and suite scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
