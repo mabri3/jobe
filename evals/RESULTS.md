@@ -150,6 +150,12 @@ One of the two target decisions worked. Reg CC distinguished direct scope from c
 
 All 24 calls completed in 224.16 seconds of inference, including 135.68 seconds for review. All 12 citation checks passed. The calculator put $6,500 below $6,725 and illustrated Tuesday or Wednesday under the two ordinary-week assumptions. These were manual checks on known cases. The workflow failed the joint decision test; production and official grades are unchanged.
 
+### Speedy: a paralegal checks the file before counsel answers
+
+`20261220T050950Z-speedy-brief` used the original client questions and the early Direct Q&A instruction to cover each outcome when a fact is missing. I selected two previously identified open issues and short source excerpts. A paralegal checked each email. The prior senior-counsel style and a junior attorney briefed by a partner then received matching yes/no hypotheticals in separate calls. Python kept the actual facts open and withheld incomplete pairs.
+
+Both file checks flagged the missing fact. All four senior-style answers finished; the deposit pair still overstated aspects of direct legal reach. The junior attorney added separate caveats after every script. Three of four responses hit the 1,280-token limit, leaving neither pair complete. Ten calls took 41.97 seconds. The role and wording changed together. This diagnostic has no official grade.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
