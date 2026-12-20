@@ -349,6 +349,24 @@ Medium finished 3/3 and passed 2/3 in 39.52 seconds. Maximum finished 0/3 and pa
 
 The earlier requests omitted effort. On all three inputs the server's token counts at default matched `xhigh`; `high` used one fewer token. The server did not echo effort in the replies. The baseline may already have used `xhigh`. Across all three models, seven of nine maximum-effort replies hit the output limit.
 
+### Maximum effort without client token limits: all nine answers finished
+
+The three models completed 9/9 first answers, up from 2/9 with the 8,192-token limit. I repeated each assignment in a fresh conversation with the same instructions, research, temperature and maximum effort, without a partner challenge. I removed the output limit from each request and disabled the separate thinking budget on both local servers. Native limits still apply.
+
+| Model | Email | Already in default | Before default | Fully supported | Reasoning tokens | Output including reasoning | Request seconds |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| Glimmer xhigh | Pass | Fail | Pass | 2/3 | 19,699 | 25,068 | 344.750 |
+| Ember max | Fail | Pass | Fail | 1/3 | 19,072 | 25,607 | 70.397 |
+| Speedy xhigh | Fail | Fail | Fail | 0/3 | 14,690 | 20,413 | 85.204 |
+
+Glimmer and Ember got the timing of default right in all six answers. Glimmer's pre-default answer used 10,501 output tokens. On the already-defaulted loans, Glimmer inferred who was owed the debt from who originated it. Ember's email answer was borderline: it said current ownership or origination would reverse both analyses. A buyer need not have originated the loan. Reading that as a reminder to recheck both issues would bring Ember to 2/3.
+
+Speedy predicted coverage on all three records without establishing regular collection for another. It claimed that a key clause was missing words that were present in its request. All nine replies passed section citation checks. Only three passed the full manual review.
+
+Glimmer started first. At the owner's request, Ember and Speedy joined it on separate endpoints. Each endpoint ran one request at a time. Timestamps show 15.12 seconds with all three active and 415.88 seconds from first start to last finish. Speedy reported 2,634 cached input tokens. Ember confirmed effort in its responses; the local servers did not echo effort.
+
+Runs: `20261220T160118Z-glimmer-open`, `20261220T160643Z-ember-open`, `20261220T160649Z-speedy-open`. Each model saw three variants of one Reg F question once. No model met the 3/3 threshold for wider testing. Production settings and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
