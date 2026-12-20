@@ -176,6 +176,38 @@ class SectionRetrievalTest(unittest.TestCase):
             self.assertNotIn("a sack is a crate", headings)
             self.assertEqual(pipeline.catalog_previews(corpus, index), "")
 
+    def test_complete_purpose_limited_lists_only_from_unambiguous_sources(self):
+        span = {"section": "7:888.10", "path": "inventory.md", "start_line": 7, "end_line": 24,
+                "heading": "§ 888.10 Inventory", "window": False}
+        raw = """=== inventory.md:7-24 | § 888.10 Inventory [FULL SECTION] ===
+(a) Forms
+(3) For purposes of paragraph (a)(1), acceptable evidence consists of:
+(i) A letter; or
+(ii) A seal.
+(4) A different rule.
+(b) Another rule.
+(3) For purposes of paragraph (b)(1), use:
+(i) A tag.
+"""
+        quote = "7 CFR § 888.10(a)(3)(i): A letter."
+        actual, restored = pipeline.complete_qualified_lists(raw, [span], quote)
+        self.assertEqual(restored, ["7 CFR § 888.10(a)(3)"])
+        self.assertIn("For purposes of paragraph (a)(1)", actual)
+        self.assertIn("(ii) A seal.", actual)
+        self.assertNotIn("(4) A different rule", actual)
+        self.assertNotIn("A tag.", actual)
+        self.assertEqual(pipeline.complete_qualified_lists(raw, [span], actual), (actual, []))
+        for source, spans, cite in [
+            (raw, [dict(span, window=True)], quote),
+            (raw, [dict(span, path="different.md")], quote),
+            (raw, [span], quote.replace("7 CFR", "8 CFR")),
+            (raw, [span], quote.replace("(a)", "(i)")),
+            (raw, [span, dict(span, section="8:888.10")], quote[6:]),
+            (raw + raw, [span], quote),
+            (raw.replace("For purposes of", "See"), [span], quote),
+        ]:
+            self.assertEqual(pipeline.complete_qualified_lists(source, spans, cite), (cite, []))
+
     def test_catalog_and_toc(self):
         plan = {
             "primary_docs": [
@@ -303,6 +335,6 @@ class SectionRetrievalTest(unittest.TestCase):
         self.assertNotIn("12:1006", draft_prompt)
         self.assertNotIn("corpus/", draft_prompt)
         review = messages["repair:None"]
-        self.assertLess(review.index("Scout quotation"), review.index("Unverified working draft:"))
-        self.assertTrue(review.endswith("Question"))
+        self.assertIn("Question:\nQuestion", review)
+        self.assertIn("Draft Memo to Audit & Fix:\nMemo", review)
         self.assertEqual(review.count("Scout quotation"), 4)

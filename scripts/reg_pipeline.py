@@ -482,16 +482,11 @@ Fix ONLY the specific unverified citations flagged by the deterministic linter i
 - Do NOT delete substantive legal analysis, do NOT add contradictory paragraphs, and do NOT add any preamble or explanation.
 - Return ONLY the complete, repaired Markdown document."""
 
-REVIEWER_SYSTEM = """You are the deciding regulatory lawyer. Write the final answer to the original question. The working draft is an untrusted argument; do not preserve its outcome, structure or extra topics just because they are there. Only the source excerpts are evidence.
-
-First decide each issue independently. Start from the exact event and parties in the question. For each proposed duty:
-1. Find the affirmative legal basis that brings that event, object and actor within the operative rule. A missing exclusion, a rule about another stage, or similarity to a covered event cannot establish coverage. Limited extensions apply only where the text extends them. Read 'this subpart' against the source headings.
-2. Apply that test to the actual facts. An unstated predicate is unresolved even if likely. When a source directly addresses the particular facts, reconcile it with the operative text. Do not reject it on the strength of a general rule that presupposes the very coverage in dispute.
-3. If the draft's premise fails, discard all results derived from it. Rebuild the answer from the governing source, including any agreement or policy that must be checked. Put any alternative calculation under its own explicit conditions. Recheck every date, quantifier, exception, recipient and channel.
-4. Separate prohibitions and mandates from procedures that give a defense, presumptions, optional methods and recommendations. A quoted pathway does not prove that all other pathways are forbidden. An ellipsis signals incomplete evidence.
-
-Return only the corrected client memo. Give the controlling answer and missing predicates in the opening, then give compact, sourced analysis for each direct question. Include the five memo headings, but keep secondary risks, gating facts and redlines short. Delete speculative or tangential claims, comments about the draft and internal source labels. Use precise citations. Aim for the shortest complete answer, at most {draft_max_words} words."""
-
+REVIEWER_SYSTEM = """You are an independent regulatory partner. Audit the draft against the original question and verbatim source quotations. Return ONLY the complete corrected Markdown memo under {draft_max_words} words.
+1. Independently work out the answer to each question from the evidence before accepting the draft. Confirm definitions in the right part, subpart and time period. A label, elapsed interval or related status is not interchangeable with a legal predicate.
+2. Test whether each conclusion still holds if a missing fact changes. Check actor, channel, event, order of events, scope of exceptions, and whether a duty is mandatory, discretionary or conditional. Preserve important protections that coexist with narrower tests.
+3. Recompute thresholds and clocks, including units, aggregation, starting event, calendar assumptions and release timing. Check conjunctions, disjunctions, quantifiers and negated exceptions against the actual quotation.
+4. Correct unsupported claims in the executive answer itself and everywhere downstream, including controls and proposed copy. Check citations against the text they support. Restore omitted controlling conditions. Remove tangential material or speculation.""" + "\n\n" + APPLICATION_RULES
 
 def _json_object(text: str) -> dict[str, Any]:
     m = JSON_BLOCK_RE.search(text)
@@ -863,6 +858,61 @@ def retrieve_tracks(
     return raw, spans
 
 
+def complete_qualified_lists(raw: str, spans: list[dict[str, Any]], packet: str) -> tuple[str, list[str]]:
+    """Keep a quoted alternative attached to its limiting purpose and sibling alternatives."""
+    # Only use exact, complete sections already supplied to this Scout. Never
+    # join a cut-off list to a different window, title, or interpretation.
+    passages = []
+    pins = []
+    available = 900
+    for span in spans:
+        if span["window"]:
+            continue
+        title, section = span["section"].split(":")
+        marker = (f"=== {span['path']}:{span['start_line']}-{span['end_line']} | "
+                  f"{span['heading']} [FULL SECTION] ===\n")
+        if raw.count(marker) != 1:
+            continue
+        body = re.split(r"(?m)^(?:=== |Subpart |Additional excerpts:)", raw.partition(marker)[2], maxsplit=1)[0]
+        refs = re.findall(r"(?:\b(\d+)\s+C\.?F\.?R\.?\s+)?§\s*" + re.escape(section) + r"\(([a-z])\)\((\d+)\)", packet)
+        for cited_title, letter, number in dict.fromkeys(refs):
+            if cited_title and cited_title != title:
+                continue
+            if not cited_title and sum(h["section"].endswith(":" + section) for h in spans) != 1:
+                continue
+            # A lower-case Roman numeral could be a nested item. Decline
+            # ambiguous pins and require an unambiguous next boundary.
+            if letter in legal_lint.ROMAN_AMBIGUOUS or chr(ord(letter) + 1) in legal_lint.ROMAN_AMBIGUOUS:
+                continue
+            parent = legal_lint.slice_top_letter_paragraph(body, letter)
+            if not parent:
+                continue
+            parts = re.split(r"(?=^\(\d+\)\s)", parent, flags=re.MULTILINE)
+            candidates = [s.strip() for s in parts if s.startswith(f"({number}) ")]
+            if len(candidates) != 1:
+                continue
+            text = candidates[0]
+            lead = text.splitlines()[0]
+            if not lead.endswith((":", "—")) or not re.search(
+                r"\bfor (?:the )?purposes? of\b", lead, re.IGNORECASE
+            ):
+                continue
+            if lead.replace("*", "") in packet.replace("*", ""):
+                continue
+            pin = f"{title} CFR § {section}({letter})({number})"
+            if pin in pins:
+                continue
+            if len(text.split()) > min(available, 500):
+                text = lead
+            if len(text.split()) > available:
+                continue
+            passages.append(f"{pin}\n{text}")
+            pins.append(pin)
+            available -= len(text.split())
+    return "\n\n".join(passages + [packet]), pins
+
+
+
 def run_pipeline(
     question: str,
     pool: EndpointPool,
@@ -995,10 +1045,16 @@ def run_pipeline(
         out, meta = pool.chat(
             ep, scout_system, user_msg, temperature=0.1, max_tokens=scout_max_tokens
         )
+        spans = [h for h in trace["selected_sections"] if h["track"] == idx + 1]
+        packet, restored = complete_qualified_lists(raw, spans, out)
         if scratch_dir:
-            (scratch_dir / f"scout_{idx + 1}.md").write_text(out, encoding="utf-8")
+            if restored:
+                (scratch_dir / f"scout_{idx + 1}_original.md").write_text(out, encoding="utf-8")
+            (scratch_dir / f"scout_{idx + 1}.md").write_text(packet, encoding="utf-8")
+        meta["restored_lists"] = restored
         meta["words"] = len(out.split())
-        return f"### Scout {idx + 1}: {tr.get('name', '')}\n{out}", meta
+        meta["packet_words"] = len(packet.split())
+        return f"### Scout {idx + 1}: {tr.get('name', '')}\n{packet}", meta
 
     with ThreadPoolExecutor(max_workers=len(tracks)) as ex:
         scout_results = list(ex.map(_run_scout, range(len(tracks))))
@@ -1084,10 +1140,8 @@ def review_and_lint(
     reviewer_system = REVIEWER_SYSTEM.format(draft_max_words=draft_max_words)
     review_user = (
         f"Question:\n{question}\n\n"
-        f"Source excerpts and citation headings:\n{evidence_packet}\n\n"
-        f"Unverified working draft:\n{draft_md}\n\n"
-        f"Decide the actual question from the sources. Require affirmative coverage "
-        f"before imposing a duty. Answer the client directly:\n{question}"
+        f"Draft Memo to Audit & Fix:\n{draft_md}\n\n"
+        f"Verified Verbatim Evidence Packets:\n{evidence_packet}"
     )
     reviewed_md, review_meta = pool.chat(
         ep_rev,

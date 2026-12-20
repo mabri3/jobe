@@ -13,6 +13,10 @@ Scores use the same independent OpenCode grader, `openai/gpt-6.2-sol#medium`. Ea
 | `970d60b` | `20261219T235223.488685Z` | 81 | 57 | Generalized scope instructions and preserved commentary lead-ins. Both selected primary sections correctly, but the Reg CC draft still treated a conditional deadline as mandatory. |
 | `669d905` | `20261220T000132.930630Z` | 70 | 49 | The missing definition and parent subpart reached the reviewers. They retained conclusions after rejecting their supporting premises. |
 
+## Fixed-input diagnostics
+
+At `94b1427`, run `20261220T000831.354120Z-review-only` used the saved pre-review drafts and Scout packets from `669d905`. Fresh review, lint and grading yielded **64 / 43** (Reg F / Reg CC). The revised review prompt retained both erroneous coverage conclusions. Reverted the prompt and request order. This was a review-only comparison; it does not count as a smoke run.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
