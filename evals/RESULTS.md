@@ -387,6 +387,24 @@ The definition check improved from 4/9 to 7/9. The timing check fell from 6/9 to
 
 Runs: `20261220T161645Z-glimmer-partner`, `20261220T161652Z-ember-partner`, `20261220T161659Z-speedy-partner`. This manual comparison covers three variants of one question. Without a neutral second turn it cannot isolate the effect of the challenge wording. Production and official scores are unchanged.
 
+### Partner review of individual conclusions
+
+Targeted edits preserved all three original passes and corrected one more answer. The strict score was 4/9, up from 3/9 on both the first drafts and the broad challenge. No model reached three clear passes.
+
+| Model | First | Broad | Targeted | Applied sets | Marked lines | Reasoning tokens | Output including reasoning | Request seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Glimmer xhigh | 2/3 | 1/3 | 2/3 | 3/3 | 8 | 13,916 | 14,420 | 197.129 |
+| Ember max | 1/3 | 2/3 | 2/3 | 3/3 | 9 | 29,465 | 30,181 | 83.284 |
+| Speedy xhigh | 0/3 | 0/3 | 0/3 | 1/3 | 43 | 3 | 3,569 | 16.506 |
+
+I selected lines from each original draft with the earlier reviews in hand. Each model received one partner message per case asking it to keep or replace each marked line. The program applied 28 changed lines across seven usable submissions and verified every unmarked line byte for byte. I graded the complete assembled opinions. The trial measures assisted revision; the partner identified the passages to check.
+
+Glimmer and Ember kept all six default-timing answers correct. Glimmer fixed its ownership inference but shortened the creditor rule to cover any other name, dropping the requirement that the name suggest third-party collection. Ember fixed the pre-default answer. Its email was borderline: the revision left co-origination open while a call instruction I had left unmarked treated bank origination and bank ownership as ruling it out. Reading that instruction as referring to sole bank origination would give Ember 3/3.
+
+Speedy added qualifications to “KEEP” in two submissions, so neither could be applied unambiguously. Both still confused delinquency with default. The third fixed the assumed-default outcome but continued to predict coverage without enough evidence.
+
+`20261220T163400Z-targeted` completed all nine follow-ups in parallel across three endpoints in 197.801 seconds. The first three messages and request settings matched the broad challenge, with no client token limit. Ember confirmed max. Neither local server echoed effort. Speedy reported just one reasoning token per reply despite the same explicit xhigh setting; the cause is unknown. This manual trial covers three variants of one issue. Production and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
