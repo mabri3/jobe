@@ -423,6 +423,22 @@ Ember separated ownership from origination but explicitly kept the disputed call
 
 The linked review took 1,044.451 seconds across three parallel endpoints. Speedy reported 304,112 reasoning tokens on the email alone. Its first three messages, server identity and request settings matched the earlier targeted review, where it reported one reasoning token per response. The cause of the difference is unknown. These are manual results on three variants of one issue, with different review scope and instructions. Production and official scores are unchanged.
 
+### Final consistency check on the assembled opinions
+
+The second pass left all nine outcomes unchanged at **5/9**. Each model received its own assembled opinion in a fresh conversation with the original assignment and research. It could clear the opinion, replace marked lines or flag a conflict it could not fix. All nine checks finished.
+
+| Model | Linked | Checked | Lines changed in check | Reasoning tokens | Output including reasoning | Request seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Glimmer xhigh | 3/3 | 3/3 | 0 | 51,244 | 51,277 | 611.478 |
+| Ember max | 2/3 | 2/3 | 0 | 110,757 | 110,784 | 291.330 |
+| Speedy xhigh | 0/3 | 0/3 | 8 | 18,171 | 18,904 | 79.259 |
+
+Glimmer and Ember replied `CLEAR` on all six opinions. Glimmer’s borderline timing language and Ember’s co-origination conflict survived. Speedy corrected the timing table on the email and allowed multiple qualifying affiliates in the already-defaulted case. It still treated ownership as enough to establish regular collection. Its new pre-default advice omitted the requirement that the creditor using another name be collecting its own debts.
+
+The extra check used 180,965 reported output tokens, including 180,172 attributed to reasoning. Both stages of `20261220T164831Z-linked` took 1,423.057 seconds from the first request to the last response, including gaps between stages. The three endpoints ran concurrently, one request at a time per model. All 18 responses were distinct by ID, and all 18 assembled opinions passed section citation checks. Ember confirmed max and included Go billing. The local servers did not report effective effort.
+
+On this sample the gain came during the linked review. I would test that step on unseen cases before adopting it and omit the routine second check. The 3/3 result depends on a manual judgment and partner selection of the lines to revisit.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
