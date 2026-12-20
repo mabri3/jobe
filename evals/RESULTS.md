@@ -267,6 +267,14 @@ Both new passes came on the hypothetical records. Neither survived either follow
 
 Speedy completed eight requests in the initial sequence. A local model or slot check stopped one follow-up before transmission. I sent that question once after confirming availability and scored it separately with the stage known. It passed the timing check alone. The nine requests took 236.28 seconds in total. Neither model reached three fully supported answers in any stage. This diagnostic leaves production and official scores unchanged.
 
+### Ember 1.1 medium: apply the hypothetical separately from the client email
+
+`20261220T150351Z-ember-conditional` added just this paragraph to the preceding standing instructions: “When I give you a hypothetical, assume it is true for purposes of answering that question. Keep it separate from what the client actually told us.” Each follow-up used the new draft for that record.
+
+Fully supported answers rose from 3/9 to 6/9. Ember passed all three answers on the original email and all three on the assumption that the loans were already in default. Both follow-ups on that assumption now explained why losing one exclusion still leaves coverage open.
+
+On the pre-default assumption, the draft correctly applied the exclusion but claimed a preliminary fit with the collector definition despite gaps in both grounds. The two reviews corrected that claim without explicitly saying what the exclusion would do for qualifying activity. I scored each stage 2/3. One review with the extra client question implied the right consequence. Crediting that implication would bring that stage to 3/3. All nine answers finished in 107.68 seconds of request time.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
