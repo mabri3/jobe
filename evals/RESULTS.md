@@ -537,6 +537,23 @@ One Speedy notice check took 15:44 of the 16:37 elapsed from first dispatch to l
 
 These timings exclude retrieval. The trial leaves sustained throughput across all 18 slots and Slowpoke’s share of a full round open. Production routing and official scores are unchanged.
 
+### Direct throughput on four local GPUs
+
+**All 144 requests completed.** The 18-slot configuration finished 36 short assignments in 24.11 seconds. The 9-slot configuration had the lowest median time per request.
+
+| Slots (Q / M / Speedy / Slowpoke) | Batch seconds | Completed/min | Median / p95 seconds | Output tokens | Output tokens/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 9 (4 / 4 / 1 / 0) | 30.19 | 71.6 | 7.03 / 13.55 | 19,298 | 639 |
+| 16 (8 / 8 / 0 / 0) | 33.88 | 63.8 | 12.43 / 21.33 | 19,765 | 583 |
+| 17 (8 / 8 / 1 / 0) | 28.17 | 76.7 | 11.25 / 21.78 | 20,032 | 711 |
+| 18 (8 / 8 / 1 / 1) | 24.11 | 89.6 | 9.97 / 20.02 | 17,990 | 746 |
+
+At 18 slots, Q and M completed 13 requests each, Speedy eight and Slowpoke two. Slowpoke finished 5.0 seconds before the batch ended. The servers reported all 18 slots busy in 11 of 20 sampling rounds. Mean sampled GPU utilization was 92%, 92%, 68% and 80% respectively. Peak sampled video memory use was 14.56, 14.55, 11.71 and 9.97 GiB.
+
+Adding Speedy to Q and M raised observed throughput from 63.8 to 76.7 completions per minute. Adding Slowpoke coincided with a further 16.8% increase, but the 18-slot batch generated 10.2% fewer tokens, almost entirely from less reasoning. Output tokens per second rose 4.9%. One observation per configuration cannot isolate Slowpoke’s effect. Short overflow assignments are a reasonable starting role.
+
+`20261220T235209Z-capacity` used two short tasks on each of 18 supplied Reg CC excerpts. Each configuration drew from the same shuffled queue in a separate direct HTTP run, in order 17, 16, 9, 18. Requests specified xhigh, temperature 0.1 and no client token cap. Each returned a complete, visible response from its assigned model on the first attempt. Rates include the last response and all reported reasoning tokens. These are short-batch rates. Retrieval, drafting a full opinion, grading and legal accuracy were outside this measurement. Production settings and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
