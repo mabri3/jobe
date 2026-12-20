@@ -6,6 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts import eval_harness as harness
@@ -77,7 +78,7 @@ class SolGradeTest(unittest.TestCase):
         ]
 
     def test_only_final_verified_grade_is_scored(self):
-        answer = harness.verified_sol_answer(self.events, self.record, self.log)
+        answer = harness.verified_sol_answer(self.events, self.record, self.log, "grade this")
         row = harness.Result("sample", "regression")
         harness.parse_grade(answer, row)
         self.assertEqual((row.score, row.summary), (95, "Accurate."))
@@ -95,17 +96,66 @@ class SolGradeTest(unittest.TestCase):
                 record = json.loads(json.dumps(self.record))
                 record["messages"][-1]["model"][field] = value
                 with self.assertRaises(ValueError):
-                    harness.verified_sol_answer(self.events, record, self.log)
+                    harness.verified_sol_answer(self.events, record, self.log, "grade this")
         self.assertFalse(self.log.with_suffix(".json").exists())
 
     def test_unrelated_or_incomplete_turn_cannot_pass(self):
         self.events[-1]["sessionID"] = "ses_wrong"
         with self.assertRaises(ValueError):
-            harness.verified_sol_answer(self.events, self.record, self.log)
+            harness.verified_sol_answer(self.events, self.record, self.log, "grade this")
         self.events[-1]["sessionID"] = "ses_test"
         self.record["messages"][-1]["finish"] = "length"
         with self.assertRaises(ValueError):
-            harness.verified_sol_answer(self.events, self.record, self.log)
+            harness.verified_sol_answer(self.events, self.record, self.log, "grade this")
+
+    def test_resume_checks_case_receipt_lint_and_actual_final_text(self):
+        args = SimpleNamespace(grader="sol")
+        harness.check_grader(self.folder, "sol")
+        grade = self.events[-1]["part"]["text"]
+        prompt = harness.grade_prompt("question", "answer")
+        for event in self.events:
+            event["part"]["sessionID"] = "ses_test"
+        self.events.append({
+            "type": "step_finish", "sessionID": "ses_test",
+            "part": {"sessionID": "ses_test", "messageID": "last", "reason": "stop"},
+        })
+        for case in ("valid", "broken"):
+            log = self.folder / f"{case}.sol.jsonl"
+            log.write_text("\n".join(map(json.dumps, self.events)))
+            harness.verified_sol_answer(self.events, self.record, log, prompt)
+            (self.folder / f"{case}_grade.md").write_text(grade)
+            (self.folder / f"{case}_draft.md").write_text("answer")
+            (self.folder / f"{case}.lint.json").write_text('{"status": "PASS"}')
+
+        def resume(case):
+            with patch.object(sys, "stdout", io.StringIO()):
+                row, answer = harness.draft_and_lint(case, "core", "question", self.folder, args, resume=True)
+            self.assertIsNone(answer)
+            return row.score, row.lint
+
+        proof = json.loads((self.folder / "broken.sol.json").read_text())
+        proof["model"]["variant"] = "low"
+        self.assertEqual(resume("broken"), (95, "PASS"))
+        for suffix, data in [
+            (".sol.json", json.dumps(proof)),
+            (".sol.json", None),
+            (".sol.jsonl", json.dumps(self.events[-2])),
+            ("_grade.md", grade.replace("95", "99")),
+            ("_draft.md", "different answer"),
+            (".lint.json", None),
+            (".lint.json", "{}"),
+        ]:
+            with self.subTest(suffix=suffix, data=data):
+                path = self.folder / ("broken" + suffix)
+                original = path.read_bytes()
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_text(data)
+                self.assertEqual(resume("broken"), (None, "ERROR"))
+                self.assertEqual(resume("valid"), (95, "PASS"))
+                self.assertEqual(path.read_text() if path.exists() else None, data)
+                path.write_bytes(original)
 
     def test_resume_protects_previous_grades(self):
         existing = self.folder / "sample_grade.md"

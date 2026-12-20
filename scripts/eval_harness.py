@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import hashlib
 import json
 import re
 import shutil
@@ -206,6 +207,44 @@ def neon(prompt, log, grade=False):
     return response.strip() + "\n"
 
 
+def grade_prompt(question, answer):
+    return f"{GRADE_PROMPT}\n\nQuestion:\n{question}\n\nAnswer:\n{answer}"
+
+
+def sol_model(model):
+    return isinstance(model, dict) and f"{model.get('providerID')}/{model.get('id')}#{model.get('variant')}" == SOL
+
+
+def check_cached_sol(prefix, prompt, grade):
+    """Validate a saved grade against the per-case receipt and the final CLI response."""
+    proof = read_object(read(prefix.with_suffix(".sol.json")))
+    session, message = proof.get("sessionID"), proof.get("messageID")
+    if not session or not message or proof.get("finish") != "stop" or not sol_model(proof.get("model")):
+        raise ValueError("Missing or mismatched Sol receipt")
+    # The first Sol runs predate input fingerprints; their final text still has to match.
+    if "prompt_sha256" in proof and proof["prompt_sha256"] != hashlib.sha256(prompt.encode()).hexdigest():
+        raise ValueError("Grading inputs changed")
+    pieces = []
+    finished = False
+    with prefix.with_suffix(".sol.jsonl").open(encoding="utf-8") as events:
+        for line in events:
+            if not line.strip():
+                continue
+            event = read_object(line)
+            part = event.get("part")
+            if (finished or event.get("type") == "error" or event.get("sessionID") != session
+                    or not isinstance(part, dict) or part.get("sessionID") != session):
+                raise ValueError("Invalid saved Sol session")
+            if part.get("messageID") != message:
+                continue
+            if event.get("type") == "text" and isinstance(part.get("text"), str):
+                pieces.append(part["text"])
+            if event.get("type") == "step_finish":
+                finished = part.get("reason") == "stop"
+    if not finished or not pieces or "\n\n".join(pieces).strip() != grade.strip():
+        raise ValueError("Saved grade differs from the completed Sol response")
+
+
 def sol_grade(prompt, log):
     """Run a fresh OpenAI Sol grader with read-only access to the public corpus."""
     grader = {
@@ -241,10 +280,10 @@ def sol_grade(prompt, log):
             cwd=scratch, capture_output=True, check=True, timeout=30, text=True,
         )
         record = read_object(export.stdout)
-    return verified_sol_answer(events, record, log)
+    return verified_sol_answer(events, record, log, prompt)
 
 
-def verified_sol_answer(events, record, log):
+def verified_sol_answer(events, record, log, prompt):
     """Bind the final text to a completed turn and verify every assistant model."""
     turns = [msg for msg in record.get("messages", []) if msg.get("type") == "assistant"]
     session = record.get("info", {}).get("id")
@@ -252,7 +291,7 @@ def verified_sol_answer(events, record, log):
         raise ValueError(f"Unverified grading session; see {log.name}")
     for turn in turns:
         model = turn.get("model") or {}
-        if f"{model.get('providerID')}/{model.get('id')}#{model.get('variant')}" != SOL:
+        if not sol_model(model):
             raise ValueError(f"Expected {SOL}, received {model}; see {log.name}")
     final = turns[-1]
     parts = [ev["part"]["text"] for ev in events if ev.get("type") == "text"
@@ -262,6 +301,7 @@ def verified_sol_answer(events, record, log):
     write(log.with_suffix(".json"), json.dumps({
         "sessionID": session, "messageID": final["id"], "model": final["model"],
         "finish": final["finish"], "turns": len(turns),
+        "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
     }, indent=2))
     return "\n\n".join(parts).strip() + "\n"
 
@@ -337,12 +377,20 @@ def draft_and_lint(case, suite, question, folder, args, pool=None, resume=False)
 
     if resume and grade_path.exists() and grade_path.stat().st_size > 0:
         try:
-            parse_grade(read(grade_path), row)
-            row.lint = read_object(read(lint_log)).get("status", "PASS") if lint_log.exists() else "PASS"
+            grade = read(grade_path)
+            if args.grader == "sol":
+                check_cached_sol(prefix, grade_prompt(question, read(draft_path)), grade)
+            row.lint = read_object(read(lint_log)).get("status")
+            if row.lint not in ("PASS", "FAIL"):
+                raise ValueError("Missing or invalid lint result")
+            parse_grade(grade, row)
             print(f"  {case}: cached ({row.score}/100, lint={row.lint})", flush=True)
             return row, None
-        except ERRORS:
-            pass
+        except ERRORS as exc:
+            row.lint = "ERROR"
+            row.summary = f"Cached result rejected: {exc}"
+            print(f"  {case}: {row.summary}", flush=True)
+            return row, None
 
     if resume and draft_path.exists() and draft_path.stat().st_size > 0:
         print(f"  {case}: reusing saved draft → lint → grade", flush=True)
@@ -400,7 +448,7 @@ def grade_one(row, question, answer, folder, rows, lock, grader):
     prefix = folder / row.case
     print(f"  {row.case}: grading in background ({GRADERS[grader]})", flush=True)
     try:
-        prompt = f"{GRADE_PROMPT}\n\nQuestion:\n{question}\n\nAnswer:\n{answer}"
+        prompt = grade_prompt(question, answer)
         if grader == "sol":
             grade = sol_grade(prompt, prefix.with_suffix(".sol.jsonl"))
         else:
