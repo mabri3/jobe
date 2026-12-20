@@ -329,6 +329,14 @@ The pre-default answer came closest. It said coverage depended entirely on exclu
 
 All three Glimmer requests finished, using 2,823 prompt and 8,388 completion tokens. I requested medium reasoning effort, temperature 0.1 and an 8,192-token completion limit. The server did not echo these settings. These are three variants of one issue, with one attempt each. The official scores are unchanged.
 
+### Glimmer at maximum effort: one pass, two unfinished answers
+
+`20261220T154919Z-glimmer-xhigh` repeated the three initial assignments from `154114Z-glimmer-baseline`. Only the requested reasoning effort changed. Basalt listed `xhigh` first and its prompt preview showed a change in reasoning strength from 32 to 512 for each input. The responses reported usage without echoing effort.
+
+The already-defaulted answer passed. It distinguished the two ways to meet the collector definition and explained why losing one exclusion did not establish coverage. The email and pre-default replies reached the 8,192-token limit during their closing caveats. Both contained substantive analysis. Under the existing rule, unfinished answers earn no credit.
+
+Glimmer went from 0/3 fully supported at medium to 1/3 at maximum. Completions fell from 3/3 to 1/3. Reasoning tokens rose from 3,087 to 18,449 and request time from 115.50 to 341.83 seconds. The only finished answer had 35 tokens left.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
