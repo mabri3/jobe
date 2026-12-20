@@ -178,6 +178,12 @@ Neither reply stopped at one sentence. The two replies grew from 193 to 356 word
 
 All four responses with an added fact pointed in the expected direction, but both versions treated proposed outreach as evidence of regular collection. Neither resolved the original email safely. Five of six responses reached the 1,280-token limit. The only finished answer treated delinquency as sufficient to defeat the exclusion. Neither approach passed any of the three complete coverage checks. Six calls took 35.12 seconds. These were manual diagnostics on a single issue.
 
+### Speedy: ask for the client's words first
+
+`20261220T052949Z-speedy-filenote` replaced the three directed assignments with a request for a 100-word file note: quote the client, identify gaps, then give advice. The same three records and human-selected provisions used exactly as many prompt tokens as before. All three replies finished (89, 97 and 76 words), up from zero. Completion tokens fell from 3,840 to 2,830.
+
+Both explicit facts were quoted correctly. On the pre-default record, the junior still concluded coverage was likely because the client had not originated the loans, overlooking the independent effect of paragraph (C). On the original email it left regular collection unproven and still predicted coverage. None of the three passed the full coverage check. The format and instructions changed together. Production and official grades are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
