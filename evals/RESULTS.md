@@ -172,6 +172,12 @@ The junior correctly distinguished the servicing exclusion in the opening lines,
 
 Neither reply stopped at one sentence. The two replies grew from 193 to 356 words and from 1,889 to 2,016 completion tokens. Both passed citation lint. This was a single paired comparison on a known example. Production and official grades are unchanged.
 
+### Speedy: a partner asks for a coverage opinion
+
+`20261220T052634Z-speedy-partner` supplied the original email alone or added a direct statement of the loans' default status at takeover. The junior received either an open request for advice or the same request with one sentence naming the definition and exclusion to apply in sequence.
+
+All four responses with an added fact pointed in the expected direction, but both versions treated proposed outreach as evidence of regular collection. Neither resolved the original email safely. Five of six responses reached the 1,280-token limit. The only finished answer treated delinquency as sufficient to defeat the exclusion. Neither approach passed any of the three complete coverage checks. Six calls took 35.12 seconds. These were manual diagnostics on a single issue.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
