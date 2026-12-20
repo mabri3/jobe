@@ -123,6 +123,12 @@ Neither the direct coverage controls nor the staged coverage decisions passed ei
 
 Speedy accepted four of seven sentences. It caught a dropped cutoff condition and a new consent requirement. All seven citation checks passed. The 32 sequential requests took 162.90 seconds of model time, including 12.49 for the two direct controls and 66.93 for the sentence checks. The original two drafts took 65.13 seconds. These are manual diagnostics on two known cases; the standard harness and grades are unchanged.
 
+### Speedy: pass one research finding at a time
+
+`20261220T042038Z-speedy-one-finding` repeated only the missing-fact and application steps from `ba7bc96`. Each of six earlier findings received its own pair of calls. The client facts and instructions stayed the same. All 12 completed in 28.47 seconds of inference, compared with 10.23 seconds for the original four grouped calls.
+
+The two targeted missing-fact answers now identified default status at acquisition and the bank’s mobile-deposit terms. One of the two application checks passed. The Reg CC scope answer distinguished a contractual obligation from a federal schedule. The Reg F exclusion answer identified the relevant date but omitted the effect of pre-default acquisition. Two other Reg CC calls still asserted direct coverage. Asking each researcher for a global decision produced incompatible answers. No complete draft or official grade was generated.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
