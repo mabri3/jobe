@@ -405,6 +405,24 @@ Speedy added qualifications to “KEEP” in two submissions, so neither could b
 
 `20261220T163400Z-targeted` completed all nine follow-ups in parallel across three endpoints in 197.801 seconds. The first three messages and request settings matched the broad challenge, with no client token limit. Ember confirmed max. Neither local server echoed effort. Speedy reported just one reasoning token per reply despite the same explicit xhigh setting; the cause is unknown. This manual trial covers three variants of one issue. Production and official scores are unchanged.
 
+### Reviewing repeated conclusions together
+
+I scored Glimmer **3/3** on the linked review, with one borderline judgment. The three models scored 5/9 together, compared with 4/9 for the earlier targeted review. All three original passes survived. Glimmer repaired the already-defaulted case and Ember repaired the pre-default case.
+
+| Model | First | Targeted | Linked | Lines marked | Lines changed | Reasoning tokens | Output including reasoning | Request seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Glimmer xhigh | 2/3 | 2/3 | 3/3 | 58 | 26 | 55,550 | 57,372 | 793.229 |
+| Ember max | 1/3 | 2/3 | 2/3 | 71 | 23 | 95,957 | 98,077 | 264.019 |
+| Speedy xhigh | 0/3 | 0/3 | 0/3 | 68 | 32 | 319,533 | 322,127 | 1,027.619 |
+
+I reused the same nine first drafts. With prior reviews in hand, I grouped related claims across the analysis, summaries and call instructions. The first stage of `20261220T164831Z-linked` expanded the review from 60 to 197 lines. Each model received one partner message per draft. All nine sets of edits applied, and every unmarked line stayed unchanged. I graded each complete opinion before reading its consistency check.
+
+Glimmer distinguished origination from present ownership and kept the requirement that a different name suggest third-party collection. I read its “only if” qualification as limiting what the hypothetical alone established. The call instructions correctly tested default when the debt was obtained. Reading the phrase as requiring acquisition and servicing takeover to coincide would reduce Glimmer to 2/3.
+
+Ember separated ownership from origination but explicitly kept the disputed call instruction even with the linked passages in view. It still left co-origination open in one place and treated bank origination as ruling it out in another. Speedy still inferred regular collection from insufficient facts and claimed that words present in the supplied rule were missing.
+
+The linked review took 1,044.451 seconds across three parallel endpoints. Speedy reported 304,112 reasoning tokens on the email alone. Its first three messages, server identity and request settings matched the earlier targeted review, where it reported one reasoning token per response. The cause of the difference is unknown. These are manual results on three variants of one issue, with different review scope and instructions. Production and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
