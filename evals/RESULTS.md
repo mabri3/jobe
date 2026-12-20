@@ -518,6 +518,25 @@ Speedy corrected its claim that a new-account hold alone triggers § 229.13(g) n
 
 Times exclude grading. Speedy and Glimmer ran locally; Ember used the hosted comparison route. The supplied file lacked the notice commentary. This one question gives no basis for automatically replacing a first opinion with its revision. No score exceeded 90; production and suite results are unchanged.
 
+### Reg CC: what work can Slowpoke take?
+
+**Start Slowpoke on short, independent checks when the faster GPUs have a queue.** In `20261220T220841Z-local-roles`, each GPU drafted one opinion from the same email and 43 passages, then checked six excerpts from earlier opinions. All 28 direct requests completed. Each GPU handled one request at a time. No hosted grader was used.
+
+| Model | Draft time | Manual draft checks | Six short checks, total | Median per check | Correct one-word answers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Q | 1:08 | 3/5 | 0:15 | 1.95 s | 4/6 |
+| M | 0:48 | 2/5 | 0:13 | 1.98 s | 4/6 |
+| Speedy | 0:43 | 2/5 | 15:54 | 1.99 s | 5/6 |
+| Slowpoke | 2:04 | 1/5 | 1:09 | 7.59 s | 5/6 |
+
+I scored the shuffled opinions before checking model identities. All four passed citation lint, yet none fully resolved the notice or calendar questions. Slowpoke assumed 6 p.m. was past every permissible cutoff and gave conflicting notice advice. The supplied research omitted the notice commentary.
+
+The short checks paired good and bad advice on joint holders, individual notice and an altered quotation. All 24 first lines matched the answer key. Six continued with explanations and failed the one-word requirement. Two explanations dropped a parent paragraph from a citation. With only three distinct defective excerpts, these results cannot establish how reliably a local grader catches material errors.
+
+One Speedy notice check took 15:44 of the 16:37 elapsed from first dispatch to last reply. The server reported 943 seconds of generation and 306,774 reasoning tokens for a correct, one-word verdict. Its other five checks took 9.34 seconds combined. The cause of the long generation remains unknown. The totals include it.
+
+These timings exclude retrieval. The trial leaves sustained throughput across all 18 slots and Slowpoke’s share of a full round open. Production routing and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
