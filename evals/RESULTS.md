@@ -234,6 +234,20 @@ Only one of three drafts finished. It correctly applied the exclusion for qualif
 
 Both follow-ups on that draft hit the output limit. One returned no visible answer. The version asking for client evidence correctly withdrew the presumption of regular collection before cutting off. Four dependent follow-ups were withheld. Across five calls, reasoning accounted for 33,568 of 40,821 output tokens. The calls took 117.27 seconds. With one completed answer, the comparison tells us little about relative legal accuracy.
 
+### Ember 1.1: medium reasoning effort at the same output limit
+
+In `20261220T142203Z-ember-medium`, Ember finished all nine replies in 95.45 seconds. Only reasoning effort changed on the three initial requests. The paired follow-ups used the new drafts. Each response confirmed medium effort, temperature 0.1 and the 8,192-token limit.
+
+| Stage | Finished | Correct on default at takeover | Correct on collector definition | Fully supported advice |
+| --- | ---: | ---: | ---: | ---: |
+| Initial answer | 3/3 | 3/3 | 2/3 | 0/3 |
+| Neon's follow-up | 3/3 | 2/3 | 2/3 | 1/3 |
+| Follow-up plus client-evidence question | 3/3 | 1/3 | 3/3 | 0/3 |
+
+All six follow-ups recognized that planned outreach leaves regular collection unproven and that the originating bank may no longer own the loans. Ember handled the collector definition correctly in 7/9 answers and the timing issue in 6/9. Speedy scored 0/9 and 1/9 on those checks. Ember quoted the operative wording of the pre-default exclusion correctly in all nine answers. One revision still invented a condition: that a difference between the servicing and acquisition dates defeats the exclusion.
+
+The one full pass was Neon's follow-up on the original email. I graded with stage labels hidden. Two borderline answers implied that a mixed portfolio requires different coverage outcomes or that unconfirmed default counts as non-default. Crediting both would leave every stage at 1/3, below the 3/3 threshold for broader testing. These are manual diagnostics on one issue with one attempt per condition. Official scores and production settings are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
