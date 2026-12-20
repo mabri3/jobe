@@ -275,6 +275,19 @@ Fully supported answers rose from 3/9 to 6/9. Ember passed all three answers on 
 
 On the pre-default assumption, the draft correctly applied the exclusion but claimed a preliminary fit with the collector definition despite gaps in both grounds. The two reviews corrected that claim without explicitly saying what the exclusion would do for qualifying activity. I scored each stage 2/3. One review with the extra client question implied the right consequence. Crediting that implication would bring that stage to 3/3. All nine answers finished in 107.68 seconds of request time.
 
+### Speedy: same instruction to apply the hypothetical
+
+`20261220T150338Z-speedy-conditional` used the same system and user messages as Ember, with Speedy's own draft in each follow-up. The table compares each model with its previous run using just the instruction about facts, law and inferences.
+
+| Model | Correct on default at takeover | Correct on collector definition | Fully supported advice | Fully supported hypothetical follow-ups |
+| --- | ---: | ---: | ---: | ---: |
+| Ember 1.1 medium | 4/9 → 7/9 | 8/9 → 8/9 | 3/9 → 6/9 | 0/4 → 2/4 |
+| Speedy | 4/9 → 4/9 | 0/9 → 1/9 | 0/9 → 0/9 | 0/4 → 0/4 |
+
+Speedy's timing score rose from 0/3 to 2/3 on the email and fell from 3/4 to 1/4 on the hypothetical follow-ups. One review questioned the assumed default based on today's delinquency. Another ruled out the pre-default exclusion because other, independent exclusions failed. One pre-default review passed the two main checks. I withheld full credit because it appeared to limit the affiliate exclusion to a single sponsor bank. Crediting that answer would give Speedy 1/9.
+
+All nine answers finished in 257.92 seconds of request time. I graded both runs manually with stage labels hidden. No stage met 3/3 under the stated criteria. This was one attempt per condition on a single issue. Production and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
