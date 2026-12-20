@@ -92,6 +92,14 @@ The legal brief asked for a list’s lead-in and all siblings as a single passag
 
 The current Scout again dropped “or” after § 1006.2(i)(2)(vi)(C). Both alternatives preserved it. In a separate pair on the same servicing facts, the damaged quotation led Speedy to classify the activity as covered pending confirmation. Replacing only that quotation with the full list led it to apply the pre-default exclusion correctly. The pair restored multiple items together and retained the earlier ambiguity about other exclusions. One observation per condition supports checking quotation fidelity and selection separately. No harness change or benchmark grade.
 
+### Speedy: Reg CC retry with twice the completion limit
+
+`20261220T030947Z-speedy-scout-limit` repeated the two Reg CC legal research requests at `13d5a7e`, changing only `max_tokens` from 8,192 to 16,384. The saved Reg F result stayed at 2/3 complete lists for both methods.
+
+The selector plus Python copying reached **5/6**. Reg CC improved from 2/3 to 3/3, adding the cashier’s check conditions. All 13 retained passages matched the source and survived packing in 937 words. One further request exceeded the 1,000-word budget. The new selector used 5,683 completion tokens in 25.1 seconds versus 1,226 in 8.1 seconds. Both stopped below the old ceiling, so this single retry cannot establish a benefit from raising it.
+
+The direct quotation response finished after 13,869 tokens, exceeded the word target by 80 and omitted the notice contents (2/3 Reg CC, 4/6 combined). The original truncated reply had shown all three Reg CC lists. The remaining selector miss was Reg F’s telephone exclusions, referenced by the selected call presumption. No production or benchmark changes.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
