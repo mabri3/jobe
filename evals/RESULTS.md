@@ -789,6 +789,14 @@ Each attempt tests one previously untried change chosen by Speedy using aggregat
 | Local grading on eligible attempts | Credit agreement with Sol was 409/520 (78.7%); always granting credit would match 414/520 (79.6%). Local graders caught 52/106 concerns, including 4/19 critical concerns, and raised 57 false alarms. In 40 of 54 misses, a cited paragraph was absent from the local input. |
 | Scope of evidence | Repeated development questions only. Sol remains a provisional reference. Production, official evaluations and held-out questions were unchanged. |
 
+### Cumulative development search with two advancement rules
+
+The starting configuration previously scored 93.4, with 87 on its two weakest answers and one missed critical check. The first and last attempts repeat the starting and selected configurations. Repeats are diagnostic. Each challenger changes one option of the current parent. It advances within this search if its mean rises with the weakest-two average stable or higher, or if the weakest-two average rises by at least five points while the mean drops by at most two. Both paths require a mean of at least 91.4 and at most two critical misses in total. The critical column counts misses out of 26; lint counts flagged answers. Each complete set of ten development answers receives one independent full-answer reference review. Times cover generation and elapsed work through grading. These familiar cases do not establish generalization. Production and official evaluations are unchanged.
+
+| Attempt | Role | Parent | Mean | Lowest | Weakest two | Critical misses | Lint | Generation | Elapsed | Development decision |
+|---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|:---|
+| 1 | Seed repeat | Seed | 73.4 | 10 | 28.5 | 5 | 3 | 8:45 | 20:09 | Consistency check |
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
