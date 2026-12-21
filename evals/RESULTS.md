@@ -740,6 +740,30 @@ All ten answers completed in **10:32** (66/66 successful calls, zero retries), o
 
 The earlier saved baseline averaged 85.5 on these questions. Both settings and outputs changed, and each baseline has one sample. The difference cannot establish a causal gain or transfer to unfamiliar matters. No official or production changes.
 
+### Swift sampling comparison: challenger rejected
+
+Speedy chose to have the reviewer check conditions and exceptions. The challenger recovered both critical misses and all eight paired changes received credit on both sides. It also lost nine previously credited checks across five answers, gained six, and scored lower on three answers. Six answers triggered quotation warnings. The gate retained the incumbent.
+
+| Development measure | Baseline | Challenger |
+|---|---:|---:|
+| **Weighted score** | **91.0** | **90.8** |
+| Original / supplementary scores | 95 / 75 | 96 / 70 |
+| Original / supplementary checks credited | 28/30 · 28/36 | 28/30 · 25/36 |
+| Research mean (8 questions) | 91.25 | 89.75 |
+| Supplied-text mean (2 questions) | 90 | 95 |
+| Answers above 90 | 6/10 | 5/10 |
+| Critical checks credited | 24/26 | 26/26 |
+| Separate possible errors / uncertain claims | 11 / 18 | 18 / 10 |
+| Generation time | 10:32 | 10:12 |
+| Local grading / Sol grading | 13:34 / 12:22 | 14:04 / 13:38 |
+| Elapsed through grading, including overlap | 22:54 | 23:59 |
+
+All 20 answers completed with **132/132 successful generation requests**. Across both rounds, 181 of 184 local grading jobs produced usable decisions in 193 requests. Six requests reached the 8,192-token cutoff, three possible forced answers were withheld, and three returned HTTP errors. Valid short judgments used a median of 646 reasoning tokens, p95 of 5,886 and maximum of 7,776. Hitting the cutoff alone cannot confirm repeated text.
+
+Local grading caught **12 of 23** Sol concerns, missed 11 and raised 12 false alarms. Its 106/129 credit agreement (82.2%) tied the result from always granting credit. Nine of 11 misses lacked at least one paragraph cited by Sol. Sol remains a provisional reference; possible errors and uncertainties outside the scored checks carry no numerical penalty.
+
+One supplied-text answer accounted for the rise from the earlier 85.5 to 91.0, adding eight points to the overall average. The mean on the eight research questions fell from 94.375 to 91.25. The two runs received different judgments on similar conditional advice. These single samples on familiar questions cannot establish a sampling improvement or generalization. Production and official evaluation remain unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
