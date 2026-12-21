@@ -764,6 +764,14 @@ Local grading caught **12 of 23** Sol concerns, missed 11 and raised 12 false al
 
 One supplied-text answer accounted for the rise from the earlier 85.5 to 91.0, adding eight points to the overall average. The mean on the eight research questions fell from 94.375 to 91.25. The two runs received different judgments on similar conditional advice. These single samples on familiar questions cannot establish a sampling improvement or generalization. Production and official evaluation remain unchanged.
 
+### Ten additional development attempts with Swift sampling settings
+
+Each attempt tests one previously untried change chosen by Speedy using aggregate feedback. The comparison uses the same ten development questions and fixed 91.0 baseline. Sol grades each complete batch independently. The research and supplied-text columns cover eight and two questions respectively. Critical counts show credited checks out of 26. The lint column counts flagged answers. Local detection counts matching concerns among checks with a usable local judgment. Times include overlapping work; generation excludes selection and grading. A candidate meeting the numerical gate still requires review. No automatic adoption.
+
+| Attempt | Score | Research | Supplied text | Critical | Lint | Local detection | Generation | Elapsed | Decision |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---|
+| 1 | 81.0 | 87.50 | 55.0 | 23/26 | 2 | 5/12 | 9:30 | 22:18 | Rejected |
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
