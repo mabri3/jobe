@@ -554,6 +554,26 @@ Adding Speedy to Q and M raised observed throughput from 63.8 to 76.7 completion
 
 `20261220T235209Z-capacity` used two short tasks on each of 18 supplied Reg CC excerpts. Each configuration drew from the same shuffled queue in a separate direct HTTP run, in order 17, 16, 9, 18. Requests specified xhigh, temperature 0.1 and no client token cap. Each returned a complete, visible response from its assigned model on the first attempt. Rates include the last response and all reported reasoning tokens. These are short-batch rates. Retrieval, drafting a full opinion, grading and legal accuracy were outside this measurement. Production settings and official scores are unchanged.
 
+### First development baseline: four of ten completed
+
+**The planner was the main bottleneck.** Five of eight planning calls failed before retrieval. A sixth question failed in review. No complete baseline was established or promoted.
+
+| Measure | Observed |
+| --- | ---: |
+| Elapsed | 30:31 |
+| Full research questions completed | 2/8 |
+| Supplied-text quick checks completed | 2/2 |
+| Complete model responses | 29/35 |
+| Length stops / timeouts / retries | 3 / 3 / 0 |
+| Peak simultaneous requests | 14 of 18 |
+| Output tokens/s with reported usage, including reasoning | 470 |
+
+Planning accounted for 74% of summed request time under concurrent load. All three length stops reached 149,992 input and output tokens combined, eight below the server context limit. Every output token in those calls was reported as reasoning. The three 30-minute timeouts returned no token totals. The four finished answers took 1:04, 1:08, 8:04 and 24:48.
+
+Speedy spent 15:07 on a single planning call with no queue delay. Its 305,255 reasoning tokens and two earlier outliers each exceeded the [Strata answer-reserve threshold](https://github.com/Niko1221/Strata/blob/v0.2.29/terminal/serve/server.py#L6494-L6506) by exactly 17 tokens. The pattern is consistent with the server forcing the transition to an answer. The records do not establish whether reasoning repeated.
+
+The provisional local grader credited all ten checks it could score, out of 30 scheduled. One quotation check flagged capitalization differences. The six missing answers preclude a full-screen score or an estimate of successful round duration. No official grades, production settings or acceptance criteria changed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
