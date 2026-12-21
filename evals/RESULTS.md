@@ -771,6 +771,7 @@ Each attempt tests one previously untried change chosen by Speedy using aggregat
 | Attempt | Score | Research | Supplied text | Critical | Lint | Local detection | Generation | Elapsed | Decision |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|:---|
 | 1 | 81.0 | 87.50 | 55.0 | 23/26 | 2 | 5/12 | 9:30 | 22:18 | Rejected |
+| 2 | 93.4 | 93.00 | 95.0 | 25/26 | 3 | 6/10 | 9:23 | 21:46 | Rejected |
 
 ## Reproducing a run
 
