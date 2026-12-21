@@ -800,10 +800,11 @@ The starting configuration previously scored 93.4, with 87 on its two weakest an
 | 3 | Challenger | Seed | 91.4 | 79 | 84.5 | 1 | 1 | 10:13 | 22:28 | Keep parent |
 | 2 (completed) | Recovery | Seed | 82.6 | 20 | 35.5 | 3 | 3 | 11:05 | 24:06 | Keep parent |
 | 4 | Challenger | Seed | 83.0 | 52 | 58.0 | 3 | 3 | 10:02 | 22:09 | Keep parent |
+| 5 | Challenger | Seed | 83.1 | 64 | 66.5 | 4 | 1 | 9:47 | 21:16 | Keep parent |
 
 Attempt 2 used one slot. Its second entry completes a single interrupted review, preserving the nine other answers and all valid prior local grades. The completed row reports active processing time across both periods, excluding the pause. Attempt 3 kept its original comparison. The parent entering attempt 4 was Seed. From attempt 4, a technical generation failure can move to an unused eligible worker with identical input. Only the first complete response counts.
 
-Attempt 4: additional generation requests: 0; interrupted stages recovered: 0.
+Attempts 4–5: additional generation requests: 0; interrupted stages recovered: 0.
 
 ## Reproducing a run
 
