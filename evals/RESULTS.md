@@ -694,6 +694,22 @@ Agreement was **87.5%**; granting credit every time would reach **78.1%**. The l
 
 Review of the full answers and sources found that the selected evidence omitted a relevant official interpretation in one instance and supporting answer passages in another. Agreement alone cannot establish legal accuracy. The comparison leaves optimization paused and official scores unchanged.
 
+### Full-answer review: saved development baseline
+
+One maximum-effort OpenAI Sol batch reviewed all ten saved memos, 66 issues and the supplied authorities in **12:38**. Sol credited 29/30 original and 25/36 supplementary issues. With each memo weighted equally, the original and supplementary scores were 90.0 and 67.5. The 80:20 development score was **85.5/100**. The single lost original check carried the entire original weight on one short answer. Sol separately flagged 14 possible errors and 15 claims it could not verify. Those findings have no numeric penalty.
+
+| Concurrent local review | Result |
+|---|---:|
+| Valid single-point judgments | 91/92 |
+| Comparable issues after grouping | 65/66 |
+| Credit decisions matching Sol | 50/65 (76.9%) |
+| Sol concerns detected locally | 7/12 |
+| Local false alarms relative to Sol | 10 |
+
+Local review took **31:20**. The median valid response used 609 generated tokens; the maximum was 5,580. Nine unsuccessful attempts generated **1,095,008 tokens**, versus 99,881 across all 91 successes. Seven reached the socket timeout and two filled the available context. Eight of the nine produced valid decisions on a different device. A prospective 8,192-token stop for these small local reviews separates all nine outliers from all observed successes. Its effect on new work still needs measurement.
+
+Always granting credit would have matched Sol on 53/65 issues. The short local reviews missed five Sol concerns, including one critical issue. In four of those five, at least one paragraph cited by Sol was absent from the selected excerpts. The full-answer reference is provisional. Official scores, production settings and held-out cases remain unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
