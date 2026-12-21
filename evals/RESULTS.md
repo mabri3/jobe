@@ -833,6 +833,7 @@ This branch kept the same ten development questions. It changed how the program 
 | Revision | Qualifications delivered | Near-complete additions | New generation calls | Mean | Weakest two | Critical misses | Decision |
 |---:|---:|---:|---:|---:|---:|---:|:---|
 | 1 | 0/2 | 63/81 | 0 | — | — | — | Offline: refine |
+| 2 | 0/2 | 19/51 | 0 | — | — | — | Offline: close branch |
 
 The selector had no access to questions or scoring keys. The runner reused identical generation requests. Every scored version received a fresh full-answer reference review. Results on these familiar questions do not establish performance on new matters. Production and the official evaluation rules are unchanged.
 
