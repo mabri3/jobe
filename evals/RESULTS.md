@@ -791,7 +791,9 @@ Each attempt tests one previously untried change chosen by Speedy using aggregat
 
 ### Cumulative development search with two advancement rules
 
-The starting configuration previously scored 93.4, with 87 on its two weakest answers and one missed critical check. The first and last attempts repeat the starting and selected configurations. Repeats are diagnostic. Each challenger changes one option of the current parent. It advances within this search if its mean rises with the weakest-two average stable or higher, or if the weakest-two average rises by at least five points while the mean drops by at most two. Both paths require a mean of at least 91.4 and at most two critical misses in total. The critical column counts misses out of 26; lint counts flagged answers. Each complete set of ten development answers receives one independent full-answer reference review. Times cover generation and elapsed work through grading. These familiar cases do not establish generalization. Production and official evaluations are unchanged.
+The starting configuration previously scored 93.4, with 87 on its two weakest answers and one missed critical check. The first attempt repeated that configuration and scored 73.4. The search ended after five of ten planned attempts, before the final repeat. None of the four challengers advanced.
+
+Each challenger changed one option of the current parent. To advance, its mean had to rise with the weakest-two average stable or higher, or the weakest-two average had to rise by at least five points while the mean dropped by at most two. Both paths required a mean of at least 91.4 and at most two critical misses in total. The critical column counts misses out of 26; lint counts flagged answers. Each complete set of ten development answers received one independent full-answer reference review. Times cover generation and elapsed work through grading. These familiar cases do not establish generalization. Production and official evaluations are unchanged.
 
 | Attempt | Role | Parent | Mean | Lowest | Weakest two | Critical misses | Lint | Generation | Elapsed | Development decision |
 |---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|:---|
@@ -804,7 +806,9 @@ The starting configuration previously scored 93.4, with 87 on its two weakest an
 
 Attempt 2 used one slot. Its second entry completes a single interrupted review, preserving the nine other answers and all valid prior local grades. The completed row reports active processing time across both periods, excluding the pause. Attempt 3 kept its original comparison. The parent entering attempt 4 was Seed. From attempt 4, a technical generation failure can move to an unused eligible worker with identical input. Only the first complete response counts.
 
-Attempts 4–5: additional generation requests: 0; interrupted stages recovered: 0.
+All 50 answers were completed. One additional generation request recovered the interrupted review in attempt 2. Attempts 4 and 5 needed no extra generation requests. Local grading recovered 24 verdicts in 27 retries, leaving 457 of 460 grading jobs usable.
+
+Local grading matched the reference on 256 of 327 comparable credit decisions. Granting credit every time would have matched 259. The local grader caught 3 of 16 critical concerns and raised 13 critical false alarms. The full-answer reference remained the basis for selection.
 
 ## Reproducing a run
 
