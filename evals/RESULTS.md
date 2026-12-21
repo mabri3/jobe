@@ -772,6 +772,7 @@ Each attempt tests one previously untried change chosen by Speedy using aggregat
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|:---|
 | 1 | 81.0 | 87.50 | 55.0 | 23/26 | 2 | 5/12 | 9:30 | 22:18 | Rejected |
 | 2 | 93.4 | 93.00 | 95.0 | 25/26 | 3 | 6/10 | 9:23 | 21:46 | Rejected |
+| 3 | 90.8 | 89.75 | 95.0 | 26/26 | 2 | 8/13 | 10:00 | 20:30 | Rejected |
 
 ## Reproducing a run
 
