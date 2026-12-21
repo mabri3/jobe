@@ -797,6 +797,7 @@ The starting configuration previously scored 93.4, with 87 on its two weakest an
 |---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|:---|
 | 1 | Seed repeat | Seed | 73.4 | 10 | 28.5 | 5 | 3 | 8:45 | 20:09 | Consistency check |
 | 2 | Challenger | Seed | — | — | — | — | — | — | — | Incomplete (9/10 answers) |
+| 3 | Challenger | Seed | 91.4 | 79 | 84.5 | 1 | 1 | 10:13 | 22:28 | Keep parent |
 
 ## Reproducing a run
 
