@@ -619,6 +619,31 @@ The follow-up appended the source subpart title wherever a heading repeated with
 
 The selector recovered the missing section, dropped its unrelated namesake and kept all previous required matches. All eight lists passed parsing. Other selections varied even on the unchanged inputs, whose combined request time fell from 27.9 to 17.3 seconds. The single run supports testing the labels further. It cannot establish a reliable speed gain or improved legal accuracy. No retrieval, drafting, grading or production changes were part of this check.
 
+### Second development baseline: nine answers, eight valid grades
+
+**The ten-question baseline is still incomplete.** The second attempt finished 13 minutes 40 seconds sooner. Seven of eight research questions reached a reviewed answer, and both supplied-text quick checks finished. One planning call stopped at the context limit. One completed answer had an invalid grade because the extractor cited six paragraphs for a check that allows at most four.
+
+| Measure | Attempt 1 | Attempt 2 |
+| --- | ---: | ---: |
+| Elapsed, including failures and grading | 30:31 | 16:51 |
+| Questions answered | 4/10 | 9/10 |
+| Valid development grades | 4/10 | 8/10 |
+| Checks assessed | 10/30 | 22/30 |
+| Critical checks assessed | 6/16 | 12/16 |
+| Complete model responses | 29/35 | 67/68 |
+| Plans completed | 3/8 | 7/8 |
+| Reviews completed | 2/3 | 7/7 |
+| Length stops / timeouts / retries | 3 / 3 / 0 | 1 / 0 / 0 |
+| Peak requests in flight | 14/18 | 17/18 |
+| Answers per hour at the observed rate | 7.9 | 32.1 |
+| Reported output tokens/s, including reasoning | 470 | 517 |
+
+The second run kept xhigh effort and uncapped total output. It requested 6,144 reasoning tokens for planning and section selection and 16,384 for review. Repeated headings within a regulation included their source subpart titles. All 13 required section matches for the seven completed plans reached the Scouts. The remaining match depended on the failed plan. Of 28 Scout responses, 25 exceeded the 1,000-word instruction. Evidence packing shortened four of seven combined packets.
+
+Planning fell from 74% to 23% of summed model service time. The remaining length stop used nearly the entire run and most of that generation was outside reported reasoning. The other nine questions had finished almost four minutes earlier. Mean GPU utilization over the whole second attempt was 96% on Q, 60% on M, 7% on Speedy and 5% on Slowpoke. Both runs used the original role assignments. The combined changes and shifting workload preclude attributing the timing difference to one cause.
+
+The provisional grader credited all 22 assessed checks. Eight checks, including four critical ones, remain unscored. Both answers were graded in three of five pairs. Two answers retained quotation flags involving example wording and official commentary. No complete baseline, promotion, independent legal calibration or evidence of transfer to unfamiliar questions resulted. Production and official acceptance criteria remain unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
