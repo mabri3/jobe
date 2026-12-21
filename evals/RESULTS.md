@@ -605,6 +605,20 @@ Six menus contained repeated headings within a regulation. The omission involved
 
 The check used xhigh effort, a 6,144-token reasoning allowance, no total-output cap and at most one active request per GPU. It stopped before retrieval. Section coverage does not establish that the correct paragraphs would reach a final answer. Production settings, official grades and the incomplete baseline are unchanged.
 
+### Subpart titles: all 14 required section matches selected
+
+The follow-up appended the source subpart title wherever a heading repeated within a regulation. This changed 40 of 395 rows across six menus. Two requests were identical to their earlier versions. Each case ran once on the same device with the same settings.
+
+| Measure | Plain headings | With subpart titles |
+| --- | ---: | ---: |
+| Cases with every required section | 7/8 | 8/8 |
+| Required matches selected | 13/14 | 14/14 |
+| Batch elapsed | 42.3 s | 34.4 s |
+| Median request | 9.5 s | 9.8 s |
+| Summed request time on the six changed inputs | 59.7 s | 59.5 s |
+
+The selector recovered the missing section, dropped its unrelated namesake and kept all previous required matches. All eight lists passed parsing. Other selections varied even on the unchanged inputs, whose combined request time fell from 27.9 to 17.3 seconds. The single run supports testing the labels further. It cannot establish a reliable speed gain or improved legal accuracy. No retrieval, drafting, grading or production changes were part of this check.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
