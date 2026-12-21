@@ -796,6 +796,7 @@ The starting configuration previously scored 93.4, with 87 on its two weakest an
 | Attempt | Role | Parent | Mean | Lowest | Weakest two | Critical misses | Lint | Generation | Elapsed | Development decision |
 |---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|:---|
 | 1 | Seed repeat | Seed | 73.4 | 10 | 28.5 | 5 | 3 | 8:45 | 20:09 | Consistency check |
+| 2 | Challenger | Seed | — | — | — | — | — | — | — | Incomplete (9/10 answers) |
 
 ## Reproducing a run
 
