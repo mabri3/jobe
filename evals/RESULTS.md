@@ -826,6 +826,16 @@ Offline replay reproduced all ten parent answers. The trial reused 50 identical 
 
 The new packets included 47 restored quotations and displaced 28 earlier blocks. The ranking rule exhausted the available space before reaching the motivating omission in both instances. Changing worker assignments and sampling variation limit causal conclusions. The candidate failed both advancement paths. The parent was retained; production and official evaluations are unchanged.
 
+### Evidence selection refinements
+
+This branch kept the same ten development questions. It changed how the program ranks incomplete quotations. Each revision had to restore the missing qualification on both saved inputs and lower the fraction of near-complete additions before live grading. The initial candidate scored 88.7. Only the 93.4 champion controlled advancement. A revision stopped offline has no legal score.
+
+| Revision | Qualifications delivered | Near-complete additions | New generation calls | Mean | Weakest two | Critical misses | Decision |
+|---:|---:|---:|---:|---:|---:|---:|:---|
+| 1 | 0/2 | 63/81 | 0 | — | — | — | Offline: refine |
+
+The selector had no access to questions or scoring keys. The runner reused identical generation requests. Every scored version received a fresh full-answer reference review. Results on these familiar questions do not establish performance on new matters. Production and the official evaluation rules are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
