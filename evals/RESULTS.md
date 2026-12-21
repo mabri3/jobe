@@ -671,6 +671,14 @@ All 14 required section matches reached the Scouts. The local grader credited al
 
 This is a complete, provisional baseline. The current score has reached its maximum, so a new candidate cannot pass the strict improvement rule on these checks alone. No candidate, independent legal calibration, held-out evaluation or production change was part of this attempt.
 
+### Fourth attempt: supplemental grading stopped before selection
+
+The development comparison added 36 checks for legal conditions and implementation details. The original checks carry 80% of each answer’s score and the additions carry 20%. A candidate must improve, preserve every credited check and clear the existing citation and regression requirements.
+
+Nine of ten saved answers received supplemental grades in a **6:07** invocation. Of the 32 new checks assessed, 27 received credit and five were marked missing or ambiguous. Four checks remained ungraded, including one critical check. All 30 original checks retained their previous credit. A review found that the same missing label could cover substantially different levels of legal precision.
+
+One extraction reached the server’s context limit before returning a grade. The existing retry rule covers a truncated plan or a completed extraction rejected for format. It did not cover a truncated extraction. The run preserved the nine valid grades and stopped before requesting a proposal. No candidate ran, and the earlier baseline remains in place. These partial results do not establish a full score or an improvement.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
