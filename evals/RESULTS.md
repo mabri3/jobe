@@ -810,6 +810,22 @@ All 50 answers were completed. One additional generation request recovered the i
 
 Local grading matched the reference on 256 of 327 comparable credit decisions. Granting credit every time would have matched 259. The local grader caught 3 of 16 critical concerns and raised 13 critical false alarms. The full-answer reference remained the basis for selection.
 
+### Autonomous evidence restoration trial
+
+A separate development cycle tested whether restoring complete source quotations improved answers on the same ten questions. The controller passed a technical plan to three local programmers, checked their implementations, saved the candidate and ran the comparison automatically. The original scoring weights and advancement rules stayed fixed.
+
+| Measure | Parent | Candidate |
+|---|---:|---:|
+| Mean | 93.4 | 88.7 |
+| Lowest | 84 | 47 |
+| Mean of weakest two | 87 | 66 |
+| Critical misses out of 26 | 1 | 4 |
+| Lint flags | 3 | 4 |
+
+Offline replay reproduced all ten parent answers. The trial reused 50 identical requests and made 16 new ones for eight drafts and eight reviews. Both short answers and their scores stayed unchanged. A fresh reference review covered all ten answers and 66 checks. Two scores improved, four declined and four stayed the same.
+
+The new packets included 47 restored quotations and displaced 28 earlier blocks. The ranking rule exhausted the available space before reaching the motivating omission in both instances. Changing worker assignments and sampling variation limit causal conclusions. The candidate failed both advancement paths. The parent was retained; production and official evaluations are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
