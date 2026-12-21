@@ -589,6 +589,22 @@ The batch produced 58,316 output tokens in 158 seconds, including 47,500 reasoni
 
 Some search instructions still pointed to wrong subsections or unavailable document labels. The two previously fast controls retained the major topics, but one now directed a key issue to an unrelated provision. This test measured planning only. It did not establish retrieval quality, a complete baseline or an improvement in legal accuracy. Production and official scores are unchanged.
 
+### Section selection: 7 of 8 cases included every required section
+
+The selector ran once for each of the eight saved plans. All eight calls returned valid lists, and the pipeline accepted them without fallback. The menus contained all 14 required case–section matches. The model chose 13, and all 13 survived parsing. The diagnostic fell short of its 14/14 target.
+
+| Measure | Result |
+| --- | ---: |
+| Elapsed / median request / slowest request | 42.3 s / 9.5 s / 22.4 s |
+| Output tokens, including reasoning | 18,650 |
+| Reasoning tokens | 17,604 |
+| Output tokens per wall second | 441 |
+| Retries / timeouts / length stops | 0 / 0 / 0 |
+
+Six menus contained repeated headings within a regulation. The omission involved two identically titled sections in different subparts. The menus omitted their parent titles. Whether adding those titles helps remains untested.
+
+The check used xhigh effort, a 6,144-token reasoning allowance, no total-output cap and at most one active request per GPU. It stopped before retrieval. Section coverage does not establish that the correct paragraphs would reach a final answer. Production settings, official grades and the incomplete baseline are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
