@@ -781,6 +781,14 @@ Each attempt tests one previously untried change chosen by Speedy using aggregat
 | 9 | 87.3 | 86.62 | 90.0 | 24/26 | 3 | 6/12 | 9:27 | 23:03 | Rejected |
 | 10 | 79.7 | 77.12 | 90.0 | 23/26 | 2 | 10/18 | 9:30 | 22:31 | Rejected |
 
+| Scope | Result |
+|:---|:---|
+| Eight eligible attempts | Mean **85.04**, median **85.2**. Only attempt 2 beat 91.0. It lost five credited checks, including one critical check, and three answers declined. All eight lost credit and had lint flags. **No change adopted.** |
+| Ten attempts, including interruptions | 98/100 answers in **3 h 37 min** through grading. Nine complete batches averaged 9:22 for generation and 21:51 through grading. Attempt 4 exceeded the reference citation limit. Two truncated requests left attempt 5 incomplete, so it received no reference review. |
+| Local execution | 10 proposals, 658/660 successful generation requests, and 838 usable grading decisions from 848 started jobs. The 886 grading requests included 38 retries, of which 30 recovered a decision. |
+| Local grading on eligible attempts | Credit agreement with Sol was 409/520 (78.7%); always granting credit would match 414/520 (79.6%). Local graders caught 52/106 concerns, including 4/19 critical concerns, and raised 57 false alarms. In 40 of 54 misses, a cited paragraph was absent from the local input. |
+| Scope of evidence | Repeated development questions only. Sol remains a provisional reference. Production, official evaluations and held-out questions were unchanged. |
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
