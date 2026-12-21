@@ -775,6 +775,7 @@ Each attempt tests one previously untried change chosen by Speedy using aggregat
 | 3 | 90.8 | 89.75 | 95.0 | 26/26 | 2 | 8/13 | 10:00 | 20:30 | Rejected |
 | 4 | 84.6 | 83.25 | 90.0 | 24/26 | 2 | 6/16 | 9:30 | 21:47 | Excluded (extra citation; diagnostic only) |
 | 5 | — | — | — | — | — | — | — | — | Incomplete (8/10 answers) |
+| 6 | 76.4 | 71.75 | 95.0 | 22/26 | 6 | 4/15 | 9:33 | 21:56 | Rejected |
 
 ## Reproducing a run
 
