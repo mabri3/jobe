@@ -574,6 +574,21 @@ Speedy spent 15:07 on a single planning call with no queue delay. Its 305,255 re
 
 The provisional local grader credited all ten checks it could score, out of 30 scheduled. One quotation check flagged capitalization differences. The six missing answers preclude a full-screen score or an estimate of successful round duration. No official grades, production settings or acceptance criteria changed.
 
+### Planning diagnostic: eight usable plans in 2:38
+
+All eight saved planning requests returned parseable four-track plans on the first attempt, up from three in the incomplete baseline. Each named the governing regulation first. The diagnostic requested 6,144 reasoning tokens per plan, kept xhigh effort and left total output uncapped. It used the same prompts and devices, with one request active per GPU and no downstream work.
+
+| Metric | Baseline planners | Diagnostic |
+| --- | ---: | ---: |
+| Complete plans | 3/8 | 8/8 |
+| Median request time, including failures | 29:52 | 0:37 |
+| Longest request | 30:00 | 0:44 |
+| Speedy request | 15:07 | 0:31 |
+
+The batch produced 58,316 output tokens in 158 seconds, including 47,500 reasoning tokens. Five replies reported 6,160 reasoning tokens. Speedy finished below the requested allowance. The different load and single observation per input limit attribution.
+
+Some search instructions still pointed to wrong subsections or unavailable document labels. The two previously fast controls retained the major topics, but one now directed a key issue to an unrelated provision. This test measured planning only. It did not establish retrieval quality, a complete baseline or an improvement in legal accuracy. Production and official scores are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
