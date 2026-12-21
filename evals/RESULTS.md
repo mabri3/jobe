@@ -730,6 +730,16 @@ Five answers declined, four improved and one tied. The challenger lost nine prev
 
 The local grading cutoff applied only to the challenger. In **11:01** of overlapping local review, 96 attempts yielded 91 valid decisions for 92 jobs. Two requests reached the 8,192-generated-token cutoff and three returned HTTP errors. Three of four retries recovered. One critical check remained unavailable. Local review missed nine Sol concerns and raised 12 false alarms. Different answers and concurrent generation limit timing comparisons. A reporting error after scoring was corrected by reading the archived data again. No inference was repeated. These results cover the familiar development screen only.
 
+### Fresh development baseline with Swift sampling settings
+
+The same local models used the published Swift thinking settings: temperature 1.0, top-p 0.95, top-k 20, min-p 0, presence penalty 0 and repetition penalty 1, with xhigh effort. The 8,192-token stop still applied only to short local grading requests. All 66 generation requests and 96 local grading requests matched the intended settings in the saved request records.
+
+**91.0/100** across ten fresh answers: 28/30 original and 28/36 supplementary checks credited. The weighted components were 95.0 and 75.0. Sol found two critical misses, seven of eight paired changes with credit on both sides, and separately flagged 11 possible errors and 18 uncertain claims. Two answers failed lint. The lowest individual score was 74. This development average does not establish a passing result on every case.
+
+All ten answers completed in **10:32** (66/66 successful calls, zero retries), or 57.0 answers/hour. Local grading took **13:34** and Sol took **12:22**, with both overlapping for **4:13**. Elapsed time through grading was **22:54**. Three local requests reached the output stop; all three yielded valid decisions on retry. A possible forced answer was withheld and its retry returned an HTTP error. Of 92 local jobs, 91 yielded usable decisions. Local credit agreed with Sol on 53/65 comparable checks (81.5%), caught 6/10 concerns and raised eight false alarms. All four misses lacked at least one paragraph cited by Sol.
+
+The earlier saved baseline averaged 85.5 on these questions. Both settings and outputs changed, and each baseline has one sample. The difference cannot establish a causal gain or transfer to unfamiliar matters. No official or production changes.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
