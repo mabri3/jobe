@@ -644,6 +644,33 @@ Planning fell from 74% to 23% of summed model service time. The remaining length
 
 The provisional grader credited all 22 assessed checks. Eight checks, including four critical ones, remain unscored. Both answers were graded in three of five pairs. Two answers retained quotation flags involving example wording and official commentary. No complete baseline, promotion, independent legal calibration or evidence of transfer to unfamiliar questions resulted. Production and official acceptance criteria remain unchanged.
 
+### Third attempt: first complete development baseline
+
+All ten questions received answers and valid local grades in **10:51**. All 76 model requests succeeded without a retry. The shared queue let Q, M and Speedy take the next eligible research, drafting or review request. Slowpoke handled one supplied-text answer.
+
+| Measure | Attempt 1 | Attempt 2 | Attempt 3 |
+| --- | ---: | ---: | ---: |
+| Elapsed | 30:31 | 16:51 | 10:51 |
+| Answers / valid grades | 4 / 4 | 9 / 8 | 10 / 10 |
+| Complete model responses | 29/35 | 67/68 | 76/76 |
+| Checks assessed | 10/30 | 22/30 | 30/30 |
+| Answers per batch hour | 7.9 | 32.1 | 55.3 |
+| Output tokens/s, including reasoning | 470 | 517 | 610 |
+| Peak requests in flight | 14 | 17 | 17 |
+
+| Device | Completed requests | Mean GPU use: attempt 2 → 3 |
+| --- | ---: | ---: |
+| Q | 28 | 96% → 96% |
+| M | 28 | 60% → 84% |
+| Speedy | 19 | 7% → 66% |
+| Slowpoke | 1 | 5% → 8% |
+
+Speedy handled five Scout calls, four drafts, three reviews, three section selections and four grading calls. On the seven research questions answered in both recent attempts, median time to answer fell from 615 to 537 seconds. The planner's temporary 12,288-token total ceiling exceeded every observed plan; the longest used 7,685 completion tokens. No truncated plan or invalid extraction triggered the new retry policy. The timing comparison cannot isolate the scheduler's effect.
+
+All 14 required section matches reached the Scouts. The local grader credited all 30 conclusions, including 16 critical checks and all eight expected changes across five pairs. The review also found a legal qualification that disappeared during Scout extraction. The final advice consequently stated a broader duty than the source supported. The scored checks missed that error. Three answers retained quotation flags, and 25 of 32 Scout replies exceeded the requested 1,000 words.
+
+This is a complete, provisional baseline. The current score has reached its maximum, so a new candidate cannot pass the strict improvement rule on these checks alone. No candidate, independent legal calibration, held-out evaluation or production change was part of this attempt.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
