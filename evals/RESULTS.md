@@ -710,6 +710,26 @@ Local review took **31:20**. The median valid response used 609 generated tokens
 
 Always granting credit would have matched Sol on 53/65 issues. The short local reviews missed five Sol concerns, including one critical issue. In four of those five, at least one paragraph cited by Sol was absent from the selected excerpts. The full-answer reference is provisional. Official scores, production settings and held-out cases remain unchanged.
 
+### Full-answer review: guarded challenger rejected
+
+Speedy chose one change: have the reviewer check conditions and exceptions. The challenger completed all ten answers in **8:40** (67/67 successful generation calls, no retries). Sol reviewed all ten in one **12:38** batch. Elapsed time from selection through scoring was **21:23**. The baseline used previously saved answers.
+
+| Development measure | Baseline | Challenger |
+|---|---:|---:|
+| Original checks credited | 29/30 | 25/30 |
+| Supplementary checks credited | 25/36 | 25/36 |
+| Weighted original / supplementary | 90.0 / 67.5 | 81.0 / 72.5 |
+| Combined score | **85.5** | **79.3** |
+| Critical misses | 2 | 3 |
+| Paired changes credited on both sides | 7/8 | 6/8 |
+| Additional possible errors / uncertain claims | 14 / 15 | 6 / 15 |
+| Local credit decisions agreeing with Sol | 50/65 | 44/65 |
+| Sol concerns detected locally | 7/12 | 7/16 |
+
+Five answers declined, four improved and one tied. The challenger lost nine previously credited checks, including two critical ones, gained five, and had three lint failures. Separate possible errors and uncertain claims have no numerical penalty. The incumbent stays in place.
+
+The local grading cutoff applied only to the challenger. In **11:01** of overlapping local review, 96 attempts yielded 91 valid decisions for 92 jobs. Two requests reached the 8,192-generated-token cutoff and three returned HTTP errors. Three of four retries recovered. One critical check remained unavailable. Local review missed nine Sol concerns and raised 12 false alarms. Different answers and concurrent generation limit timing comparisons. A reporting error after scoring was corrected by reading the archived data again. No inference was repeated. These results cover the familiar development screen only.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
