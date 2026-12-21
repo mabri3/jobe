@@ -679,6 +679,21 @@ Nine of ten saved answers received supplemental grades in a **6:07** invocation.
 
 One extraction reached the server’s context limit before returning a grade. The existing retry rule covers a truncated plan or a completed extraction rejected for format. It did not cover a truncated extraction. The run preserved the nine valid grades and stopped before requesting a proposal. No candidate ran, and the earlier baseline remains in place. These partial results do not establish a full score or an improvement.
 
+### Clause review: 56 of 64 judgments agreed with Sol
+
+A separate diagnostic used ten saved development answers and 66 checks. Each local reviewer received a fresh request for one issue. A single OpenAI Sol batch at maximum effort reviewed the same assigned passages and primary text. The local pass took **33:04**, including two long requests that occupied one device for **29:53** combined. Sol took **9:20** in parallel. Two local requests reached their context limits, leaving two critical checks ungraded.
+
+| On the 64 matched checks | Count |
+| --- | ---: |
+| Both gave credit | 50 |
+| Both withheld credit | 6 |
+| Local gave credit, Sol withheld it | 8 |
+| Local withheld credit, Sol gave it | 0 |
+
+Agreement was **87.5%**; granting credit every time would reach **78.1%**. The local reviewers flagged **6 of 14** issues Sol flagged, including one of two critical concerns. On the 60 checks available under both local methods, each agreed with Sol on 52. All six flags from the new local method came from the supplementary checks.
+
+Review of the full answers and sources found that the selected evidence omitted a relevant official interpretation in one instance and supporting answer passages in another. Agreement alone cannot establish legal accuracy. The comparison leaves optimization paused and official scores unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
