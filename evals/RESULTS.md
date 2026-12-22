@@ -853,6 +853,21 @@ All 67 Ember requests completed, including one citation repair. All 14 tracked s
 
 Ember used maximum reasoning on the hosted service with up to four concurrent requests. The local runs peaked at 17 and used model-specific sampling and thinking budgets. The times describe those setups. One Ember run and the spread between Qwen runs leave consistency and performance on unfamiliar questions open. Production and official evaluation gates are unchanged.
 
+### Ember repeat: how much did the answers change?
+
+The second Ember run scored **85.1**, down 0.5 points. Three scores rose, three fell and four stayed the same. The average moved less than the individual scores because gains and losses offset one another.
+
+| Two runs on the same ten | Mean scores | Average absolute change per question | Median absolute change | Largest change | Checks that changed credit |
+|---|---:|---:|---:|---:|---:|
+| Qwen | 93.4 → 73.4 | 20.0 | 7.5 | 90 | 14/66 |
+| Ember 1.1 | 85.6 → 85.1 | 8.5 | 6.5 | 25 | 14/66 |
+
+Ember gained credit on eight checks and lost it on six. It missed five checks in both runs. Each run missed one critical check, a different one each time. Four answers exceeded 90 in both runs, including both quick answers. On the eight research questions alone, the average absolute change was 10.625 points for Ember and 13.75 for Qwen. One quick answer accounted for 45% of Qwen’s total absolute movement.
+
+All ten starting requests matched the first Ember run. The repeat completed 66 fresh generation calls in 9:08. A new independent OpenAI Sol review covered all 66 checks and all ten answers. The separate local diagnostics yielded 49 usable results out of 92: the reasoning guard withheld one and the local service failed on the last 42. The legal scores use Sol alone.
+
+These two Ember runs had a smaller score swing and the same number of changed credit decisions as the historical Qwen pair. Qwen’s first result was selected as the best of several runs. These observations cannot establish a reliable ranking of model consistency. The development champion and official evaluation gates are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
