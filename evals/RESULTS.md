@@ -868,6 +868,21 @@ All ten starting requests matched the first Ember run. The repeat completed 66 f
 
 These two Ember runs had a smaller score swing and the same number of changed credit decisions as the historical Qwen pair. Qwen’s first result was selected as the best of several runs. These observations cannot establish a reliable ranking of model consistency. The development champion and official evaluation gates are unchanged.
 
+### Did review improve the saved research answers?
+
+Across 32 paired answers, the drafts averaged **88.25** and the reviewer’s versions averaged **88.00**. Nine scores rose, 12 were unchanged and 11 fell. The average absolute change was 11.06 points. For both models, review raised the first run’s average and lowered the repeat’s.
+
+| Source | Pairs | Draft mean | Reviewed mean | Improved / tied / worse | Critical checks recovered / lost |
+|---|---:|---:|---:|---:|---:|
+| Qwen | 16 | 87.750 | 86.125 | 5 / 3 / 8 | 3 / 3 |
+| Ember 1.1 | 16 | 88.750 | 89.875 | 4 / 9 / 3 | 2 / 1 |
+
+The reviews gained credit on 17 of 240 checks and lost it on 13. The losses carried more weight. Critical misses fell from six to five across 88 checks. Sol separately flagged 41 material errors across 22 drafts and 29 across 20 reviewed answers. Those flags can overlap with issues scored differently in the other version, so the difference does not count distinct fixes.
+
+Eight fresh OpenAI Sol medium sessions graded the saved answers before any subsequent citation repair. Each session saw only one version of each answer. Model and stage labels were withheld, though 16 reviewed answers identified themselves as corrections. On the other 16 pairs the average change was −0.31. Seven of eight unchanged quick answers received identical scores twice; one differed by ten points.
+
+On 31 identical research answers, the new grades differed from the earlier Sol max grades by 6.42 points on average in absolute terms. The sessions and surrounding answers also changed. These repeated development questions show no consistent benefit from full rewrites. The standing reference grades, development champion and official gates remain unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
