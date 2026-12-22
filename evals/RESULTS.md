@@ -837,6 +837,22 @@ This branch kept the same ten development questions. It changed how the program 
 
 The selector had no access to questions or scoring keys. The runner reused identical generation requests. Every scored version received a fresh full-answer reference review. Results on these familiar questions do not establish performance on new matters. Production and the official evaluation rules are unchanged.
 
+### Ember 1.1 on the fixed development questions
+
+Hosted Ember 1.1 handled every generation role on the same ten questions using the branching configuration. Independent OpenAI Sol grading covered all 66 checks and ten full-answer reviews. The score kept the original 80% weight for the primary checks and 20% for the supplementary checks.
+
+| Generation run | Mean | Weakest two | Lowest | Above 90 | Critical misses | Generation time |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen champion | 93.4 | 87 | 84 | 6/10 | 1/26 | 9:23 |
+| Qwen repeat | 73.4 | 28.5 | 10 | 3/10 | 5/26 | 8:45 |
+| Ember 1.1 | 85.6 | 59 | 59 | 6/10 | 1/26 | 9:32 |
+
+Ember improved two scores, tied four and lost four against the champion. It corrected the champion’s one critical miss and introduced a different one. It averaged 82 on eight research answers and 100 on two quick answers. Sol marked 53 checks correct, nine incomplete and four incorrect. In the separate review beyond those checks, Sol flagged three errors and 15 uncertainties, compared with 12 errors and 11 uncertainties for the champion. The development rule retained Qwen.
+
+All 67 Ember requests completed, including one citation repair. All 14 tracked source selections reached the extraction stage. Local diagnostics returned 91 usable judgments from 92 jobs. The full run took 40:39, including grading. The provider reported about $0.29 in list-price usage for generation, covered by the subscription.
+
+Ember used maximum reasoning on the hosted service with up to four concurrent requests. The local runs peaked at 17 and used model-specific sampling and thinking budgets. The times describe those setups. One Ember run and the spread between Qwen runs leave consistency and performance on unfamiliar questions open. Production and official evaluation gates are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
