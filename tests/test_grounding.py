@@ -6,6 +6,7 @@ each later stage was shown.
 """
 
 import contextlib
+import hashlib
 import io
 import json
 import re
@@ -147,7 +148,9 @@ class PipelineCase(unittest.TestCase):
         """Run the pipeline. `scouts` maps a track number to that Scout's output."""
         script = {key: options.pop(key) for key in ("draft", "repair") if key in options}
         pool = ScriptedPool(plan or make_plan(), scouts, **script)
-        memo, trace = pipeline.run_pipeline(question, pool, corpus_dir=self.corpus, **options)
+        typed = patch.object(pipeline.grounding, "select_packet", pipeline.grounding.ground_packet)
+        with typed:  # these Scouts type out quotations, as in runs made before passages had addresses
+            memo, trace = pipeline.run_pipeline(question, pool, corpus_dir=self.corpus, **options)
         return memo, trace, pool.shown
 
     def evidence(self, output, track=1, **options):
@@ -489,7 +492,7 @@ class WindowTest(PipelineCase):
         scouts[1] += f'\n7 CFR § 888.20(b)(2): "{self.LAST}"'
         _, trace, shown = self.ask(scouts, plan)
         self.assertEqual([s["section"] for s in trace["selected_sections"]], ["7:888.20"])
-        self.assertIn("7 CFR § 888.20(b)(2): quote from S2", shown["scouts:0"])
+        self.assertIn("7 CFR § 888.20(b)(2): in S2", shown["scouts:0"])
         self.assertIn(f'7 CFR § 888.20(b)(1): "{self.LATE}"', shown["drafter"])
         self.assertIn(f'7 CFR § 888.20(b)(2): "{self.LAST}"', shown["drafter"])
         self.assertEqual(trace["required_authorities"][0]["status"], "QUOTED")
@@ -594,8 +597,12 @@ class MemoTest(PipelineCase):
         self.assertIn(saved["evidence.md"], shown["drafter"])
         question = "What must a keeper do about a shortage?"
         trace = json.loads(json.dumps(trace))
+        trace["stages"]["retrieval"].pop("numbered_passages", None)
+        del trace["stages"]["retrieval"]["excerpt_sha256"]
+        excerpts = [pipeline.grounding.TAG_RE.sub("", text) for text in excerpts]
         evidence, record = pipeline.replay_evidence(question, trace, outputs, self.corpus, excerpts=excerpts)
         self.assertEqual(evidence, saved["evidence.md"])
+        trace["stages"]["retrieval"]["excerpt_sha256"] = [hashlib.sha256(t.encode()).hexdigest() for t in excerpts]
         self.assertEqual(record["required_authorities"], trace["required_authorities"])
         packet = pipeline.grounding.ground_packet(saved["scout_1_raw.md"], outputs[0])
         self.assertEqual(packet.text, saved["scout_1.md"])
@@ -604,6 +611,7 @@ class MemoTest(PipelineCase):
             pipeline.replay_evidence(question, trace, outputs, self.corpus, excerpts=[*excerpts[:-1], "different"])
         with self.assertRaisesRegex(ValueError, "per Scout track"):
             pipeline.replay_evidence(question, trace, outputs[:-1], self.corpus, excerpts=excerpts)
+        trace["stages"]["retrieval"].pop("numbered_passages", None)
         del trace["stages"]["retrieval"]["excerpt_sha256"]
         # A trace from before this check existed names the gap through its queries.
         del trace["required_authorities"]

@@ -4,8 +4,8 @@
 Pipeline stages:
   1. Planner -> primary catalog slugs, 4 tracks, required authorities; TOC selector -> exact CFR sections
   2. SQLite section expansion + in-process hybrid BM25 / vector retrieval
-  3. 4 Parallel Verbatim Scouts (split 2/2 across Q and M); evidence_grounding.py keeps only the
-     quotations that match their source, and lists each required authority still missing
+  3. 4 Parallel Scouts (split 2/2 across Q and M) pick numbered passages; evidence_grounding.py copies
+     those words from the text each Scout was shown, and lists each required authority still missing
   4. Zero-context Fresh Drafter (single or optional --parallel-draft 2-way split)
   5. In-process legal_lint.py gate + evidence check + optional 1-shot citation repair
 
@@ -32,7 +32,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
@@ -441,7 +441,7 @@ Plan exactly four retrieval tracks in this order:
 3. Relevant supervisory and examination manuals. Search for the applicable agency, product and module, focusing on testing of the conduct at issue.
 4. Independent regimes triggered by the actual parties, claims, channels or transactions, plus recent rulemakings. Consider statutory overlays, electronic consent, and changes in legal status. Use the catalog to resolve names and slugs.
 List in required_authorities every statute, regulation and manual the answer depends on, with the number of the track that needs it. Give the U.S.C. or C.F.R. citation, or the exact slug if it has none. Include authorities the catalog lacks: the program reports them as missing. Never leave one out, list a related source in its place, or say what it provides.
-Avoid regimes linked only by a shared word or type of institution. Use 3–4 focused queries per track. For doc, use an exact catalog slug or "". Use only buckets "primary", "exam_manuals", or "". Give each Scout a quotation task, never legal conclusions.
+Avoid regimes linked only by a shared word or type of institution. Use 3–4 focused queries per track. For doc, use an exact catalog slug or "". Use only buckets "primary", "exam_manuals", or "". In focus, name the subjects a Scout should look for, never the wording of a rule or a legal conclusion.
 JSON shape (repeat the track object four times):
 {
   "primary_docs": ["exact primary catalog slug"],
@@ -449,7 +449,7 @@ JSON shape (repeat the track object four times):
   "tracks": [
     {
       "name": "short track title",
-      "focus": "provisions to quote",
+      "focus": "subjects to look for",
       "queries": [{"query": "targeted legal terms", "bucket": "primary", "doc": "exact catalog slug"}]
     }
   ]
@@ -462,25 +462,25 @@ Track 1: coverage, definitions, exclusions, entity and channel scope, conditions
 Track 2: substantive duties, exceptions, timing, thresholds and adjustments, notices, delivery, retention, liability.
 Cover every question and its conditional branches. Look beyond obvious headings: include short implementation provisions, miscellaneous rules, initial disclosures, sending requirements and record retention where relevant. Include companion sections needed to apply a rule correctly. Prioritize governing parts over tangential ones."""
 
-SCOUT_SYSTEM = """You are a Verbatim Legal Research Scout. Return a compact list of source citations and EXACT quotations only. No analysis, summaries, inferred rules or paraphrased lists.
-Each excerpt opens with a label that gives its ID and citation. Use one line per provision, in this form:
-[S3] 12 CFR § 1234.5(a)(1): "one short continuous quotation"
-For a manual, write its ID and name in place of the citation. Keep the original words, numbers and subsection markers. Do not supply a guessed paragraph number if the excerpt starts mid-rule.
-A program compares each quotation with the excerpt you name. It deletes any quotation that changes a word, skips words, joins separate passages or names a different source, so copy exactly and start a new line for each passage.
-Quote only the excerpts you are given, never your own knowledge of the law. If an authority that would decide the question is not among them, write one line: SOURCE_NOT_FOUND: 15 U.S.C. § 1234. Do not say what that authority provides, and do not offer a related provision in its place.
-Preserve scope. For each object or act in the question, quote the base definition as well as any specialized version. Where the transaction changes form, parties, or medium, preserve the definitions for BOTH forms, any equivalence rule and its limits. Keep the names of subparts and include matching commentary examples.
-Select the language that decides the user's actual questions, including each channel and conditional alternative. In priority order:
-- Coverage, definitions, exclusions, triggering facts, and any general prohibition that still applies outside a narrower numerical test.
-- Operative duties AND their lead-ins. Quote the sentence specifying WHEN a notice or other requirement applies before quoting what it must contain. Capture mandatory and optional provisions separately, preserving 'if', 'not', 'except', 'each', 'and', 'or', cross-references and exceptions.
-- Specific timelines, dollar limits, consent, delivery, opt-out, retention, defenses, and relevant official interpretations or examples clarifying the disputed facts.
-Use no more than {scout_max_words} words. Prefer short decisive clauses from all relevant sections over long quotations from the first one. Skip unrelated issues even if the source mentions them. Other Scouts handle other tracks."""
+SCOUT_SYSTEM = """You are a legal research Scout. Choose the passages that decide the user's question. A program copies each passage you choose into the evidence, word for word and with its citation. Nobody reads anything else you write, so do not quote, summarize or explain the law.
+Each excerpt opens with a label that gives its ID and citation. Each passage in it, usually one paragraph, opens with its address, such as [S99.4]. Return ONLY one JSON object:
+{{"passages": ["S99.4", "S99.6-9"], "missing": []}}
+- passages: the addresses you choose. Use only addresses printed in the excerpts. A range takes every passage from the first number to the last, within one excerpt.
+- missing: authorities that would decide the question but are not in the excerpts. Write only the citation, such as "15 U.S.C. § 1234". Leave out any that the request already marks SOURCE_NOT_FOUND.
+The excerpts come from a search, so some or all of them may not bear on the question. Choose only passages that do. If none do, return an empty passages list. That is a correct answer. Never choose a related provision to stand in for a missing one.
+Choose what decides the user's actual questions, including each channel and conditional alternative. In priority order:
+- Coverage, definitions, exclusions, triggering facts, and any general prohibition that still applies outside a narrower numerical test. For each object or act in the question, choose the base definition as well as any specialized version. Where the transaction changes form, parties, or medium, choose the definitions for BOTH forms, any equivalence rule and its limits.
+- Operative duties, mandatory or optional: the passage that says WHEN a notice or other requirement applies, what it must contain, and every condition and exception to it.
+- Specific timelines, dollar limits, consent, delivery, opt-out, retention, defenses, and official interpretations or examples that clarify the disputed facts.
+When you choose a list item, the program adds the words that introduce the list. A passage that ends in a colon or dash runs on into the list below it, so choose the items you need too, including an exception that cuts against the expected answer.
+The passages you choose may total at most {scout_max_words} words. Prefer the decisive passages of every relevant excerpt over long ranges from the first one. Other Scouts handle other tracks."""
 
 APPLICATION_RULES = """For each question, identify the covered actor, instrument, channel, triggering event and legal consequence. Apply the definition and all prerequisites before announcing the result.
 - Before applying any rule, identify exactly what each party receives or does at each stage. Trace any change in form, medium or actor. Test the base definition, not just a specialized term. Resolve "this subpart" with the citation headings. Never carry an equivalence or special definition into another subpart without express authority. Resolve contrary scope evidence in the conclusion before calculating downstream deadlines.
 - An unknown predicate remains unknown. Do not turn a related fact into a defined legal status or infer affirmative coverage merely because one exclusion fails. State the alternative outcomes and exactly what would decide them.
 - Separate binding law, contractual terms, nonbinding guidance and prudent controls. A provision outside its scope cannot create a mandatory floor. For an optional or contractual benchmark, lead with what actually governs, then calculate results only under clearly labeled assumptions. A permitted minimum or maximum is not an actual policy setting.
 - For each duty, identify the precise trigger from the lead-in, limits and exceptions. Test both sides of each condition, including 'each' and 'any'. Distinguish a baseline prohibition from a numeric presumption, safe harbor, defense or illustration. Distinguish required content from optional format or delivery methods. Identify which channel each rule reaches.
-- The supplied quotations are the whole record. State a rule, number, deadline or exception only if a quotation says it, and never fill a gap from general knowledge. SOURCE_NOT_FOUND and NOT_QUOTED mark authorities whose text you do not have. Do not say what they require or rest the point on a related provision: say which question stays open, and write [UNVERIFIED — COUNSEL CHECK] right after the authority's name. "…" at either end of a quotation marks words left out of the sentence, which may hold a condition or exception. A list item quoted without its lead-in does not show what the list requires or excludes. Do not guess either.
+- The supplied quotations are the whole record. State a rule, number, deadline or exception only if a quotation says it, and never fill a gap from general knowledge. SOURCE_NOT_FOUND and NOT_QUOTED mark authorities whose text you do not have. Do not say what they require or rest the point on a related provision: say which question stays open, and write [UNVERIFIED — COUNSEL CHECK] right after the authority's name. "…" at either end of a quotation marks words left out of the sentence, which may hold a condition or exception. A list item quoted without its lead-in does not show what the list requires or excludes. "List items not quoted" counts the items left out of that list, which may add a condition or exception. Do not guess either.
 - Answer only material issues. Use exact pinpoints only when supported by the quoted language; otherwise cite the verified parent. Avoid speculation, invented facts and extraneous checklists. Carry every condition through to the first sentence, implementation advice and customer copy."""
 
 DRAFTER_SYSTEM = """You are senior regulatory and product counsel. Write a concise answer to the user's specific questions from the supplied quotations.
@@ -1180,17 +1180,60 @@ def supply_required(corpus_dir: Path, required: list[dict[str, Any]], raw_by_tra
     return raw
 
 
-def scout_checklist(idx: int, required: list[dict[str, Any]], sources: list[list[grounding.Excerpt]]) -> str:
-    """Tell a Scout which required authorities it holds, by excerpt ID, and which nobody has."""
-    lines = []
+def scout_checklist(
+    idx: int, required: list[dict[str, Any]], sources: list[list[grounding.Excerpt]]
+) -> list[tuple[str, list[str]]]:
+    """List the required authorities a Scout holds, with their excerpt IDs, and those nobody has, with none."""
+    checklist = []
     for need in required:
         holders = [[s.id for s in own if grounding.supplies(need["authority"], s)] for own in sources]
         assigned = need["track"] == idx + 1
         if holders[idx] and (assigned or not holders[need["track"] - 1]):
-            lines.append(f"- {need['authority']}: quote from {', '.join(holders[idx])}")
+            checklist.append((need["authority"], holders[idx]))
         elif assigned and not any(holders):
-            lines.append(f"- {need['authority']}: {grounding.SOURCE_NOT_FOUND}. Do not quote, describe or replace it.")
-    return "Required authorities:\n" + "\n".join(lines) + "\n\n" if lines else ""
+            checklist.append((need["authority"], []))
+    return checklist
+
+
+class ScoutRequest(NamedTuple):
+    system: str
+    user: str
+    excerpts: str  # the source text exactly as shown; the answer is read against this
+
+
+def scout_request(
+    question: str,
+    track: dict[str, Any],
+    excerpts: str,
+    checklist: list[tuple[str, list[str]]] | tuple[()] = (),
+    assigned: list[str] | tuple[()] = (),
+    max_words: int = DEFAULT_SCOUT_MAX_WORDS,
+) -> ScoutRequest:
+    """Write one Scout's request. Every argument is saved in scout_N_input.json.
+
+    `excerpts` may carry labels from an earlier run. `assigned` lists section headings to
+    read in full.
+    """
+    raw = grounding.strip_labels(excerpts)
+    sources = grounding.parse_excerpts(raw)
+    shown = grounding.label_excerpts(raw, sources, numbered=True)
+    name, focus = track.get("name", ""), track.get("focus", "")
+    needs = [
+        f"- {authority}: " + (f"in {', '.join(ids)}" if ids
+                              else f"{grounding.SOURCE_NOT_FOUND}. Choose nothing in its place.")
+        for authority, ids in checklist
+    ]
+    required = "Required authorities:\n" + "\n".join(needs) + "\n\n" if needs else ""
+    ids = [source.id for source in sources if source.heading in assigned]
+    coverage = f"Read these excerpts in full, even outside the topic: {', '.join(ids)}\n\n" if ids else ""
+    return ScoutRequest(
+        SCOUT_SYSTEM.format(scout_max_words=max_words),
+        f"Question:\n{question}\n\nTrack topic: {name} — {focus}\n"
+        "A planner wrote this topic before the excerpts were retrieved. It may name law that is not in them.\n\n"
+        f"{required}{coverage}Raw Corpus Excerpts:\n{shown}\n\n"
+        "Return only the JSON object, with addresses printed above.",
+        shown,
+    )
 
 
 def build_evidence(
@@ -1202,40 +1245,59 @@ def build_evidence(
     *,
     scout_max_words: int = DEFAULT_SCOUT_MAX_WORDS,
     root: Path | None = None,
+    sources: list[list[grounding.Excerpt]] | None = None,
+    numbered: bool | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Turn raw Scout outputs into the Drafter's evidence. This calls no model.
 
-    `root` is the folder that contains corpus/. Returns the evidence and a record of what
-    was confirmed, refused, dropped by packing, or never found.
+    `raw_by_track` is the text each Scout was shown. If its passages are numbered, the
+    outputs are read as selections; if not, as typed quotations from an earlier run.
+    `root` is the folder that contains corpus/. A live run passes `sources`, parsed before
+    the Scouts were called, so nothing is read from disk again. Returns the evidence and a
+    record of what was confirmed, refused, dropped by packing, or never found.
     """
-    sources = [grounding.parse_excerpts(raw, root) for raw in raw_by_track]
+    shown_by_track, raw_by_track = raw_by_track, [grounding.strip_labels(text) for text in raw_by_track]
+    sources = sources or [grounding.parse_excerpts(raw, root) for raw in raw_by_track]
+    if numbered is None:  # older saved inputs lack a format field
+        numbered = any(map(grounding.TAG_RE.search, shown_by_track))
+    if numbered and shown_by_track != [
+        grounding.label_excerpts(raw, own, numbered=True) for raw, own in zip(raw_by_track, sources)
+    ]:
+        raise ValueError("the addresses in these excerpts do not match their passages")
+    read = grounding.select_packet if numbered else grounding.ground_packet
     required = list(required)
     confirmed: list[tuple[str, grounding.Quote]] = []
     packets, tracks = [], []
     for idx, output in enumerate(scout_outputs):
-        packet = grounding.ground_packet(sources[idx], output)
+        packet = read(sources[idx], output)
         own_spans = [span for span in spans if span["track"] == idx + 1]
         completed, _ = complete_qualified_lists(raw_by_track[idx], own_spans, packet.text)
-        blocks, restored, rejected = [], [], list(packet.rejected)
+        blocks: list[tuple[str, list[grounding.Quote]]] = []
+        restored, rejected = [], list(packet.rejected)
         for passage in filter(None, completed.removesuffix(packet.text).split("\n\n")):
             pin, _, words = passage.partition("\n")
             if quote := grounding.confirm_passage(sources[idx], pin, words):
-                blocks.append((passage, quote))
+                blocks.append((grounding.with_provenance(passage, quote), [quote]))
                 restored.append(pin)
             else:
                 rejected.append({"text": passage[:200], "reason": "a restored list the source does not confirm"})
-        blocks += [(str(quote), quote) for quote in packet.quotes]
-        blocks = [(grounding.with_provenance(block, quote), quote) for block, quote in blocks]
-        confirmed += blocks
+        lists = [quote for _, quotes in blocks for quote in quotes]
+        for block in packet.blocks:
+            if not (numbered and any(all(whole.contains(quote) for quote in block.quotes) for whole in lists)):
+                blocks.append((str(block), block.quotes))
+        confirmed += [(text, quote) for text, quotes in blocks for quote in quotes]
         for authority in packet.missing:
             if all(need["authority"] != authority for need in required):
                 required.append({"authority": authority, "track": idx + 1})
         nothing = "No quotation from these excerpts was confirmed." if sources[idx] else "No relevant excerpts retrieved."
+        if packet.abstained:
+            nothing = "Nothing in these excerpts was chosen as relevant. That does not show that no rule applies."
         text = "\n\n".join(block for block, _ in blocks) or f"({nothing})"
         packets.append(f"### Scout {idx + 1}: {TRACK_TITLES[idx]}\n{text}")
         tracks.append({
             "verified": len(packet.quotes), "restored_lists": restored,
             "rejected": rejected, "missing": packet.missing, "packet_words": len(text.split()),
+            "abstained": packet.abstained,
         })
 
     # A gap is judged by what survives packing, and the list of gaps takes room itself.
@@ -1253,6 +1315,7 @@ def build_evidence(
         "required_authorities": checked,
         "tracks": tracks,
         "packets": packets,
+        "dropped_by_packing": list(dict.fromkeys(quote.cite for block, quote in confirmed if block not in kept)),
         "evidence_chars": len(evidence),
         "before_packing_chars": len("\n\n".join(filter(None, [headings, note, *packets]))),
         "packing_target_chars": target,
@@ -1267,7 +1330,8 @@ def replay_evidence(
     """Replay captured Scout inputs in track order. Never run retrieval again.
 
     Pass the exact Raw Corpus Excerpts blocks (scout_N_raw.md; empty for a skipped
-    track). For older traces without digests, the caller must authenticate the captures.
+    track). Runs from before passages were numbered replay as typed quotations. For older
+    traces without digests, the caller must authenticate the captures.
     """
     plan = trace["stages"]["planner"]
     if len(plan["tracks"]) != len(plan["queries"]):
@@ -1278,15 +1342,21 @@ def replay_evidence(
     expected = trace["stages"]["retrieval"].get("excerpt_sha256")
     if expected is not None and expected != [hashlib.sha256(text.encode()).hexdigest() for text in excerpts]:
         raise ValueError("Scout excerpts differ from the recorded inputs")
-    # Strip only the generated label prefix so list restoration sees the original span headers.
-    raw_by_track = [re.sub(r"(?m)^=== S\d+: [^|\n]+ \| (?=[^|\n]+\.md[: ])", "=== ", text) for text in excerpts]
+    above = trace["stages"]["retrieval"].get("text_above")
+    sources = None
+    if above is not None:  # the run kept everything, so the corpus is not read again
+        if len(above) != len(tracks):
+            raise ValueError("incomplete Scout source context")
+        parsed = [grounding.parse_excerpts(text) for text in excerpts]
+        sources = [[s._replace(above=texts.get(s.id, s.above)) for s in own] for own, texts in zip(parsed, above)]
     spans = trace["selected_sections"]
     required = trace.get("required_authorities")
     if required is None:
         required = required_authorities({}, [] if plan.get("fallback") else tracks, question, corpus_dir)
     words = trace.get("config", {}).get("scout_max_words", DEFAULT_SCOUT_MAX_WORDS)
     return build_evidence(
-        question, raw_by_track, spans, scout_outputs, required, scout_max_words=words, root=corpus_dir.parent
+        question, excerpts, spans, scout_outputs, required, scout_max_words=words, root=corpus_dir.parent, sources=sources,
+        numbered=trace["stages"]["retrieval"].get("numbered_passages"),
     )
 
 
@@ -1355,7 +1425,6 @@ def run_pipeline(
     if scratch_dir:
         scratch_dir.mkdir(parents=True, exist_ok=True)
 
-    scout_system = SCOUT_SYSTEM.format(scout_max_words=scout_max_words)
     drafter_system = DRAFTER_SYSTEM.format(draft_max_words=draft_max_words)
     parallel_drafter_a_system = PARALLEL_DRAFTER_A_SYSTEM.format(
         draft_max_words=draft_max_words
@@ -1404,49 +1473,55 @@ def run_pipeline(
     # Search can miss a required source or cut it off, so check what was really supplied.
     raw_by_track = supply_required(corpus_dir, required, raw_by_track)
     sources = [grounding.parse_excerpts(raw, corpus_dir.parent) for raw in raw_by_track]
-    labeled = [grounding.label_excerpts(raw, sources[i]) for i, raw in enumerate(raw_by_track)]
+    cases = []
+    for idx, track in enumerate(tracks):
+        assigned = [h["heading"] for h in selected if h["track"] == idx + 1]
+        if assigned and idx == selected[0]["track"] - 1:
+            assigned.extend(h["heading"] for h in interpretations)
+        cases.append({
+            "question": question,
+            "track": {"name": track.get("name", ""), "focus": track.get("focus", "")},
+            "excerpts": raw_by_track[idx],
+            "checklist": scout_checklist(idx, required, sources),
+            "assigned": assigned,
+            "max_words": scout_max_words,
+        })
+    requests = [scout_request(**case) for case in cases]
     trace["stages"]["retrieval"] = {
-        "excerpt_sha256": [hashlib.sha256(text.encode()).hexdigest() for text in labeled],
+        "numbered_passages": True,
+        "excerpt_sha256": [hashlib.sha256(request.excerpts.encode()).hexdigest() for request in requests],
+        # For an excerpt that opens mid-section, what a replay needs to cite its paragraphs.
+        "text_above": [{source.id: source.above for source in own if source.above} for own in sources],
         "elapsed_s": round(time.monotonic() - t0, 2),
         "raw_chars": [len(x) for x in raw_by_track],
         "matching_headings": [h["heading"] for h in interpretations],
     }
 
-    # Stage 3: 4 Parallel Verbatim Scouts (split evenly across Q and M)
+    # Stage 3: 4 Parallel Scouts (split evenly across Q and M)
     t0 = time.monotonic()
 
     def _run_scout(idx: int) -> tuple[str, dict[str, Any]]:
-        tr = tracks[idx]
-        raw = raw_by_track[idx]
-        if not raw.strip():
+        if not raw_by_track[idx].strip():
             return "", {"skipped": True}
         ep = pool.pick("scouts", idx=idx)
-        assigned = [h["heading"] for h in selected if h["track"] == idx + 1]
-        if assigned and idx == selected[0]["track"] - 1:
-            assigned.extend(h["heading"] for h in interpretations)
-        coverage = ("Also extract controlling clauses from these sections, even outside the track focus: "
-                    + "; ".join(assigned) + "\n\n") if assigned else ""
-        excerpts = labeled[idx]
-        user_msg = (
-            f"Question:\n{question}\n\n"
-            f"Track Focus: {tr.get('name', '')} — {tr.get('focus', '')}\n\n"
-            f"{scout_checklist(idx, required, sources)}{coverage}Raw Corpus Excerpts:\n{excerpts}"
-        )
+        request = requests[idx]
+        if scratch_dir:
+            case = json.dumps(cases[idx], ensure_ascii=False, indent=2)
+            (scratch_dir / f"scout_{idx + 1}_input.json").write_text(case, encoding="utf-8")
+            (scratch_dir / f"scout_{idx + 1}_raw.md").write_text(request.excerpts, encoding="utf-8")
         out, meta = pool.chat(
-            ep, scout_system, user_msg, temperature=0.1, max_tokens=scout_max_tokens
+            ep, request.system, request.user, temperature=0.1, max_tokens=scout_max_tokens
         )
         if scratch_dir:
-            (scratch_dir / f"scout_{idx + 1}_raw.md").write_text(excerpts, encoding="utf-8")
             (scratch_dir / f"scout_{idx + 1}_original.md").write_text(out, encoding="utf-8")
-        meta["words"] = len(out.split())
-        return out, meta
+        return out, {**meta, "words": len(out.split()), "output": out}
 
     with ThreadPoolExecutor(max_workers=len(tracks)) as ex:
         scout_results = list(ex.map(_run_scout, range(len(tracks))))
-    # Only quotations that match their own source go further, with a list of what is missing.
+    # Only words copied from a Scout's own excerpts go further, with a list of what is missing.
     evidence_packet, record = build_evidence(
-        question, raw_by_track, trace["selected_sections"], [out for out, _ in scout_results], required,
-        scout_max_words=scout_max_words, root=corpus_dir.parent,
+        question, [request.excerpts for request in requests], trace["selected_sections"],
+        [out for out, _ in scout_results], required, scout_max_words=scout_max_words, sources=sources, numbered=True,
     )
     trace["required_authorities"] = record["required_authorities"]
     if scratch_dir:
@@ -1456,6 +1531,7 @@ def run_pipeline(
     trace["stages"]["scouts"] = {
         "elapsed_s": round(time.monotonic() - t0, 2),
         "calls": [{**meta, **checked} for (_, meta), checked in zip(scout_results, record["tracks"])],
+        "dropped_by_packing": record["dropped_by_packing"],
         **{key: value for key, value in record.items() if key.endswith("_chars")},
     }
 

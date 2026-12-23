@@ -337,11 +337,9 @@ class SectionRetrievalTest(unittest.TestCase):
                 return json.dumps(selection), {"finish_reason": "stop"}
             if not endpoint.startswith("scouts:"):
                 return "Memo", {}
-            source, words = re.search(
-                r"(?m)^=== (S\d+): .*\n(?:(?!===).*\n)*?([A-Z(].{40,})$", user
-            ).groups()
+            address, words = re.search(r"(?m)^\[(S\d+\.\d+)\] (.{40,})$", user).groups()
             quotations[endpoint] = " ".join(words.split())
-            return f'[{source}]: "{words}"\nScout quotation', {}
+            return json.dumps({"note": "Scout quotation", "passages": [address]}), {}
 
         pool.chat.side_effect = chat
         _, trace = pipeline.run_pipeline("Question", pool)

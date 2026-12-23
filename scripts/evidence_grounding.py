@@ -1,17 +1,22 @@
 """Deterministic evidence grounding for reg_pipeline.
 
 The models choose which passages matter; this module decides what counts as quoted,
-supplied or missing. A quotation enters the evidence only if all of it appears in the
-source it names, in the text that Scout was given. It is then printed from the source,
-under the source's own citation, so no model wording reaches the Drafter.
+supplied or missing. A Scout sees each paragraph with an address such as [S3.12] and
+answers with addresses. The words and the citation are then copied from the text that
+Scout was given, so no model wording reaches the Drafter.
+
+Runs made before paragraphs had addresses hold quotations that a Scout typed out. Those
+enter the evidence only if all of the quotation appears in the source it names.
 
 Replaying saved output needs no model:
-  packet = ground_packet(excerpt_text, scout_output)  # .text .quotes .rejected .missing
+  packet = select_packet(excerpt_text, scout_output)  # addresses: .text .quotes .rejected .missing .blocks
+  packet = ground_packet(excerpt_text, scout_output)  # typed quotations, same fields
   unsupported_citations(memo, evidence)               # citations the evidence does not support
 """
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from collections import deque
@@ -65,6 +70,17 @@ INSIDE_RE = re.compile(
 ELLIPSIS = r"\[?\s*(?:…|(?:\.\s*){3,})\]?"
 NOT_FOUND_RE = re.compile(r"\bSOURCE[_ ]?NOT[_ ]?FOUND\b", re.IGNORECASE)
 COVERAGE_RE = re.compile(rf"^({SOURCE_NOT_FOUND}|{NOT_QUOTED}): (.+?) — (.+)$", re.MULTILINE)
+# What label_excerpts adds for the Scout: an ID and citation on a label, an address on a passage.
+LABEL_ID_RE = re.compile(r"^=== S\d+: [^|\n]+ \| (?=[^|\n]+\.md[: ])", re.MULTILINE)
+TAG_RE = re.compile(r"^([^\S\n]*)\[S\d+\.\d+\] ", re.MULTILINE)
+ADDRESS_RE = re.compile(
+    r"\[?(?P<source>S\d+)\.(?P<first>\d+)\]?(?:\s*[-–—]\s*\[?(?:(?P<other>S\d+)\.)?(?P<last>\d+)\]?)?", re.IGNORECASE
+)
+FILE_NOTE_RE = re.compile(r"<!--|> Source:")  # where a file came from, not what it says
+COMMENT_MARKER_RE = re.compile(r"^(\d{1,2}|[ivxl]+|[A-Z])\. ", re.MULTILINE)  # official comments: 1. i. A.
+BULLET_RE = re.compile(r"[•▪●○☐□–-]\s")
+SENTENCE_BREAK_RE = re.compile(r"[a-z)”]\.\s+[A-Z“(]")
+LIST_BLOCK_CHARS = 2000  # a longer list becomes several blocks, so packing need not drop all of it
 
 
 class Excerpt(NamedTuple):
@@ -88,6 +104,7 @@ class Quote(NamedTuple):
     claimed: tuple[str, ...]  # the paragraph the Scout cited
     start: int
     end: int
+    cut: tuple[bool, bool] = (False, False)  # the excerpt itself starts or stops mid-sentence here
 
     @property
     def paths(self) -> list[tuple[str, ...]]:
@@ -123,12 +140,15 @@ class Quote(NamedTuple):
     def whole(self) -> bool:
         return _opens(self.source.text, self.start) and _closes(self.source.text, self.end)
 
+    def contains(self, other: Quote) -> bool:
+        return self.source == other.source and self.start <= other.start and other.end <= self.end
+
     def __str__(self) -> str:
         """Print the source's words, with an ellipsis wherever the quotation cuts a sentence."""
         text = self.source.text
         words = " ".join(re.sub(r"(?m)^#+\s*", "", text[self.start : self.end]).split())
-        before = "" if _opens(text, self.start) else "… "
-        after = "" if _closes(text, self.end) else " …"
+        before = "" if _opens(text, self.start) and not self.cut[0] else "… "
+        after = "" if _closes(text, self.end) and not self.cut[1] else " …"
         return f'{self.cite}: "{before}{words}{after}"'
 
 
@@ -141,11 +161,33 @@ class Attribution(NamedTuple):
     commentary: bool
 
 
+class Passage(NamedTuple):
+    """One paragraph that a Scout can select."""
+
+    start: int
+    end: int
+    path: tuple[str, ...]  # its place in the source's outline
+    ending: str  # its last mark, which shows whether its sentence runs on into a list
+
+
+class Block(NamedTuple):
+    """Quotations to keep together: one paragraph, or a list's lead-in with the items chosen from it."""
+
+    quotes: list[Quote]
+    omitted: int = 0  # items of that list that were not chosen
+
+    def __str__(self) -> str:
+        lines = [with_provenance(str(quote), quote) for quote in self.quotes]
+        return "\n".join(lines + [f"List items not quoted: {self.omitted}"] * bool(self.omitted))
+
+
 class Packet(NamedTuple):
     text: str
-    quotes: list[Quote]
+    quotes: list[Quote]  # only what the Scout itself chose
     rejected: list[dict[str, str]]
     missing: list[str]
+    blocks: list[Block]  # the quotes as the Drafter should see them, with any lead-ins added
+    abstained: bool = False  # the Scout answered that nothing here is relevant
 
 
 # --- Which source is this? -----------------------------------------------------------
@@ -157,6 +199,7 @@ def parse_excerpts(raw: str, root: Path | None = None) -> list[Excerpt]:
     `root` is the folder that the paths in the labels start from. With it, an excerpt
     that opens mid-section can be placed in its section's outline.
     """
+    raw = TAG_RE.sub(r"\1", raw)  # the addresses are not part of the source
     labels = list(LABEL_RE.finditer(raw))
     excerpts = []
     for n, label in enumerate(labels):
@@ -244,15 +287,22 @@ def _text_above(excerpt: Excerpt, file: Path, line: int) -> str | None:
     return above[first.start() :] if _number(first[1]) == excerpt.section else None
 
 
-def label_excerpts(raw: str, excerpts: list[Excerpt]) -> str:
-    """Put each excerpt's ID and citation on its label for the Scout to copy."""
-    queue = iter(excerpts)
+def label_excerpts(raw: str, excerpts: list[Excerpt], numbered: bool = False) -> str:
+    """Put each excerpt's ID and citation on its label and, if `numbered`, an address on each passage."""
+    parts, pos = [], 0
+    for label, source in zip(LABEL_RE.finditer(raw), excerpts):
+        parts += [raw[pos : label.start()], f"=== {source.id}: {source.name} | ", raw[label.start("path") : label.end()]]
+        pos = label.end()
+        text_at = raw.find(source.text, pos)
+        for n, passage in enumerate(passages(source) if numbered else [], start=1):
+            parts += [raw[pos : text_at + passage.start], f"[{source.id}.{n}] "]
+            pos = text_at + passage.start
+    return "".join([*parts, raw[pos:]])
 
-    def label(m: re.Match[str]) -> str:
-        source = next(queue)
-        return f"=== {source.id}: {source.name} | {m[0][m.start('path') - m.start() :]}"
 
-    return LABEL_RE.sub(label, raw)
+def strip_labels(shown: str) -> str:
+    """Undo label_excerpts, which gives back the text as it was retrieved."""
+    return LABEL_ID_RE.sub("=== ", TAG_RE.sub(r"\1", shown))
 
 
 def _agrees(cite: Citation, source: Excerpt, commentary: bool = False) -> bool:
@@ -264,6 +314,163 @@ def _agrees(cite: Citation, source: Excerpt, commentary: bool = False) -> bool:
         return cite.is_part or (commentary and (not rules or cite.section in rules))
     held = Citation(source.kind, source.title, source.section, (), source.name, 0, 0, False)
     return source.kind in legal_lint.OUTLINE and cite._replace(pins=()).covers(held)
+
+
+# --- Which passages did the Scout select? --------------------------------------------
+
+
+@lru_cache(maxsize=256)
+def passages(source: Excerpt) -> list[Passage]:
+    """Split an excerpt into its paragraphs. Headings and captions state no rule, so none gets an address."""
+    text = source.text if source.kind else ""  # words from an unidentified source cannot be cited
+    outlined = source.kind in legal_lint.OUTLINE
+    if outlined:
+        marks = deque(_outline(source))
+    else:
+        paths = legal_lint.paragraph_paths(COMMENT_MARKER_RE.sub(r"(\1)", text), "CFR")
+        marks = deque((start, pins) for start, _, pins in paths)
+    path: tuple[str, ...] = () if source.above is not None else ("?",)
+    breaks = [m.start() for m in re.finditer("\n", text) if not _wraps(text, m.start())]
+    found = []
+    for start, stop in zip([0, *(at + 1 for at in breaks)], [*breaks, len(text)]):
+        words = text[start:stop].strip()
+        indent = text[start:stop].find(words)
+        start += indent
+        end = start + len(words)
+        if not re.search("[A-Za-z]", words) or FILE_NOTE_RE.match(words) or _is_heading(Quote(source, (), start, end)):
+            continue
+        while marks and marks[0][0] < OPENING_RE.match(text, start).end():
+            path = marks.popleft()[1]
+        bullets = ("•",) * (1 + indent // 2) if not outlined and BULLET_RE.match(words) else ()
+        found.append(Passage(start, end, path + bullets, words.rstrip(" *_”\"’')")[-1:]))
+    return found
+
+
+def _lead_in(items: list[Passage], i: int) -> int | None:
+    """Find the paragraph whose sentence this one continues, as "A keeper must:" does for "(1) Count the goods"."""
+    path = items[i].path
+    if i and items[i - 1].path == path and items[i - 1].ending in ":—":
+        return i - 1
+    parent = next((j for j in range(i - 1, -1, -1) if len(items[j].path) < len(path)), None)
+    if parent is None or items[parent].path != path[: len(items[parent].path)] or items[parent].ending in ".?!":
+        return None
+    return parent
+
+
+def _quote(source: Excerpt, first: Passage, last: Passage) -> Quote:
+    """Copy whole paragraphs, from the first through the last."""
+    pins = first.path if source.kind in legal_lint.OUTLINE and "?" not in first.path else ()
+    # A manual is retrieved in pieces that can break off inside a sentence.
+    loose, text = source.kind == "document", source.text
+    stops_short = last.end == len(text) and (last.ending.isalnum() or last.ending == ",")
+    cut = (loose and not first.start and text[:1].islower(), loose and stops_short)
+    return Quote(source, pins, first.start, last.end, cut)
+
+
+def _blocks(source: Excerpt, chosen: set[int]) -> list[Block]:
+    """Group the chosen paragraphs by list, adding the words that each one needs to make sense.
+
+    A list item gets its lead-in. A lead-in chosen without any items, such as "A keeper
+    must:", gets the rest of its sentence, unless that is long.
+    """
+    items = passages(source)
+    chains = []  # each paragraph with its lead-ins, outermost first
+    for i in range(len(items)):
+        above = _lead_in(items, i)
+        chains.append([i] if above is None else [*chains[above], i])
+
+    def size(group: list[int]) -> int:
+        return sum(items[j].end - items[j].start for j in group)
+
+    wanted = set(chosen)
+    for i in chosen:
+        under = [k for k, chain in enumerate(chains) if i in chain[:-1]]
+        words = source.text[OPENING_RE.match(source.text, items[i].start).end() : items[i].end]
+        if chosen.isdisjoint(under) and not SENTENCE_BREAK_RE.search(words) and size(under) <= LIST_BLOCK_CHARS:
+            wanted.update(under)
+    shown = {j for i in wanted for j in chains[i]}
+    groups: list[list[int]] = []
+    for i in sorted(wanted):
+        group = groups[-1] if groups else []
+        if not group or group[0] != chains[i][0] or size(group) > LIST_BLOCK_CHARS:
+            group = []
+            groups.append(group)
+        group += [j for j in chains[i] if j not in group]
+    blocks = []
+    for group in groups:
+        group.sort()
+        firsts = [j for j in group if j - 1 not in group]
+        lasts = [j for j in group if j + 1 not in group]
+        omitted = sum(chain[0] == group[0] and i not in shown for i, chain in enumerate(chains))
+        blocks.append(Block([_quote(source, items[a], items[b]) for a, b in zip(firsts, lasts)], omitted))
+    return blocks
+
+
+def _resolve(address: Any, sources: dict[str, Excerpt]) -> tuple[str, range, str]:
+    """Turn "S3.12-14" into an excerpt and paragraph positions, or say why it names none."""
+    m = ADDRESS_RE.fullmatch(address.strip()) if isinstance(address, str) else None
+    if not m:
+        return "", range(0), "not the address of a passage"
+    source_id = m["source"].upper()
+    if m["other"] and m["other"].upper() != source_id:
+        return "", range(0), "a range cannot run from one excerpt into another"
+    if source_id not in sources:
+        return "", range(0), f"no excerpt {source_id} was supplied"
+    count, first, last = len(passages(sources[source_id])), int(m["first"]), int(m["last"] or m["first"])
+    if first > last:
+        return "", range(0), "the range runs backwards"
+    if first < 1 or last > count:
+        return "", range(0), f"{source_id} has {count} numbered passages"
+    return source_id, range(first - 1, last), ""
+
+
+def _selection(output: str) -> dict[str, Any] | None:
+    """Read the JSON object that ends a Scout's output. A draft in its reasoning or cut-off JSON is no answer."""
+    text = output.rstrip("` \n")  # a code fence may close it
+    for brace in re.finditer(r"\{", text):
+        try:
+            answer = json.loads(text[brace.start() :])
+        except ValueError:
+            continue
+        return answer if isinstance(answer.get("passages"), list) else None
+    return None
+
+
+def select_packet(excerpts: str | list[Excerpt], output: str) -> Packet:
+    """Copy the passages a Scout selected by address from its own excerpts. Nothing else it wrote is kept.
+
+    An address that names nothing is refused whole, never trimmed to fit, and the others still count.
+    """
+    sources = parse_excerpts(excerpts) if isinstance(excerpts, str) else excerpts
+    by_id = {source.id: source for source in sources}
+    answer = _selection(output)
+    if answer is None:  # a failed answer, which is not the same as choosing nothing
+        failed = [{"text": output[:200], "reason": "the output does not end in a complete JSON selection"}] if sources else []
+        return Packet("", [], failed, [], [])
+    chosen: dict[str, set[int]] = {}
+    rejected, missing = [], []
+    for address in answer["passages"]:
+        source_id, positions, why = _resolve(address, by_id)
+        if why:
+            rejected.append({"text": str(address)[:200], "reason": why})
+        else:
+            chosen.setdefault(source_id, set()).update(positions)
+    absent = answer.get("missing")
+    for item in absent if isinstance(absent, list) else []:
+        cites = [str(cite) for cite in find_citations(str(item))]
+        missing += [cite for cite in cites if not any(supplies(cite, source) for source in sources)]
+        if not cites:
+            rejected.append({"text": str(item)[:200], "reason": "reported missing without a citation"})
+
+    quotes = [
+        _quote(by_id[source_id], passage, passage)
+        for source_id, positions in chosen.items()
+        for passage in [passages(by_id[source_id])[i] for i in sorted(positions)]
+    ]
+    # Two excerpts can hold the same paragraph. Print it once.
+    blocks = {str(b): b for source_id, positions in chosen.items() for b in _blocks(by_id[source_id], positions)}
+    text, missing = "\n\n".join(map(str, quotes)), list(dict.fromkeys(missing))
+    return Packet(text, quotes, rejected, missing, list(blocks.values()), abstained=not answer["passages"])
 
 
 # --- Is this quotation in it? --------------------------------------------------------
@@ -543,7 +750,7 @@ def _continues(first: Quote, second: Quote) -> bool:
 
 
 def ground_packet(excerpts: str | list[Excerpt], output: str) -> Packet:
-    """Keep the quotations in a Scout's output that its own excerpts confirm, and nothing else."""
+    """Keep the typed quotations in a Scout's output that its own excerpts confirm, and nothing else."""
     sources = parse_excerpts(excerpts) if isinstance(excerpts, str) else excerpts
     quotes: list[Quote] = []
     rejected: list[dict[str, str]] = []
@@ -595,7 +802,8 @@ def ground_packet(excerpts: str | list[Excerpt], output: str) -> Packet:
                 quotes[-1] = quotes[-1]._replace(end=quote.end)  # a list item straight after its lead-in
             elif quote not in quotes:
                 quotes.append(quote)
-    return Packet("\n\n".join(map(str, quotes)), quotes, rejected, list(dict.fromkeys(missing)))
+    blocks = [Block([quote]) for quote in quotes]
+    return Packet("\n\n".join(map(str, quotes)), quotes, rejected, list(dict.fromkeys(missing)), blocks)
 
 
 def confirm_passage(sources: list[Excerpt], cite: str, words: str) -> Quote | None:
