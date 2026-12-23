@@ -229,6 +229,10 @@ class SelectionTest(unittest.TestCase):
             "S1.7-9": "S1 has 8 numbered passages",  # not trimmed to 7-8
             "S1.3-1": "the range runs backwards",
             "S1.8-S2.1": "a range cannot run from one excerpt into another",
+            "S1.2-2.3": "a range cannot run from one excerpt into another",
+            "S1.7-1.9": "S1 has 8 numbered passages",
+            "S1.4-1.3": "the range runs backwards",
+            "S1.4-1.5.6": "not the address of a passage",
             "S1": "not the address of a passage",
             "7 CFR § 777.5(b)": "not the address of a passage",
             f'S1.1: "{INVENTED}"': "not the address of a passage",
@@ -239,7 +243,7 @@ class SelectionTest(unittest.TestCase):
         track = evidence.partition("### Scout 2")[2].partition("\n### ")[0]
         self.assertEqual(track.splitlines()[1:], [f'7 CFR § 777.5(a): "(a) *Duty.* {NOTICE}"'])
 
-        for spelling in ("[S1.4-6]", "s1.4 – 6", "S1.4-S1.6", "[S1.4]—[S1.6]"):
+        for spelling in ("[S1.4-6]", "s1.4 – 6", "S1.4-S1.6", "[S1.4]—[S1.6]", "S1.4-1.6"):
             with self.subTest(spelling=spelling):
                 evidence, calls, _, _ = self.ask({2: json.dumps({"passages": [spelling]})})
                 self.assertEqual((calls[1]["verified"], calls[1]["rejected"]), (3, []))

@@ -1107,6 +1107,43 @@ The test-driven method missed the predeclared quality criterion on the additiona
 questions. Keep ordinary review as the comparison baseline. This was a single
 development run; validation, sealed questions and official gates were untouched.
 
+### Same-source passage ranges: seven affected questions
+
+The parser now accepts a repeated source number on a range endpoint without a
+second source prefix. It still rejects ranges crossing sources, going backwards
+or extending beyond the supplied paragraphs. With model calls disabled, the old
+parser reproduced all 30 saved evidence packets exactly. On the same 120 Scout
+outputs the change recovered all 22 previously rejected addresses, adding 90
+verified passages across seven packets. The other 23 packets were unchanged.
+
+Only the seven changed packets received new PaidFish Max drafts, ordinary reviews
+and any required citation repairs. Separate Sol High sessions graded the saved and
+new answers in matched subsets. The primary scores for the archived answers matched
+the earlier grading. Two scores improved and five tied. All seven new answers passed
+citation lint. Separate review still identified four additional errors in two new
+answers, versus six findings on regrading the saved seven and four in their original
+assessment. These findings are outside the numeric scores.
+
+| Original bank criteria | Before | After |
+| --- | ---: | ---: |
+| Seven affected cases, mean | 82.86 | 100.00 |
+| 30-case mean | 89.17 | 93.17 |
+| Additional 20, mean | 86.75 | 92.75 |
+| 30-case weakest two mean | 22.5 | 45 |
+| Above 90 / 30 | 22 | 24 |
+| Critical misses / 30 | 4 | 3 |
+
+The updated totals substitute the seven new answers into the original ordinary
+review run. Fresh generation cost an estimated $0.17 excluding grading. The
+evidence changes are reproducible; a single regeneration cannot separate their
+effect on scores from model variability. No fresh test-driven arm or official gate.
+
+A separate offline review found that checking one correct sentence can miss a
+contradiction introduced elsewhere during a rewrite. A five-word negation check
+flagged the known reversal and 12 other reviews among 60. A manually scoped edit
+preserved the unrelated condition in a simulation. Automated scope selection and
+live legal accuracy remain untested. Neither safeguard was put into production.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.

@@ -74,7 +74,7 @@ COVERAGE_RE = re.compile(rf"^({SOURCE_NOT_FOUND}|{NOT_QUOTED}): (.+?) — (.+)$"
 LABEL_ID_RE = re.compile(r"^=== S\d+: [^|\n]+ \| (?=[^|\n]+\.md[: ])", re.MULTILINE)
 TAG_RE = re.compile(r"^([^\S\n]*)\[S\d+\.\d+\] ", re.MULTILINE)
 ADDRESS_RE = re.compile(
-    r"\[?(?P<source>S\d+)\.(?P<first>\d+)\]?(?:\s*[-–—]\s*\[?(?:(?P<other>S\d+)\.)?(?P<last>\d+)\]?)?", re.IGNORECASE
+    r"\[?(?P<source>S\d+)\.(?P<first>\d+)\]?(?:\s*[-–—]\s*\[?(?:S?(?P<other>\d+)\.)?(?P<last>\d+)\]?)?", re.IGNORECASE
 )
 FILE_NOTE_RE = re.compile(r"<!--|> Source:")  # where a file came from, not what it says
 COMMENT_MARKER_RE = re.compile(r"^(\d{1,2}|[ivxl]+|[A-Z])\. ", re.MULTILINE)  # official comments: 1. i. A.
@@ -407,12 +407,12 @@ def _blocks(source: Excerpt, chosen: set[int]) -> list[Block]:
 
 
 def _resolve(address: Any, sources: dict[str, Excerpt]) -> tuple[str, range, str]:
-    """Turn "S3.12-14" into an excerpt and paragraph positions, or say why it names none."""
+    """Resolve S3.12-14, S3.12-S3.14 or S3.12-3.14 within a single excerpt."""
     m = ADDRESS_RE.fullmatch(address.strip()) if isinstance(address, str) else None
     if not m:
         return "", range(0), "not the address of a passage"
     source_id = m["source"].upper()
-    if m["other"] and m["other"].upper() != source_id:
+    if m["other"] and m["other"] != source_id[1:]:
         return "", range(0), "a range cannot run from one excerpt into another"
     if source_id not in sources:
         return "", range(0), f"no excerpt {source_id} was supplied"
