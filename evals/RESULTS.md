@@ -1165,6 +1165,38 @@ editor's memo had one additional error finding; direct patches had none.
 The five PaidFish calls cost approximately $0.05 excluding grading. One selected
 case cannot establish a quality advantage. Ordinary review remains the default.
 
+### Supervising lawyer review: regrading 30 saved development memos
+
+We applied the [North Star](../NORTH_STAR.md) to the same 30 PaidFish Max
+ordinary-review answers, including the seven updated after the passage fix.
+Six Sol High sessions defined 368 requirements before seeing the memos. Six
+fresh Sol High sessions assessed the memos against those frozen requirements.
+We verified all 12 sessions and independently recomputed the totals using the
+90 original category weights. No answers were regenerated.
+
+| Development cases | Previous mean | New mean | Memos with a material risk flag |
+| --- | ---: | ---: | ---: |
+| 20 additional | 92.75 | 91.20 | 14/20 |
+| 10 familiar | 94.00 | 95.33 | 6/10 |
+| All 30 | 93.17 | 92.58 | 20/30 |
+
+Of 368 requirements, 311 received full credit, 36 partial credit and 21 no
+credit. The grader identified no unresolved evidence gaps at the item level.
+It separately noted uncertainty in 17 memos. The two scores previously at 45
+became 82.50 and 80.33. The differences reflect changes in the assessment
+and available reference material. They do not measure a change in the answers.
+
+Of 21 memos scoring at least 90, 11 had a material risk flag. Across all
+30, the grader flagged hidden omissions in 15 memos, confidently wrong advice
+in six, a nonexistent citation in one and other errors in nine. These groups
+overlap. The nonexistent citation was explicitly marked unverified. Flags
+are model judgments for supervisory review, not confirmed incident counts.
+
+The initial rubric still combines some separable requirements. Checking a
+citation against a memo establishes that the citation appears there; deciding
+whether it resolves a gap requires legal judgment. This is an exploratory
+development assessment. Official gates and held-out sets remain unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
