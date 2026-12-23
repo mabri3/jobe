@@ -1039,6 +1039,37 @@ Different output lengths and effort, a single familiar screen and imperfect chec
 compliance limit attribution. This tested review of saved drafts only. No production
 change, champion replacement or official gate evaluation.
 
+### PaidFish generation and targeted review, graded by Sol High
+
+PaidFish Max selected passages from the same 31 frozen retrieval inputs and drafted
+all ten answers. Two separate OpenAI Sol High sessions graded 66 issues and assessed
+additional errors per set. Earlier experiments used Sol Max. The two quick answers
+bypassed review and scored 20 and 100 in both sets. Both methods used the same
+eight research drafts and the same citation repair procedure.
+
+| Measure | Ordinary review | Independent tests and targeted corrections |
+| --- | ---: | ---: |
+| All ten mean | 84.3 | 86.3 |
+| Research mean (8) | 90.38 | 92.88 |
+| Weakest two research mean | 74 | 76.5 |
+| Research answers above 90 | 5 | 6 |
+| Research critical misses | 1 | 0 |
+| All ten critical misses | 2 | 1 |
+| Additional error findings (answers affected) | 4 (3) | 9 (6) |
+| Review calls including preparation and repairs | 13 | 22 |
+| Estimated generation cost including shared stages | $0.55 | $0.68 |
+
+Four research scores gained five points each and four tied. The test method gained
+four issue credits and lost none. Additional findings increased, so the method did
+not meet the experiment's quality criterion. Only two of eight structured reviews
+passed all format and text checks. Of 252 address entries, eight were rejected.
+No selected evidence was lost during packing. All 76 successful calls were verified,
+including one automatic connection retry. Shared generation took 12m 05s. Summed
+review request time rose from 1,237 to 2,146 seconds; concurrent requests overlap.
+Estimates use successful author-call receipts, exclude grading, and include the
+same shared $0.40 in each alternative. Single paired run on familiar questions;
+planning and retrieval were held fixed. No official gate or production change.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
