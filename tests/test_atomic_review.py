@@ -30,7 +30,7 @@ class AtomicPool(ScriptedPool):
             answer = dict(status="resolved", answer=text, sources=["E1"])
         elif system.startswith(ar.ACTION):
             key, = [k for k, line in data["lines"].items() if line == "Call the owner."]
-            answer = dict(findings=[dict(kind="error", problem="Use written notice.", line=key, sources=["E1"])])
+            answer = dict(findings=[dict(kind="error", quote="Call the owner.", problem="Use written notice.", line=key, sources=["E1"])])
         elif system.startswith(ar.COVER):
             answer = dict(findings=[])
         elif system.startswith(ar.EDIT):
@@ -91,6 +91,36 @@ class TestAtomic(unittest.TestCase):
         self.assertEqual(first["status"], "resolved")
         self.assertEqual(second["status"], "open")
         self.assertEqual(list(r.trace["failures"]), ["issue2"])
+
+    def test_coverage_never_sees_hypothesis_and_rejects_wrong_quote(self):
+        def ask(stage, system, user):
+            data = json.loads(user)
+            self.assertNotIn("Invented answer", user)
+            if stage.startswith("coverage"):
+                self.assertEqual(data["question"], "What is required?")
+                return json.dumps(dict(findings=[dict(kind="error", quote="Invented answer",
+                    line="P1", sources=["E1"], problem="Incorrect claim")])), {}
+            return '{"findings":[]}', {}
+        r = ar.Research("Q", 'Rule: "A"', ask)
+        r.trace.update(answers=[dict(question="What is required?", answer="Invented answer",
+                                     sources=["E1"])], requests=[])
+        self.assertEqual(r.diagnose("Actual advice."), [])
+        self.assertIn("coverage1", r.trace["failures"])
+
+    def test_fragment_omission_cannot_authorize_a_patch(self):
+        memo = "Actual advice.\n" + "A" * 3500 + "\n" + "B" * 3500
+        def ask(stage, system, user):
+            self.assertTrue(stage.startswith("action"))
+            if stage == "action1":
+                return json.dumps(dict(findings=[dict(kind="omission", line="P1", sources=["E1"],
+                                                    problem="Check the qualification.")])), {}
+            return '{"findings":[]}', {}
+        r = ar.Research("Q", 'Rule: "A"', ask)
+        r.trace.update(answers=[], requests=[], lookups={})
+        r.diagnose(memo)
+        self.assertTrue(r.trace["findings"][0]["partial"])
+        self.assertEqual(ar.correct(r, memo, lambda _: True), memo)
+        self.assertEqual(r.trace["edits"], [])
 
     def test_no_dispatch_on_oversize(self):
         r = ar.Research("x"*ar.MAX_INPUT, "", lambda *_: self.fail("oversize request"))

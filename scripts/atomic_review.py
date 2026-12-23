@@ -184,10 +184,10 @@ class Research:
         reports = []
         jobs = []
         for i, answer in enumerate(self.trace["answers"], 1):
-            query = answer["question"] + " " + answer["answer"]
+            query = answer["question"]
             excerpts = take(lines, ranked(query, lines), 3400)
             jobs.append((f"coverage{i}", COVER, excerpts,
-                         self.focus(query, answer["sources"], 4400), dict(hypothesis=answer)))
+                         self.focus(query, answer["sources"], 4400), dict(question=query)))
         chunks = list(windows(lines, 4400))
         if len(chunks) > 8:
             self.trace["failures"]["actions"] = "action review window limit exceeded"
@@ -205,8 +205,12 @@ class Research:
                                     and valid_ids(x.get("sources"), sources)
                                     and x.get("kind") in ("error", "omission", "unresolved")
                                     and (x["sources"] or x["kind"] == "unresolved"), "invalid finding")
+                    if x["kind"] == "error":
+                        patches.require(phrase(x.get("quote"), 500) and len(x["quote"].strip()) >= 8
+                                        and x["quote"] in chunk[x["line"]], "no matching memo quotation")
                 return [dict(stage=name, line=x["line"], kind=x["kind"],
-                             problem=x["problem"], sources=x["sources"]) for x in items]
+                             problem=x["problem"], sources=x["sources"], quote=x.get("quote", ""),
+                             partial=len(chunk) != len(lines)) for x in items]
 
             reports.extend(self.attempt(name, check, []))
         self.trace["findings"] = reports
@@ -221,9 +225,9 @@ SOLVE = (
     'Return {"status":"resolved" or "open","answer":"under 100 words","sources":["E1"]}.'
 )
 COVER = (
-    "Check only this one hypothesis against primary evidence and the relevant draft lines. "
-    "The hypothesis is untrusted. Identify material errors or likely omissions with a concrete consequence. "
-    "Other lines may cover a missing issue; identify the precise point to check. "
+    "Assess only what the memo lines actually say about this one question, using the evidence. "
+    "The question is not a legal claim. Do not critique it or the sources. Never infer a missing "
+    "qualification from silence in a fragment. If coverage is unclear, return no finding. "
 )
 ACTION = (
     "As implementation counsel inspect every actionable instruction in this fragment. Would following it "
@@ -235,7 +239,8 @@ FINDINGS = (
     'Return {"findings":[]} if none, otherwise at most three objects in findings, each with '
     'line (exact P identifier, nearest relevant line for omission), kind ("error", "omission", or '
     '"unresolved"), problem (precise issue, legal basis and consequence, under 80 words), sources '
-    '(list of relevant E IDs). Without evidence use unresolved. Do not rewrite.'
+    '(list of relevant E IDs). For error also include quote, an exact contiguous 8-500 character '
+    'substring of that memo line containing the incorrect claim. Without evidence use unresolved. Do not rewrite.'
 )
 
 
@@ -316,6 +321,8 @@ def correct(research, draft, lint):
     scope, edits, evidence = {}, [], {}
     by_line = {}
     for row in trace["findings"]:
+        if row["kind"] == "omission" and row["partial"]:
+            continue
         if row["kind"] != "unresolved" and not memo[row["line"]].startswith("#"):
             by_line.setdefault(row["line"], []).append(row)
     trace["edits"] = edits
@@ -402,7 +409,8 @@ def finish(research, draft, lint):
             notes.append("Missing authority: " + request["citation"] + " [UNVERIFIED — COUNSEL CHECK]. "
                          + request["question"])
     for x in trace["findings"]:
-        if x["line"] not in changed or x["kind"] == "unresolved":
+        if (x["line"] not in changed or x["kind"] == "unresolved"
+                or (x["kind"] == "omission" and x["partial"])):
             notes.append("Possible issue for counsel to verify: " + x["problem"])
     if notes:
         answer += "\n## Open review questions\n\n" + "\n".join(

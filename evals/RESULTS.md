@@ -1197,6 +1197,46 @@ citation against a memo establishes that the citation appears there; deciding
 whether it resolves a gap requires legal judgment. This is an exploratory
 development assessment. Official gates and held-out sets remain unchanged.
 
+### Does independent issue review add useful findings?
+
+PaidFish Max split the 30 development assignments into 219 questions, answered
+each independently and checked each against selected lines of the corresponding
+saved ordinary-review memo. A separate reviewer inspected every memo line across
+93 contiguous fragments. Both paths had the same supplemental research available.
+Sol High adjudicated 223 proposed findings against complete memos and reference
+sources in 28 sessions. Two memos had no candidates. The original answers stayed
+unchanged.
+
+| Questions | Review reports retained | Prior risks matched | Additional material findings | False alarms | Estimated PaidFish cost |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 20 additional | Both | 12 | 6 | 137 | $1.68 |
+| 20 additional | Action only | 12 | 6 | 49 | $1.00 |
+| 10 familiar | Both | 4 | 4 | 55 | $1.00 |
+| 10 familiar | Action only | 4 | 4 | 22 | $0.65 |
+| All 30 | Both | 16 | 10 | 192 | $2.68 |
+| All 30 | First four issue checks plus actions | 16 | 10 | 146 | $2.28 |
+| All 30 | Action only | 16 | 10 | 71 | $1.65 |
+
+These are subsets of one run. Costs retain planning and research, omit any
+excluded issue-answer and coverage calls, and exclude grading. All 121 findings
+from issue checks were judged false alarms. Of 102 action findings, 17 matched
+16 distinct reference risks, 10 were new, 71 were false, three duplicates and
+one uncertain. The action reviewer found four of six confident errors and three
+of 21 hidden omissions. It missed the one flagged nonexistent citation. On the
+additional 20, it found three of three confident errors and two of 13 hidden
+omissions. The trial missed the discovery criteria. These are grader judgments.
+
+All 591 PaidFish requests verified. One action response failed evidence validation.
+Median input was 8,910 characters, maximum 10,978. Of 86 supplemental requests,
+22 yielded at least one different text block, 12 repeated available blocks, 50
+lacked a matching indexed section and two had unresolved paragraph references.
+
+Issue checks saw about 31% of the memo on average. Some criticized the supplied
+hypothesis or overlooked qualifications elsewhere. A subsequent change removes
+the hypothesis, requires an exact memo quotation for error claims and blocks
+automatic edits for omissions inferred from partial views. This revision has
+offline tests only. The trial does not measure the effect of decomposition on
+fresh drafting. Ordinary review remains the default.
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
