@@ -1070,6 +1070,43 @@ Estimates use successful author-call receipts, exclude grading, and include the
 same shared $0.40 in each alternative. Single paired run on familiar questions;
 planning and retrieval were held fixed. No official gate or production change.
 
+### PaidFish Max: paired full research on 30 development questions
+
+All 30 questions went through planning, section selection, four Scouts and drafting.
+The two methods shared those drafts and evidence. Ordinary review used one reviewer.
+Test-driven review generated checks from the question and evidence without the draft,
+then requested check verdicts and a corrected memo. Both methods used the same
+citation checks and conditional repair. Ten separate Sol High grading sessions
+evaluated matched batches. The common scores use the original bank criteria.
+
+| Cases | Ordinary mean | Test-driven mean | Improved / tied / declined | Critical misses, ordinary / tests | Additional error findings, ordinary / tests |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20 additional | 86.75 | 84.75 | 1 / 18 / 1 | 4 / 5 | 14 / 18 |
+| 10 familiar | 94.0 | 96.0 | 2 / 7 / 1 | 0 / 0 | 5 / 7 |
+| All 30 | 89.17 | 88.50 | 3 / 25 / 2 | 4 / 5 | 19 / 25 |
+
+On the additional 20, both methods scored above 90 on 15. The weakest two averaged
+22.5 with ordinary review and 20 with tests. One 20-point gain and one 60-point
+loss explain the mean difference. The latter introduced a critical reversal during
+revision. The six quick cases had identical paired scores, including one shared zero.
+On the familiar ten only, historical 80/20 scoring gave 91.7 and 93.8 respectively.
+
+All 339 generation sessions verified, including one automatic retry. Of 751 address
+entries, 22 across seven questions were rejected. All 22 repeated the source number
+at the end of a range and resolved offline when it was omitted. One such rejection
+excluded the governing text from the shared evidence on the lowest-scoring case.
+No corrected results were substituted. Only 10 of 30 structured reviews passed
+all format and text checks. All 30 returned usable memos.
+
+Estimated PaidFish costs from successful author receipts were $2.04 for shared
+generation, $0.55 for ordinary review and $1.08 for test-driven review, including
+repairs ($3.67 combined, excluding grading). Generation took 84m 35s. Four slots
+increased to eight mid-run; two grading sessions could overlap generation.
+
+The test-driven method missed the predeclared quality criterion on the additional
+questions. Keep ordinary review as the comparison baseline. This was a single
+development run; validation, sealed questions and official gates were untouched.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
