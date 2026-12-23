@@ -948,6 +948,34 @@ This comparison includes changed evidence handling, drafting instructions and ci
 checks. It measures one run per model on familiar questions at different reasoning settings.
 The additional findings are reviewer judgments outside the score. No official gate was run.
 
+### Sonnet 5.6: reasoning effort and standalone answers
+
+The Medium run used the same fixed pipeline inputs as the preceding Max run. The standalone
+Max run received the same ten questions in separate sessions with a neutral instruction to
+answer directly. No excerpts, RegTest prompts, tools, review or repair were supplied.
+Separate Sol Max sessions graded the answers against the same 66 issues and reviewed them
+for additional errors. Generation times exclude grading and use four concurrent slots.
+
+| Measure | Pipeline Medium | Pipeline Max | Standalone Max |
+| --- | ---: | ---: | ---: |
+| Mean / 100 | 91.5 | 96.5 | 95.0 |
+| Weakest two mean | 70 | 92.5 | 87.5 |
+| Minimum | 56 | 90 | 85 |
+| Above 90 | 7 | 9 | 7 |
+| Critical misses | 2 | 0 | 1 |
+| Original component | 92.5 | 100 | 100 |
+| Supplementary component | 87.5 | 82.5 | 75 |
+| Additional error findings (answers affected) | 8 (6) | 11 (7) | 3 (3) |
+| Generation time | 5m 32s | 34m 21s | 4m 04s |
+
+Pipeline Max gained on three questions against Medium, tied six and lost one.
+One question contributed 39 of the 50 net points. Against standalone Max, pipeline Max
+gained on four, tied four and lost two. The eight research answers averaged 96.875
+with pipeline Max versus 93.75 standalone. Standalone research answers were much
+shorter (396 versus 1,916 words on average). Additional findings are raw reviewer
+counts outside the rubric. These single runs on familiar questions do not isolate
+the effect of individual pipeline stages or establish a general accuracy advantage.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
