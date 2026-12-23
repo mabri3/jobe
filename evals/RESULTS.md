@@ -1004,6 +1004,41 @@ Sonnet High missed the same critical issue as Medium on their lowest-scoring ans
 The weighted mean reflects issue weights, so credit on more issues need not yield a
 higher score. Single observations on familiar questions; no official gate was run.
 
+### Review experiment: deterministic warnings and model-written tests
+
+Each reviewer started from the same eight Sonnet Medium drafts and evidence packets.
+Two unchanged quick answers scored 100 in all eight separate Sol Max assessments.
+The table excludes those controls except in the ten-answer mean. Each treatment
+ran once. The two preparation methods saw the question and evidence before seeing
+any draft. All methods used the same citation check and conditional repair.
+
+| Reviewer and method | Mean (10) | Mean (8) | Weakest two | Critical misses | Additional error findings | Reviews meeting format and text checks / 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sonnet Medium, ordinary | 90.0 | 87.50 | 65 | 2 | 7 | 8 |
+| Sonnet Medium, audit notes | 89.9 | 87.38 | 67.5 | 1 | 5 | 8 |
+| Sonnet Medium, deterministic warnings | 92.0 | 90.00 | 70 | 1 | 9 | 7 |
+| Sonnet Medium, model-written tests | 94.4 | 93.00 | 84.5 | 1 | 8 | 4 |
+| PaidFish Max, ordinary | 88.6 | 85.75 | 61 | 2 | 9 | 8 |
+| PaidFish Max, audit notes | 84.9 | 81.13 | 53 | 3 | 8 | 8 |
+| PaidFish Max, deterministic warnings | 88.4 | 85.50 | 62.5 | 1 | 8 | 6 |
+| PaidFish Max, model-written tests | 94.5 | 93.13 | 80 | 1 | 9 | 2 |
+
+All 64 reviews delivered memos. One automatic connection retry was verified. Ordinary
+review and audit notes had no structured verdict requirement. The structured arms
+retained usable memos even when individual verdicts failed validation. Of 56
+deterministic warnings per reviewer, Sonnet dismissed 28 and PaidFish dismissed 30.
+Dismissals are reviewer judgments. Text changes alone cannot establish legal accuracy.
+
+Against ordinary review, model-written tests improved four PaidFish answers, tied
+three and lowered one, introducing a new critical error. Sonnet improved two, tied
+four and lowered two; one gain exceeded its entire net gain. Against audit notes,
+model-written tests improved both means but increased additional error findings.
+Summed request time including repairs rose from 769 to 793 seconds for Sonnet and
+1,342 to 1,876 for PaidFish versus notes. These totals include overlapping requests.
+Different output lengths and effort, a single familiar screen and imperfect check
+compliance limit attribution. This tested review of saved drafts only. No production
+change, champion replacement or official gate evaluation.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
