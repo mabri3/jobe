@@ -1237,6 +1237,13 @@ the hypothesis, requires an exact memo quotation for error claims and blocks
 automatic edits for omissions inferred from partial views. This revision has
 offline tests only. The trial does not measure the effect of decomposition on
 fresh drafting. Ordinary review remains the default.
+A separate two-case drafting pilot used the original experimental prompts.
+Both drafts failed citation checks before final warning labels were added.
+One correction batch returned citations instead of evidence IDs. The other
+left an unsupported citation on an untouched line. Both batches rolled back
+before independent verification. This tested the safeguards; it provides no
+comparative legal accuracy result for atomic drafting.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
