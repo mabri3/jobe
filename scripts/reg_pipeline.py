@@ -2,11 +2,14 @@
 """Direct-to-llama-server parallel FinTech legal pipeline (zero OpenCode, zero pip deps).
 
 Pipeline stages:
-  1. Planner -> primary catalog slugs + 4 tracks; TOC selector -> exact CFR sections
+  1. Planner -> primary catalog slugs, 4 tracks, required authorities; TOC selector -> exact CFR sections
   2. SQLite section expansion + in-process hybrid BM25 / vector retrieval
-  3. 4 Parallel Verbatim Scouts (split 2/2 across Q and M) -> clean verbatim evidence packets
+  3. 4 Parallel Verbatim Scouts (split 2/2 across Q and M); evidence_grounding.py keeps only the
+     quotations that match their source, and lists each required authority still missing
   4. Zero-context Fresh Drafter (single or optional --parallel-draft 2-way split)
-  5. In-process legal_lint.py gate + optional 1-shot citation repair
+  5. In-process legal_lint.py gate + evidence check + optional 1-shot citation repair
+
+A saved run can be replayed without any model: see replay_evidence and check_memo.
 
 Usage:
   python3 scripts/reg_pipeline.py "Your FinTech legal question..."
@@ -16,8 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+import hashlib
 import itertools
 import json
 import re
@@ -27,6 +29,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -34,8 +38,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
-import legal_lint  # noqa: E402
-import search_corpus  # noqa: E402
+import evidence_grounding as grounding
+import legal_lint
+import search_corpus
 
 DEFAULT_MODELS_YAML = ROOT / "evals/models.yaml"
 DEFAULT_PLANNER_MAX_TOKENS = 8192
@@ -44,6 +49,14 @@ DEFAULT_DRAFTER_MAX_TOKENS = 32768
 DEFAULT_PARALLEL_DRAFTER_MAX_TOKENS = 24576
 DEFAULT_SCOUT_MAX_WORDS = 1000
 DEFAULT_DRAFT_MAX_WORDS = 2200
+REQUIRED_TEXT_CHARS = 24000  # per track, for required sections that ranked search missed
+# The Drafter sees these titles, not the planner's own wording, which no source confirms.
+TRACK_TITLES = (
+    "Primary Coverage & Exclusions",
+    "Primary Rules & Interpretations",
+    "Exam Manuals & Supervisory Risk",
+    "Recent Rulemakings & Cross-Regime",
+)
 THINK_RE = re.compile(r"<think>[\s\S]*?</think>\s*", re.IGNORECASE)
 JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
 
@@ -334,10 +347,25 @@ def expand_chunk_text(
     conn = sqlite3.connect(corpus_dir / ".corpus_index.sqlite")
     is_usc = "usc" in hit["path"].lower()
     if is_usc:
-        siblings = conn.execute(
+        rows = conn.execute(
             "SELECT id, start_line, end_line, body FROM chunks WHERE path = ? ORDER BY id",
             (hit["path"],),
         ).fetchall()
+        # A statute file may hold multiple sections. Repeated headings for the same
+        # section (document title and statutory heading) are a single boundary.
+        starts = []
+        for index, row in enumerate(rows):
+            match = legal_lint.SECTION_HEADINGS["U.S.C."].match(row[3])
+            if match:
+                number = match[1].lower().replace("–", "-")
+                if not starts or starts[-1][1] != number:
+                    starts.append((index, number))
+        siblings = rows
+        for i, (start, number) in enumerate(starts):
+            stop = starts[i + 1][0] if i + 1 < len(starts) else len(rows)
+            if rows[start][0] <= hit["id"] <= rows[stop - 1][0]:
+                siblings = rows[start:stop]
+                break
     elif hit["heading"].startswith("§") and "appendix" not in hit["path"].lower():
         # A figure or standalone notice can split a section into multiple
         # headings. Stop at the next section (including reserved ranges).
@@ -366,6 +394,8 @@ def expand_chunk_text(
         txt = f"=== {hit['path']}:{hit['start_line']}-{hit['end_line']} | {hit['heading']} ===\n{hit['body']}"
         return txt, key
     label_heading = hit["path"].rsplit("/", 1)[-1] if is_usc else hit["heading"]
+    if is_usc and (len(starts) > 1 or not re.search(r"_usc_[\da-z–-]+\.md$", label_heading, re.IGNORECASE)) and starts:
+        label_heading = f"§ {number}"
     full_body = "\n\n".join(r[3] for r in siblings)
     if len(full_body) <= max_section_chars:
         s0, e1 = siblings[0][1], siblings[-1][2]
@@ -410,10 +440,12 @@ Plan exactly four retrieval tracks in this order:
 2. Substantive duties, general prohibitions, exceptions, timing, disclosures, delivery and record retention. Target Supplement I or Appendix E commentary with the specific facts, combinations of actions, and edge cases in the question.
 3. Relevant supervisory and examination manuals. Search for the applicable agency, product and module, focusing on testing of the conduct at issue.
 4. Independent regimes triggered by the actual parties, claims, channels or transactions, plus recent rulemakings. Consider statutory overlays, electronic consent, and changes in legal status. Use the catalog to resolve names and slugs.
+List in required_authorities every statute, regulation and manual the answer depends on, with the number of the track that needs it. Give the U.S.C. or C.F.R. citation, or the exact slug if it has none. Include authorities the catalog lacks: the program reports them as missing. Never leave one out, list a related source in its place, or say what it provides.
 Avoid regimes linked only by a shared word or type of institution. Use 3–4 focused queries per track. For doc, use an exact catalog slug or "". Use only buckets "primary", "exam_manuals", or "". Give each Scout a quotation task, never legal conclusions.
 JSON shape (repeat the track object four times):
 {
   "primary_docs": ["exact primary catalog slug"],
+  "required_authorities": [{"citation": "15 U.S.C. § 1234(a)", "track": 4}],
   "tracks": [
     {
       "name": "short track title",
@@ -430,8 +462,12 @@ Track 1: coverage, definitions, exclusions, entity and channel scope, conditions
 Track 2: substantive duties, exceptions, timing, thresholds and adjustments, notices, delivery, retention, liability.
 Cover every question and its conditional branches. Look beyond obvious headings: include short implementation provisions, miscellaneous rules, initial disclosures, sending requirements and record retention where relevant. Include companion sections needed to apply a rule correctly. Prioritize governing parts over tangential ones."""
 
-SCOUT_SYSTEM = """You are a Verbatim Legal Research Scout. Return a compact list of source citations and EXACT quotations only. No analysis, summaries, inferred rules, paraphrased lists, or reports of missing material.
-Use one line per provision: exact citation (or manual name and module) followed by a short continuous quotation. Keep the original words and subsection markers. Do not supply a guessed paragraph number if the excerpt starts mid-rule.
+SCOUT_SYSTEM = """You are a Verbatim Legal Research Scout. Return a compact list of source citations and EXACT quotations only. No analysis, summaries, inferred rules or paraphrased lists.
+Each excerpt opens with a label that gives its ID and citation. Use one line per provision, in this form:
+[S3] 12 CFR § 1234.5(a)(1): "one short continuous quotation"
+For a manual, write its ID and name in place of the citation. Keep the original words, numbers and subsection markers. Do not supply a guessed paragraph number if the excerpt starts mid-rule.
+A program compares each quotation with the excerpt you name. It deletes any quotation that changes a word, skips words, joins separate passages or names a different source, so copy exactly and start a new line for each passage.
+Quote only the excerpts you are given, never your own knowledge of the law. If an authority that would decide the question is not among them, write one line: SOURCE_NOT_FOUND: 15 U.S.C. § 1234. Do not say what that authority provides, and do not offer a related provision in its place.
 Preserve scope. For each object or act in the question, quote the base definition as well as any specialized version. Where the transaction changes form, parties, or medium, preserve the definitions for BOTH forms, any equivalence rule and its limits. Keep the names of subparts and include matching commentary examples.
 Select the language that decides the user's actual questions, including each channel and conditional alternative. In priority order:
 - Coverage, definitions, exclusions, triggering facts, and any general prohibition that still applies outside a narrower numerical test.
@@ -444,6 +480,7 @@ APPLICATION_RULES = """For each question, identify the covered actor, instrument
 - An unknown predicate remains unknown. Do not turn a related fact into a defined legal status or infer affirmative coverage merely because one exclusion fails. State the alternative outcomes and exactly what would decide them.
 - Separate binding law, contractual terms, nonbinding guidance and prudent controls. A provision outside its scope cannot create a mandatory floor. For an optional or contractual benchmark, lead with what actually governs, then calculate results only under clearly labeled assumptions. A permitted minimum or maximum is not an actual policy setting.
 - For each duty, identify the precise trigger from the lead-in, limits and exceptions. Test both sides of each condition, including 'each' and 'any'. Distinguish a baseline prohibition from a numeric presumption, safe harbor, defense or illustration. Distinguish required content from optional format or delivery methods. Identify which channel each rule reaches.
+- The supplied quotations are the whole record. State a rule, number, deadline or exception only if a quotation says it, and never fill a gap from general knowledge. SOURCE_NOT_FOUND and NOT_QUOTED mark authorities whose text you do not have. Do not say what they require or rest the point on a related provision: say which question stays open, and write [UNVERIFIED — COUNSEL CHECK] right after the authority's name. "…" at either end of a quotation marks words left out of the sentence, which may hold a condition or exception. A list item quoted without its lead-in does not show what the list requires or excludes. Do not guess either.
 - Answer only material issues. Use exact pinpoints only when supported by the quoted language; otherwise cite the verified parent. Avoid speculation, invented facts and extraneous checklists. Carry every condition through to the first sentence, implementation advice and customer copy."""
 
 DRAFTER_SYSTEM = """You are senior regulatory and product counsel. Write a concise answer to the user's specific questions from the supplied quotations.
@@ -479,14 +516,16 @@ PARALLEL_DRAFTER_B_SYSTEM = (
 REPAIR_SYSTEM = """You are a precise legal citation editor.
 Fix ONLY the specific unverified citations flagged by the deterministic linter in the draft below.
 - If a subsection does not exist in the verbatim evidence, replace it with the exact verified subsection from the evidence or cite the verified parent section.
-- Do NOT delete substantive legal analysis, do NOT add contradictory paragraphs, and do NOT add any preamble or explanation.
+- If the source itself is not in the evidence, do not supply another citation from memory. Delete the citation together with every statement that rests on it. If the memo must name the source as an open question, write [UNVERIFIED — COUNSEL CHECK] right after it.
+- Keep every statement that a source is missing or unverified.
+- Do NOT delete legal analysis that the evidence supports, do NOT add contradictory paragraphs, and do NOT add any preamble or explanation.
 - Return ONLY the complete, repaired Markdown document."""
 
 REVIEWER_SYSTEM = """You are an independent regulatory partner. Audit the draft against the original question and verbatim source quotations. Return ONLY the complete corrected Markdown memo under {draft_max_words} words.
 1. Independently work out the answer to each question from the evidence before accepting the draft. Confirm definitions in the right part, subpart and time period. A label, elapsed interval or related status is not interchangeable with a legal predicate.
 2. Test whether each conclusion still holds if a missing fact changes. Check actor, channel, event, order of events, scope of exceptions, and whether a duty is mandatory, discretionary or conditional. Preserve important protections that coexist with narrower tests.
 3. Recompute thresholds and clocks, including units, aggregation, starting event, calendar assumptions and release timing. Check conjunctions, disjunctions, quantifiers and negated exceptions against the actual quotation.
-4. Correct unsupported claims in the executive answer itself and everywhere downstream, including controls and proposed copy. Check citations against the text they support. Restore omitted controlling conditions. Remove tangential material or speculation.""" + "\n\n" + APPLICATION_RULES
+4. Correct unsupported claims in the executive answer itself and everywhere downstream, including controls and proposed copy. Check citations against the text they support. Restore omitted controlling conditions. Remove tangential material or speculation. Delete a claim that no quotation supports instead of supplying authority for it, and keep every statement that a source is missing or unverified.""" + "\n\n" + APPLICATION_RULES
 
 def _json_object(text: str) -> dict[str, Any]:
     m = JSON_BLOCK_RE.search(text)
@@ -537,12 +576,12 @@ def _parse_plan_json(
     return (
         [
             {
-                "name": "Primary Coverage & Exclusions",
+                "name": TRACK_TITLES[0],
                 "focus": "Coverage, definitions, exclusions, entity scope",
                 "queries": [{"query": question[:180], "bucket": "primary", "doc": ""}],
             },
             {
-                "name": "Primary Rules & Interpretations",
+                "name": TRACK_TITLES[1],
                 "focus": "Substantive rules, timelines, Supplement I",
                 "queries": [
                     {
@@ -553,14 +592,14 @@ def _parse_plan_json(
                 ],
             },
             {
-                "name": "Exam Manuals & Supervisory Risk",
+                "name": TRACK_TITLES[2],
                 "focus": "Applicable supervisory guidance and examination procedures",
                 "queries": [
                     {"query": question[:180], "bucket": "exam_manuals", "doc": ""}
                 ],
             },
             {
-                "name": "Recent Rulemakings & Cross-Regime",
+                "name": TRACK_TITLES[3],
                 "focus": "Recent rulemakings and overlapping statutes",
                 "queries": [
                     {
@@ -929,7 +968,7 @@ def pack_evidence(
         blocks = []
         for block in re.split(r"\n\s*\n", text.strip()):
             # Keep list continuations and shared source headings with their quotations.
-            if blocks and (blocks[-1].endswith((":", ";", "—", " or", " and"))
+            if blocks and (blocks[-1].rstrip('"').endswith((":", ";", "—", " or", " and"))
                            or block.lstrip("*").lower().startswith(("same module", "same source"))):
                 blocks[-1] += "\n\n" + block
             elif block:
@@ -992,6 +1031,285 @@ def pack_evidence(
     return [header + "\n" + "\n\n".join(b for _, b in sorted(items)) if items else original
             for header, items, original in zip(headers, kept, packets)]
 
+
+def collect_excerpts(
+    corpus_dir: Path, question: str, tracks: list[dict[str, Any]], selected: list[dict[str, Any]]
+) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Retrieve every track's source text. The same plan and index always give the same text."""
+    docs = tuple(dict.fromkeys(hit["doc"] for hit in selected))
+    interpretations = matching_interpretations(corpus_dir, docs, question)
+    raw_by_track, spans = retrieve_tracks(corpus_dir, tracks, selected, interpretations=interpretations)
+    # Always include recent_rulemakings_2024_2026.md in track 4 if not already present
+    rm_path = corpus_dir / "exam_manuals/recent_rulemakings_2024_2026.md"
+    if (
+        rm_path.exists()
+        and raw_by_track
+        and "recent_rulemakings_2024_2026.md" not in raw_by_track[-1]
+    ):
+        raw_by_track[-1] = (
+            raw_by_track[-1]
+            + "\n\n=== corpus/exam_manuals/recent_rulemakings_2024_2026.md ===\n"
+            + rm_path.read_text(encoding="utf-8")
+        ).strip()
+    return raw_by_track, spans, interpretations
+
+
+def source_catalog(corpus_dir: Path) -> list[tuple[grounding.Excerpt, dict[str, Any]]]:
+    """Identify every indexed section and document, with the chunk that opens it."""
+    db = corpus_dir / ".corpus_index.sqlite"
+    if not db.exists():
+        return []
+    with closing(sqlite3.connect(db)) as conn:
+        rows = conn.execute("SELECT MIN(id), path, heading FROM chunks GROUP BY path, heading ORDER BY MIN(id)")
+        return [
+            (grounding.identify(path, heading), {"id": cid, "path": path, "heading": heading})
+            for cid, path, heading in rows
+        ]
+
+
+def authority_text(
+    corpus_dir: Path, catalog: list[tuple[grounding.Excerpt, dict[str, Any]]], authority: str
+) -> str | None:
+    """Look up a cited section by title, number and paragraph, never by search rank.
+
+    None means the corpus does not hold it. A whole part or manual returns "": it is
+    held, but only search can pick the relevant passages.
+    """
+    found = [row for source, row in catalog if grounding.is_source(authority, source)]
+    if not found:
+        return None
+    cites = legal_lint.find_citations(authority)
+    if not cites or cites[0].is_part or cites[0].et_seq:
+        return ""
+    with closing(sqlite3.connect(corpus_dir / ".corpus_index.sqlite")) as conn:
+        conn.row_factory = sqlite3.Row
+        chunks = conn.execute(
+            "SELECT * FROM chunks WHERE path = ? AND id >= ? ORDER BY id",
+            (found[0]["path"], found[0]["id"]),
+        ).fetchall()
+    # Center a long section's window on the cited paragraph, and keep it small enough
+    # that one section does not use up the room for the others.
+    limit = 12000 if cites[0].pins else 22000
+    for chunk in map(dict, chunks):
+        if cites[0].kind == "CFR":
+            if chunk["heading"].startswith("§") and chunk["heading"] != found[0]["heading"]:
+                break
+            chunk["heading"] = found[0]["heading"]  # embedded figure, same section
+        expanded, _ = expand_chunk_text(corpus_dir, chunk, full_section=True, max_section_chars=limit)
+        if any(grounding.supplies(authority, s) for s in grounding.parse_excerpts(expanded, corpus_dir.parent)):
+            return expanded
+        if "[FULL SECTION] ===" in expanded:
+            break
+    return None
+
+
+def required_authorities(
+    plan: dict[str, Any], tracks: list[dict[str, Any]], question: str, corpus_dir: Path
+) -> list[dict[str, Any]]:
+    """List every authority the plan or the question calls for, and whether the corpus holds it.
+
+    Older plans have no required_authorities list, so citations in the queries and
+    requests for documents that do not exist count too.
+    """
+    catalog = source_catalog(corpus_dir)
+    paths = [source.path.lower() for source, _ in catalog]
+    named: list[tuple[str, int]] = []
+
+    def require(text: Any, track: Any, only_citations: bool = False) -> None:
+        if not isinstance(text, str) or not text.strip():
+            return
+        text = " ".join(text.replace("_", " ").split())
+        cites = legal_lint.find_citations(text)
+        division = re.search(r"\b((?i:appendix|supplement)) ([A-Z]{1,3})\b", text)
+        names = [str(c) for c in cites] or ([] if only_citations else [text[:80]])
+        if cites and division and cites[0].kind == "CFR" and cites[0].title:
+            part = f"{cites[0].title} CFR Part {cites[0].section.split('.')[0]}"
+            names = [name for name in names if name != part] + [f"{part}, {division[1].title()} {division[2]}"]
+        named.extend((name, int(track) if track in (1, 2, 3, 4) else 4) for name in names)
+
+    listed = plan.get("required_authorities")
+    for item in listed if isinstance(listed, list) else []:
+        if isinstance(item, dict):
+            require(item.get("citation"), item.get("track"))
+        else:
+            require(item, 4)
+    docs = plan.get("primary_docs")
+    requested = [(doc, 2) for doc in docs] if isinstance(docs, list) else []
+    for n, track in enumerate(tracks, start=1):
+        queries = track.get("queries") or []
+        for words in (track.get("name"), track.get("focus"), *(q.get("query") for q in queries)):
+            require(words, n, only_citations=True)
+        requested += [(q.get("doc"), n) for q in queries]
+    for doc, n in requested:
+        if isinstance(doc, str) and not any(doc.strip().lower() in path for path in paths):
+            require(doc, n)
+    require(question, 4, only_citations=True)
+
+    required: dict[str, dict[str, Any]] = {}
+    for authority, track in named:
+        titles = {source.title for source, _ in catalog if grounding.is_source(authority, source)}
+        if authority.startswith("§") and len(titles) == 1:  # "§ 1006.6" in a query
+            authority = f"{titles.pop()} CFR {authority}"
+        if authority not in required:
+            held = authority_text(corpus_dir, catalog, authority) is not None
+            required[authority] = {"authority": authority, "track": track, "in_corpus": held}
+    # With § 1692c(b) listed as missing, "§ 1692c is missing" adds nothing.
+    absent = {name: cite for name, need in required.items() if not need["in_corpus"]
+              for cite in legal_lint.find_citations(name)[:1] if name == str(cite)}
+    for name, cite in absent.items():
+        if any(cite.covers(other) for o, other in absent.items() if o != name and o in required):
+            del required[name]
+    return list(required.values())
+
+
+def supply_required(corpus_dir: Path, required: list[dict[str, Any]], raw_by_track: list[str]) -> list[str]:
+    """Add the exact text of each required section that the corpus holds but retrieval missed."""
+    raw = list(raw_by_track)
+    catalog = source_catalog(corpus_dir)
+    supplied = [s for text in raw for s in grounding.parse_excerpts(text, corpus_dir.parent)]
+    room = [REQUIRED_TEXT_CHARS] * len(raw)
+    for need in required:
+        idx = need["track"] - 1
+        if not need.get("in_corpus") or any(grounding.supplies(need["authority"], s) for s in supplied):
+            continue
+        text = authority_text(corpus_dir, catalog, need["authority"])
+        if text and len(text) <= room[idx]:
+            raw[idx] = "\n\n".join(filter(None, [raw[idx], text]))
+            room[idx] -= len(text)
+            supplied += grounding.parse_excerpts(text, corpus_dir.parent)
+    return raw
+
+
+def scout_checklist(idx: int, required: list[dict[str, Any]], sources: list[list[grounding.Excerpt]]) -> str:
+    """Tell a Scout which required authorities it holds, by excerpt ID, and which nobody has."""
+    lines = []
+    for need in required:
+        holders = [[s.id for s in own if grounding.supplies(need["authority"], s)] for own in sources]
+        assigned = need["track"] == idx + 1
+        if holders[idx] and (assigned or not holders[need["track"] - 1]):
+            lines.append(f"- {need['authority']}: quote from {', '.join(holders[idx])}")
+        elif assigned and not any(holders):
+            lines.append(f"- {need['authority']}: {grounding.SOURCE_NOT_FOUND}. Do not quote, describe or replace it.")
+    return "Required authorities:\n" + "\n".join(lines) + "\n\n" if lines else ""
+
+
+def build_evidence(
+    question: str,
+    raw_by_track: list[str],
+    spans: list[dict[str, Any]],
+    scout_outputs: list[str],
+    required: list[dict[str, Any]],
+    *,
+    scout_max_words: int = DEFAULT_SCOUT_MAX_WORDS,
+    root: Path | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Turn raw Scout outputs into the Drafter's evidence. This calls no model.
+
+    `root` is the folder that contains corpus/. Returns the evidence and a record of what
+    was confirmed, refused, dropped by packing, or never found.
+    """
+    sources = [grounding.parse_excerpts(raw, root) for raw in raw_by_track]
+    required = list(required)
+    confirmed: list[tuple[str, grounding.Quote]] = []
+    packets, tracks = [], []
+    for idx, output in enumerate(scout_outputs):
+        packet = grounding.ground_packet(sources[idx], output)
+        own_spans = [span for span in spans if span["track"] == idx + 1]
+        completed, _ = complete_qualified_lists(raw_by_track[idx], own_spans, packet.text)
+        blocks, restored, rejected = [], [], list(packet.rejected)
+        for passage in filter(None, completed.removesuffix(packet.text).split("\n\n")):
+            pin, _, words = passage.partition("\n")
+            if quote := grounding.confirm_passage(sources[idx], pin, words):
+                blocks.append((passage, quote))
+                restored.append(pin)
+            else:
+                rejected.append({"text": passage[:200], "reason": "a restored list the source does not confirm"})
+        blocks += [(str(quote), quote) for quote in packet.quotes]
+        blocks = [(grounding.with_provenance(block, quote), quote) for block, quote in blocks]
+        confirmed += blocks
+        for authority in packet.missing:
+            if all(need["authority"] != authority for need in required):
+                required.append({"authority": authority, "track": idx + 1})
+        nothing = "No quotation from these excerpts was confirmed." if sources[idx] else "No relevant excerpts retrieved."
+        text = "\n\n".join(block for block, _ in blocks) or f"({nothing})"
+        packets.append(f"### Scout {idx + 1}: {TRACK_TITLES[idx]}\n{text}")
+        tracks.append({
+            "verified": len(packet.quotes), "restored_lists": restored,
+            "rejected": rejected, "missing": packet.missing, "packet_words": len(text.split()),
+        })
+
+    # A gap is judged by what survives packing, and the list of gaps takes room itself.
+    headings, target, note = citation_headings(spans), 40 * scout_max_words, ""
+    everything = [source for own in sources for source in own]
+    for _ in range(4):
+        packed = pack_evidence(question, "\n\n".join(filter(None, [headings, note])), packets, spans, target)
+        kept = "\n\n".join(packed)
+        checked = grounding.coverage(required, everything, [quote for block, quote in confirmed if block in kept])
+        previous, note = note, grounding.coverage_note(checked)
+        if note == previous:
+            break
+    evidence = "\n\n".join(filter(None, [headings, note, *packed]))
+    return evidence, {
+        "required_authorities": checked,
+        "tracks": tracks,
+        "packets": packets,
+        "evidence_chars": len(evidence),
+        "before_packing_chars": len("\n\n".join(filter(None, [headings, note, *packets]))),
+        "packing_target_chars": target,
+        "packed_chars": [len(text) for text in packed],
+    }
+
+
+def replay_evidence(
+    question: str, trace: dict[str, Any], scout_outputs: list[str], corpus_dir: Path = ROOT / "corpus",
+    *, excerpts: list[str],
+) -> tuple[str, dict[str, Any]]:
+    """Replay captured Scout inputs in track order. Never run retrieval again.
+
+    Pass the exact Raw Corpus Excerpts blocks (scout_N_raw.md; empty for a skipped
+    track). For older traces without digests, the caller must authenticate the captures.
+    """
+    plan = trace["stages"]["planner"]
+    if len(plan["tracks"]) != len(plan["queries"]):
+        raise ValueError("incomplete Scout plan")
+    tracks = [{"name": name, "queries": plan["queries"][i]} for i, name in enumerate(plan["tracks"])]
+    if len(excerpts) != len(tracks) or len(scout_outputs) != len(tracks):
+        raise ValueError("expected one input and output per Scout track")
+    expected = trace["stages"]["retrieval"].get("excerpt_sha256")
+    if expected is not None and expected != [hashlib.sha256(text.encode()).hexdigest() for text in excerpts]:
+        raise ValueError("Scout excerpts differ from the recorded inputs")
+    # Strip only the generated label prefix so list restoration sees the original span headers.
+    raw_by_track = [re.sub(r"(?m)^=== S\d+: [^|\n]+ \| (?=[^|\n]+\.md[: ])", "=== ", text) for text in excerpts]
+    spans = trace["selected_sections"]
+    required = trace.get("required_authorities")
+    if required is None:
+        required = required_authorities({}, [] if plan.get("fallback") else tracks, question, corpus_dir)
+    words = trace.get("config", {}).get("scout_max_words", DEFAULT_SCOUT_MAX_WORDS)
+    return build_evidence(
+        question, raw_by_track, spans, scout_outputs, required, scout_max_words=words, root=corpus_dir.parent
+    )
+
+
+def check_memo(memo: str, evidence: str, corpus_dir: Path, label: str = "<memo>") -> dict[str, Any]:
+    """Lint a memo, and fail any citation that its own evidence does not support.
+
+    The linter alone passes a real provision that the Drafter was never shown.
+    """
+    report = legal_lint.lint_text(memo, label, corpus_dir, "general")
+    linted = {(item["line"], item["citation"]) for item in report["unverified_citations"]}
+    outside = [
+        item for item in grounding.unsupported_citations(memo, evidence)
+        if (item["line"], item["citation"]) not in linted
+    ]
+    if outside:
+        report["unverified_citations"] += outside
+        report["status"] = "FAIL"
+    # A citation tagged as unverified must not be counted as verified either.
+    plain = re.sub(r"\[unverified[^\]\n]*\]", "", memo, flags=re.IGNORECASE)
+    unsupported = {item["citation"] for item in grounding.unsupported_citations(plain, evidence)}
+    report["verified_citations"] = [c for c in report["verified_citations"] if c not in unsupported]
+    report["verified_citations_count"] = len(report["verified_citations"])
+    return report
 
 
 def run_pipeline(
@@ -1062,6 +1380,9 @@ def run_pipeline(
         max_tokens=planner_max_tokens,
     )
     tracks, primary_docs, used_fallback = _parse_plan_json(plan_txt, question, index_md)
+    required = required_authorities(
+        _json_object(plan_txt), [] if used_fallback else tracks, question, corpus_dir
+    )
     trace["stages"]["planner"] = {
         **plan_meta,
         "primary_docs": primary_docs,
@@ -1077,25 +1398,15 @@ def run_pipeline(
 
     # Stage 2: Exact CFR text plus hybrid commentary, statutes, manuals and cross-regime hits.
     t0 = time.monotonic()
-    cited_docs = tuple(dict.fromkeys(hit["doc"] for hit in selected))
-    interpretations = matching_interpretations(corpus_dir, cited_docs, question)
-    raw_by_track, trace["selected_sections"] = retrieve_tracks(
-        corpus_dir, tracks, selected, interpretations=interpretations
+    raw_by_track, trace["selected_sections"], interpretations = collect_excerpts(
+        corpus_dir, question, tracks, selected
     )
-    headings = citation_headings(trace["selected_sections"])
-    # Always include recent_rulemakings_2024_2026.md in track 4 if not already present
-    rm_path = corpus_dir / "exam_manuals/recent_rulemakings_2024_2026.md"
-    if (
-        rm_path.exists()
-        and raw_by_track
-        and "recent_rulemakings_2024_2026.md" not in raw_by_track[-1]
-    ):
-        raw_by_track[-1] = (
-            raw_by_track[-1]
-            + "\n\n=== corpus/exam_manuals/recent_rulemakings_2024_2026.md ===\n"
-            + rm_path.read_text(encoding="utf-8")
-        ).strip()
+    # Search can miss a required source or cut it off, so check what was really supplied.
+    raw_by_track = supply_required(corpus_dir, required, raw_by_track)
+    sources = [grounding.parse_excerpts(raw, corpus_dir.parent) for raw in raw_by_track]
+    labeled = [grounding.label_excerpts(raw, sources[i]) for i, raw in enumerate(raw_by_track)]
     trace["stages"]["retrieval"] = {
+        "excerpt_sha256": [hashlib.sha256(text.encode()).hexdigest() for text in labeled],
         "elapsed_s": round(time.monotonic() - t0, 2),
         "raw_chars": [len(x) for x in raw_by_track],
         "matching_headings": [h["heading"] for h in interpretations],
@@ -1108,49 +1419,44 @@ def run_pipeline(
         tr = tracks[idx]
         raw = raw_by_track[idx]
         if not raw.strip():
-            return (
-                f"### Scout {idx + 1}: {tr.get('name', '')}\n(No relevant excerpts retrieved.)",
-                {"skipped": True},
-            )
+            return "", {"skipped": True}
         ep = pool.pick("scouts", idx=idx)
         assigned = [h["heading"] for h in selected if h["track"] == idx + 1]
         if assigned and idx == selected[0]["track"] - 1:
             assigned.extend(h["heading"] for h in interpretations)
         coverage = ("Also extract controlling clauses from these sections, even outside the track focus: "
                     + "; ".join(assigned) + "\n\n") if assigned else ""
+        excerpts = labeled[idx]
         user_msg = (
             f"Question:\n{question}\n\n"
             f"Track Focus: {tr.get('name', '')} — {tr.get('focus', '')}\n\n"
-            f"{coverage}Raw Corpus Excerpts:\n{raw}"
+            f"{scout_checklist(idx, required, sources)}{coverage}Raw Corpus Excerpts:\n{excerpts}"
         )
         out, meta = pool.chat(
             ep, scout_system, user_msg, temperature=0.1, max_tokens=scout_max_tokens
         )
-        spans = [h for h in trace["selected_sections"] if h["track"] == idx + 1]
-        packet, restored = complete_qualified_lists(raw, spans, out)
         if scratch_dir:
-            if restored:
-                (scratch_dir / f"scout_{idx + 1}_original.md").write_text(out, encoding="utf-8")
-            (scratch_dir / f"scout_{idx + 1}.md").write_text(packet, encoding="utf-8")
-        meta["restored_lists"] = restored
+            (scratch_dir / f"scout_{idx + 1}_raw.md").write_text(excerpts, encoding="utf-8")
+            (scratch_dir / f"scout_{idx + 1}_original.md").write_text(out, encoding="utf-8")
         meta["words"] = len(out.split())
-        meta["packet_words"] = len(packet.split())
-        return f"### Scout {idx + 1}: {tr.get('name', '')}\n{packet}", meta
+        return out, meta
 
     with ThreadPoolExecutor(max_workers=len(tracks)) as ex:
         scout_results = list(ex.map(_run_scout, range(len(tracks))))
-    packets = [txt for txt, _ in scout_results]
-    packed = pack_evidence(question, headings, packets, trace["selected_sections"], 40 * scout_max_words)
-    evidence_packet = "\n\n".join(filter(None, [headings, *packed]))
+    # Only quotations that match their own source go further, with a list of what is missing.
+    evidence_packet, record = build_evidence(
+        question, raw_by_track, trace["selected_sections"], [out for out, _ in scout_results], required,
+        scout_max_words=scout_max_words, root=corpus_dir.parent,
+    )
+    trace["required_authorities"] = record["required_authorities"]
     if scratch_dir:
+        for n, packet in enumerate(record["packets"], start=1):
+            (scratch_dir / f"scout_{n}.md").write_text(packet.partition("\n")[2], encoding="utf-8")
         (scratch_dir / "evidence.md").write_text(evidence_packet, encoding="utf-8")
     trace["stages"]["scouts"] = {
         "elapsed_s": round(time.monotonic() - t0, 2),
-        "calls": [m for _, m in scout_results],
-        "evidence_chars": len(evidence_packet),
-        "before_packing_chars": len("\n\n".join(filter(None, [headings, *packets]))),
-        "packing_target_chars": 40 * scout_max_words,
-        "packed_chars": [len(txt) for txt in packed],
+        "calls": [{**meta, **checked} for (_, meta), checked in zip(scout_results, record["tracks"])],
+        **{key: value for key, value in record.items() if key.endswith("_chars")},
     }
 
     # Stage 4: Zero-Context Fresh Drafter (single or optional --parallel-draft)
@@ -1245,11 +1551,9 @@ def review_and_lint(
         **review_meta,
     }
 
-    # Stage 5: In-process legal_lint.py Gate + optional 1-shot citation repair
+    # Stage 5: legal_lint.py gate and evidence check + optional 1-shot citation repair
     t0 = time.monotonic()
-    lint_report = legal_lint.lint_text(
-        draft_md, "<direct-pipeline>", corpus_dir, "general"
-    )
+    lint_report = check_memo(draft_md, evidence_packet, corpus_dir, "<direct-pipeline>")
     legal_lint.append_lint_trace(corpus_dir, lint_report)
     repaired = False
     repair_meta = None
@@ -1279,10 +1583,15 @@ def review_and_lint(
         if fixed_md.strip():
             draft_md = fixed_md.strip() + "\n"
             repaired = True
-            lint_report = legal_lint.lint_text(
-                draft_md, "<direct-pipeline-repaired>", corpus_dir, "general"
-            )
+            lint_report = check_memo(draft_md, evidence_packet, corpus_dir, "<direct-pipeline-repaired>")
             legal_lint.append_lint_trace(corpus_dir, lint_report)
+
+    # Whatever the models left unsupported or undisclosed is labeled, never passed off as
+    # verified. The status still reports the memo as the models wrote it.
+    draft_md, marked = grounding.mark_unverified(
+        draft_md, evidence_packet, lint_report["unverified_citations"]
+    )
+    draft_md, disclosed = grounding.disclose_gaps(draft_md, evidence_packet)
 
     if scratch_dir:
         (scratch_dir / "draft.md").write_text(draft_md, encoding="utf-8")
@@ -1292,6 +1601,8 @@ def review_and_lint(
         "status": lint_report["status"],
         "verified_citations": lint_report["verified_citations_count"],
         "unverified_citations": lint_report["unverified_citations"],
+        "marked_unverified": marked,
+        "disclosed_gaps": disclosed,
         "repaired": repaired,
         "repair_meta": repair_meta,
     }

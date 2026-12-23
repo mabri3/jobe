@@ -2,10 +2,12 @@
 """Deterministic Objective Gate linter for local reg-product-studio outputs.
 
 Checks a generated Markdown analysis/memo against local primary texts in `corpus/`:
-1. Verifies every C.F.R. / U.S.C. citation exists in `corpus/` (including
-   subsection-level pin-cite validation inside primary eCFR sections, so a
-   fabricated subsection like `§ 1005.10(e)(999)` deterministically FAILS)
-   unless explicitly tagged `[UNVERIFIED — COUNSEL CHECK]` (or `[UNVERIFIED`).
+1. Verifies every C.F.R. / U.S.C. citation exists in `corpus/` under the same
+   title and section (including subsection-level pin-cite validation inside
+   primary sections, so a fabricated subsection like `§ 1005.10(e)(999)`
+   deterministically FAILS) unless explicitly tagged
+   `[UNVERIFIED — COUNSEL CHECK]` (or `[UNVERIFIED`). A bare number elsewhere in
+   the corpus, such as a manual's page 1692, never verifies a citation.
 2. Flags banned placeholder tokens (TODO, TBD, [INSERT...], FIXME).
 3. Verifies required Launch Readiness sections when `--mode readiness` is passed.
 4. Appends a compact audit entry to `corpus/.lint_trace.jsonl` (unless `--no-trace`).
@@ -16,30 +18,56 @@ Exit code 0 = PASS, 1 = FAIL.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import json
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
-CITATION_PATTERNS = [
-    re.compile(
-        r"(?:\b\d+\s+C\.?F\.?R\.?\s*(?:Part\s+\d+|§+\s*\d+\.\d+[a-z]?(?:\([a-zA-Z0-9]+\))*)"
-        r"|§+\s*\d+\.\d+[a-z]?(?:\([a-zA-Z0-9]+\))*)",
-        re.IGNORECASE,
+# A section number keeps its letters and suffix: § 888.10b-2 is not § 888.10b,
+# and § 1681s-3 is not § 1681s.
+CFR_NUM = r"\d+\.\d+(?:[a-z]{1,3}\d*)?(?:[-–]\d+[a-z]{0,2}(?!\.?\d)(?![a-z]))?"
+USC_NUM = r"\d+[a-z]{0,3}(?:[-–]\d+[a-z]{0,2}(?![\da-z]))?(?![\da-z])"
+PINS = r"(?:\(\*?[a-z0-9]+\*?\))*"
+CITATION_RE = re.compile(
+    r"(?:\b(?P<title>\d{1,2})\s+(?:C\.?\s?F\.?\s?R\.?\s*(?:(?:parts?|pts?\.?)\s*)?(?:§+\s*)?"
+    rf"(?:(?P<cfr>{CFR_NUM})|(?P<part>\d+)(?!\.?\d))"
+    rf"|U\.?\s?S\.?\s?C\.?(?:\s?A\.?)?\s*(?:§+\s*)?(?P<usc>{USC_NUM}))"
+    rf"|§+\s*(?P<bare>{CFR_NUM}))(?P<pins>{PINS})",
+    re.IGNORECASE,
+)
+CITATION_PATTERNS = [CITATION_RE]  # for callers that iterate over the patterns
+LIST_SEPARATOR = r"(?:\s*(?:[,;&–-]|and\b|or\b|through\b|to\b|\([a-z0-9]{1,5}\)))+\s*(?:§+\s*)?"
+LIST_ITEM_RE = {
+    kind: re.compile(rf"{LIST_SEPARATOR}(?P<number>{number})(?P<pins>{PINS})", re.IGNORECASE)
+    for kind, number in (("CFR", CFR_NUM), ("U.S.C.", USC_NUM))
+}
+SECTION_HEADINGS = {
+    "CFR": re.compile(rf"^#{{2,5}}\s+§+\s*({CFR_NUM})(?!\w)", re.MULTILINE | re.IGNORECASE),
+    "U.S.C.": re.compile(
+        rf"^#{{1,5}}\s+(?:\d+\s+U\.?S\.?C\.?\s*)?§+\s*({USC_NUM})", re.MULTILINE | re.IGNORECASE
     ),
-    re.compile(
-        r"\b\d+\s+U\.?S\.?C\.?\s*§+\s*\d+[a-z0-9\-]*(?:\([a-zA-Z0-9]+\))*",
-        re.IGNORECASE,
-    ),
-]
-
-SECTION_HEADING_RE = re.compile(r"^#{2,5}\s+§+\s*(\d+\.\d+[a-z]?)\b", re.MULTILINE)
+}
 NEXT_MAJOR_HEADING_RE = re.compile(
     r"^#{1,5}\s+(?:§+\s*\d+\.\d+|Subpart\b|Appendix\b|Supplement\b)", re.MULTILINE
 )
-CFR_SEC_AND_SUBS_RE = re.compile(r"§+\s*(\d+\.\d+[a-z]?)((?:\([a-zA-Z0-9]+\))*)")
-SUBSECTION_TOKEN_RE = re.compile(r"\(([a-zA-Z0-9]+)\)")
+SUBSECTION_TOKEN_RE = re.compile(r"\((\*?[a-zA-Z0-9]+\*?)\)")
+# Paragraph outline: (a)(1)(i)(A)(1)(i) in the C.F.R., (a)(1)(A)(i)(I)(aa) in the U.S. Code.
+OUTLINE = {
+    "CFR": ("a", "1", "i", "A", "*1*", "*i*"),
+    "U.S.C.": ("a", "1", "A", "i", "I", "aa"),
+}
+ROMAN = {
+    tens + ones: 10 * t + o
+    for t, tens in enumerate(("", "x", "xx", "xxx", "xl", "l"))
+    for o, ones in enumerate(("", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"))
+    if tens + ones
+}
+MARKER_RE = re.compile(r"[ \t]*\((\*?[A-Za-z0-9]{1,7}\*?)\)")
+# "(c) *Business credit*—(1) *Definition.*" carries two markers on one line.
+RUN_IN_HEADING_RE = re.compile(r"[ \t]*[“\"]?\*[^*\n]{1,300}\*[ \t.:—–]*(?=\()")
+ET_SEQ_RE = re.compile(r"[\s,]*\*?et\.?\s+seq\b\.?", re.IGNORECASE)
 PLACEHOLDER_RE = re.compile(
     r"(\[TBD\]|\[INSERT[^\]]*\]|\bTODO\b|\bFIXME\b|\bXXX\b|<INSERT[^>]*>)",
     re.IGNORECASE,
@@ -53,8 +81,187 @@ REQUIRED_READINESS_HEADINGS = [
 ROMAN_AMBIGUOUS = {"i", "v", "x"}
 
 
+class Citation(NamedTuple):
+    """One cited section or part. `title` is empty for a bare "§ 1005.6"."""
+
+    kind: str  # "CFR" or "U.S.C."
+    title: str
+    section: str  # a CFR number without a dot is a whole part
+    pins: tuple[str, ...]
+    text: str
+    start: int
+    end: int
+    et_seq: bool
+
+    @property
+    def is_part(self) -> bool:
+        return self.kind == "CFR" and "." not in self.section
+
+    @property
+    def key(self) -> str:
+        return f"{self.title} {self.kind} {self.section.lower()}"
+
+    def covers(self, other: Citation) -> bool:
+        """True if `other` is this provision or lies within it. With no title, any title fits."""
+        if self.kind != other.kind or self.title not in ("", other.title):
+            return False
+        mine, theirs = self.section.lower(), other.section.lower()
+        if self.is_part or (self.et_seq and self.kind == "CFR"):
+            return theirs.split(".")[0] == mine.split(".")[0]
+        if self.et_seq:
+            return bool(re.match(rf"{mine}(?!\d)", theirs))
+        return mine == theirs and other.pins[: len(self.pins)] == self.pins
+
+    def __str__(self) -> str:
+        if self.is_part:
+            return f"{self.title} CFR Part {self.section}"
+        source = f"{self.title} {self.kind} " if self.title else ""
+        pins = "".join(f"({pin})" for pin in self.pins)
+        return f"{source}§ {self.section}{pins}{' et seq.' if self.et_seq else ''}"
+
+
+def _section_number(raw: str) -> str:
+    """Normalize the dash and keep the start of a range: "1692-1692p", "1005.10-12"."""
+    number = raw.replace("–", "-")
+    m = re.fullmatch(r"((?:\d+\.)?(\d+)\w*)-(\d+)[a-z]*", number, re.IGNORECASE)
+    return m[1] if m and int(m[3]) >= int(m[2]) else number
+
+
+def pin_tokens(raw: str) -> tuple[str, ...]:
+    return tuple(pin.strip("*") for pin in SUBSECTION_TOKEN_RE.findall(raw or ""))
+
+
+def find_citations(text: str) -> list[Citation]:
+    """Parse each C.F.R. and U.S.C. citation, including every section in "§§ 1681m, 1692c"."""
+    found: list[Citation] = []
+    pos = 0
+    while m := CITATION_RE.search(text, pos):
+        kind = "U.S.C." if m["usc"] else "CFR"
+        title = m["title"] or ""
+        first = m["usc"] or m["cfr"] or m["part"] or m["bare"]
+        plural = "§§" in m[0]
+        number, pins, start = first, m["pins"], m.start()
+        while True:
+            pos = m.end()
+            section = _section_number(number)
+            et_seq = ET_SEQ_RE.match(text, pos)
+            end = et_seq.end() if et_seq else pos
+            # "§§ 1692-1692p" means the whole act, as "§ 1692 et seq." does.
+            whole_act = bool(et_seq) or (kind == "U.S.C." and section != number.replace("–", "-"))
+            cite = Citation(kind, title, section, pin_tokens(pins), "", start, end, whole_act)
+            listed = m.re is not CITATION_RE  # "1692c" alone would not say which title
+            found.append(cite._replace(text=str(cite) if listed else m[0].strip()))
+            item = LIST_ITEM_RE[kind].match(text, pos)
+            if not item or cite.is_part:
+                break
+            # A following number is another section only if the list says so;
+            # otherwise "§ 1681m, 60 days" would cite § 60.
+            digits = [len(re.match(r"\d+", n)[0]) for n in (first, item["number"])]
+            same_part = first.split(".")[0] == item["number"].split(".")[0]
+            if not (plural and digits[0] == digits[1]) and not (kind == "CFR" and same_part):
+                break
+            m, number, pins, start = item, item["number"], item["pins"], item.start("number")
+    return found
+
+
+def _ordinal(style: str, token: str) -> int:
+    """Place of `token` in one outline level, or 0 if it cannot belong to that level."""
+    if style.startswith("*") != token.startswith("*"):
+        return 0
+    style, token = style.strip("*"), token.strip("*")
+    if style == "1" or token.isdigit():
+        return int(token) if style == "1" and token.isdigit() else 0
+    if style.isupper() != token.isupper():
+        return 0
+    style, token = style.lower(), token.lower()
+    if style == "i":
+        return ROMAN.get(token, 0)
+    if len(set(token)) != 1 or not token.isalpha():
+        return 0
+    letter = ord(token[0]) - ord("a") + 1
+    if style == "aa":
+        return letter if len(token) == 2 else 0
+    return 26 * (len(token) - 1) + letter
+
+
+def paragraph_paths(
+    text: str, kind: str, from_start: bool = True
+) -> list[tuple[int, int, tuple[str, ...]]]:
+    """Return (start, end, full pin) for each paragraph marker, e.g. (120, 123, ("b", "1", "ii")).
+
+    Each marker is read as the next item in the outline, which separates paragraph
+    (i) after (h) from clause (i) under (h)(2). Text that starts mid-section has an
+    unknown parent, shown as "?", so no pin can be confirmed until a new (a)-level
+    paragraph begins.
+    """
+    levels = OUTLINE[kind]
+    marks: list[tuple[int, int, str]] = []
+    for line in re.finditer(r"^(?:#+[ \t]+)?(?=\()", text, re.MULTILINE):
+        pos = line.end()
+        while m := MARKER_RE.match(text, pos) or RUN_IN_HEADING_RE.match(text, pos):
+            pos = m.end()
+            if m.re is MARKER_RE:
+                if not any(_ordinal(style, m[1]) for style in levels):
+                    break  # "(TIN)" or another aside, not a paragraph marker
+                marks.append((m.start(), pos, m[1]))
+
+    def follows(depth: int, token: str, nxt: str) -> bool:
+        sibling = _ordinal(levels[depth], nxt) == _ordinal(levels[depth], token) + 1
+        return sibling or (depth + 1 < len(levels) and _ordinal(levels[depth + 1], nxt) == 1)
+
+    path: tuple[str, ...] = () if from_start else ("?",)
+    found = []
+    for n, (start, end, token) in enumerate(marks):
+        place = {d: _ordinal(style, token) for d, style in enumerate(levels) if _ordinal(style, token)}
+        now = [_ordinal(levels[d], path[d]) if d < len(path) else 0 for d in range(len(levels))]
+        expected = [d for d in place if d <= len(path) and place[d] == now[d] + 1]
+        if len(expected) > 1:
+            nxt = marks[n + 1][2] if n + 1 < len(marks) else ""
+            likely = [d for d in reversed(expected) if nxt and follows(d, token, nxt)]
+            depth = likely[0] if likely else expected[-1 if nxt else 0]
+        elif expected:
+            depth = expected[0]
+        else:  # an unnumbered parent, or a gap where the source skips a number
+            opened = [d for d in place if d > len(path) and place[d] == 1]
+            skipped = [d for d in place if d < len(path) and place[d] > now[d] > 0]
+            depth = opened[0] if opened else max(skipped or place)
+        path = (path + ("",) * depth)[:depth] + (token,)
+        found.append((start, end, tuple(pin.strip("*") for pin in path if pin)))
+    return found
+
+
+def source_title(path: Path) -> tuple[str, str]:
+    """Read ("12", "CFR") or ("15", "U.S.C.") from a path like primary/12_cfr_1005_reg_e_efta/."""
+    for name in reversed(path.parts):
+        if m := re.match(r"(\d+)_(cfr|usc)_", name, re.IGNORECASE):
+            return m[1], "CFR" if m[2].lower() == "cfr" else "U.S.C."
+    return "", ""
+
+
+def primary_sections(path: Path, text: str) -> list[tuple[str, str]]:
+    """Split a primary source into ("12 CFR 1005.6", section text) pairs."""
+    title, kind = source_title(path)
+    if not title and (m := re.search(r"eCFR Title (\d+)", text[:400])):
+        title, kind = m[1], "CFR"
+    if not title or re.search("supplement|appendix", path.name, re.IGNORECASE):
+        return []
+    matches = list(SECTION_HEADINGS[kind].finditer(text))
+    if kind == "U.S.C." and not matches:
+        m = re.search(rf"_usc_({USC_NUM})$", path.stem, re.IGNORECASE)
+        return [(f"{title} {kind} {m[1].lower()}", text)] if m else []
+    sections = []
+    for i, m in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        next_major = NEXT_MAJOR_HEADING_RE.search(text, m.end(), end)
+        if next_major:
+            end = next_major.start()
+        number = m[1].lower().replace("–", "-")
+        sections.append((f"{title} {kind} {number}", text[m.start() : end]))
+    return sections
+
+
 def load_corpus_data(corpus_dir: Path) -> tuple[str, list[str], dict[str, str]]:
-    """Load full corpus text and an index of primary eCFR section blocks."""
+    """Load full corpus text and primary section blocks keyed like "12 CFR 1005.6"."""
     if not corpus_dir.exists():
         return "", [], {}
     chunks: list[str] = []
@@ -73,18 +280,10 @@ def load_corpus_data(corpus_dir: Path) -> tuple[str, list[str], dict[str, str]]:
         chunks.append(text)
         files.append(str(path.relative_to(corpus_dir)))
 
-        if path.suffix.lower() == ".md" and ("primary" in path.parts or "#### §" in text):
-            matches = list(SECTION_HEADING_RE.finditer(text))
-            for i, m in enumerate(matches):
-                sec_num = m.group(1)
-                start = m.start()
-                end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-                next_major = NEXT_MAJOR_HEADING_RE.search(text, m.end(), end)
-                if next_major:
-                    end = next_major.start()
-                block = text[start:end]
-                section_index[sec_num] = (
-                    section_index[sec_num] + "\n" + block if sec_num in section_index else block
+        if path.suffix.lower() == ".md":
+            for key, block in primary_sections(path.relative_to(corpus_dir), text):
+                section_index[key] = (
+                    section_index[key] + "\n" + block if key in section_index else block
                 )
 
     return "\n".join(chunks), files, section_index
@@ -141,36 +340,44 @@ def verify_subsection_chain(
     return True, None
 
 
+def _verify(cite: Citation, section_index: dict[str, str]) -> tuple[bool, str | None]:
+    number = cite.section.lower()
+    if cite.is_part:
+        held = any(key.startswith(f"{cite.title} CFR {number}.") for key in section_index)
+        if held:
+            return True, None
+        return False, f"{cite} not found in corpus"
+
+    titles = sorted(key.split()[0] for key in section_index if key.endswith(f" {cite.kind} {number}"))
+    if not cite.title and len(titles) > 1:
+        return False, f"§ {cite.section} exists in {' and '.join(titles)} CFR; cite the title"
+    title = cite.title or (titles[0] if titles else "")
+    block = section_index.get(f"{title} {cite.kind} {number}")
+    if block is not None:
+        if cite.kind == "CFR":
+            return verify_subsection_chain(cite.section, list(cite.pins), block)
+        paths = [path for _, _, path in paragraph_paths(block, cite.kind)]
+        for depth in range(1, len(cite.pins) + 1):
+            if not any(path[:depth] == cite.pins[:depth] for path in paths):
+                return False, f"subsection ({cite.pins[depth - 1]}) not found in {title} U.S.C. § {cite.section}"
+        return True, None
+    if titles:
+        return False, f"§ {cite.section} is in {' and '.join(titles)} {cite.kind}, not {cite.title} {cite.kind}"
+    if cite.kind == "CFR":
+        return False, f"section § {cite.section} not found in primary corpus"
+    return False, "citation not found in corpus"
+
+
 def verify_citation(
     citation: str, corpus_text: str, section_index: dict[str, str]
 ) -> tuple[bool, str | None]:
-    """Verify a citation against primary CFR section blocks or general corpus text."""
+    """Verify title, section and paragraph against indexed primary text."""
     if not corpus_text:
         return False, "corpus is empty"
-    sec_match = CFR_SEC_AND_SUBS_RE.search(citation)
-    if sec_match:
-        sec_num = sec_match.group(1)
-        tokens = SUBSECTION_TOKEN_RE.findall(sec_match.group(2) or "")
-        if sec_num in section_index:
-            return (True, None) if not tokens else verify_subsection_chain(sec_num, tokens, section_index[sec_num])
-        if citation.lower() in corpus_text.lower():
-            return True, None
-        if not tokens and sec_num in corpus_text:
-            return True, None
-        return False, f"section § {sec_num} not found in primary corpus"
-
-    part_match = re.search(r"Part\s+(\d+)", citation, re.IGNORECASE)
-    if part_match:
-        if f"part {part_match.group(1)}" in corpus_text.lower():
-            return True, None
-        return False, f"Part {part_match.group(1)} not found in corpus"
-
-    if citation.lower() in corpus_text.lower():
-        return True, None
-    usc_sec = re.search(r"§+\s*(\d+[a-z0-9\-]*)", citation, re.IGNORECASE)
-    if usc_sec and usc_sec.group(1) in corpus_text:
-        return True, None
-    return False, "citation not found in corpus"
+    found = find_citations(citation)
+    if not found:
+        return False, "not a recognizable C.F.R. or U.S.C. citation"
+    return _verify(found[0], section_index)
 
 
 def append_lint_trace(corpus_dir: Path, report: dict) -> None:
@@ -189,6 +396,19 @@ def append_lint_trace(corpus_dir: Path, report: dict) -> None:
         pass
 
 
+def untagged_citations(line: str, cites: list[Citation]) -> list[Citation]:
+    """Walk backwards so a trailing tag can cover a citation list, but not another clause."""
+    untagged, tagged, stop = [], False, len(line)
+    for cite in sorted(cites, key=lambda c: c.start, reverse=True):
+        after = line[cite.end : stop]
+        in_list = re.fullmatch(r"[\s,;&]*(?:and|or)?[\s§]*", after)
+        tagged = bool(re.match(r"[\s*.,:;)]*\[unverified\b", after, re.IGNORECASE)) or (tagged and bool(in_list))
+        if not tagged:
+            untagged.append(cite)
+        stop = cite.start
+    return untagged
+
+
 def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict:
     lines = text.splitlines()
     corpus_text, corpus_files, section_index = load_corpus_data(corpus_dir)
@@ -199,19 +419,17 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
     for idx, line in enumerate(lines, start=1):
         for ph in PLACEHOLDER_RE.finditer(line):
             placeholders.append({"line": idx, "token": ph.group(0)})
-        tagged_unverified = "[unverified" in line.lower()
-        for pat in CITATION_PATTERNS:
-            for m in pat.finditer(line):
-                cite = m.group(0).strip()
-                ok, reason = verify_citation(cite, corpus_text, section_index)
-                if ok:
-                    if cite not in verified_citations:
-                        verified_citations.append(cite)
-                elif not tagged_unverified:
-                    entry = {"line": idx, "citation": cite}
-                    if reason:
-                        entry["reason"] = reason
-                    unverified_citations.append(entry)
+        for found in reversed(untagged_citations(line, find_citations(line))):
+            cite = found.text
+            ok, reason = _verify(found, section_index) if corpus_text else (False, "corpus is empty")
+            if ok:
+                if cite not in verified_citations:
+                    verified_citations.append(cite)
+            else:
+                entry = {"line": idx, "citation": cite}
+                if reason:
+                    entry["reason"] = reason
+                unverified_citations.append(entry)
 
     missing_sections: list[str] = []
     if mode == "readiness":
@@ -225,8 +443,10 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
         "target": target_label,
         "mode": mode,
         "corpus_files_loaded": len(corpus_files),
-        "indexed_cfr_sections": len(section_index),
+        "indexed_cfr_sections": sum(" CFR " in key for key in section_index),
+        "indexed_usc_sections": sum(" U.S.C. " in key for key in section_index),
         "verified_citations_count": len(verified_citations),
+        "verified_citations": verified_citations,
         "unverified_citations": unverified_citations,
         "placeholders": placeholders,
         "missing_sections": missing_sections,

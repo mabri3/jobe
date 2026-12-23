@@ -902,6 +902,23 @@ All ten answers were delivered. One provider-filtered extraction was excluded; 6
 
 This is one run on familiar questions with different provider settings from Ember. It supports a modest review benefit for this Sol run. The selected Qwen result remains higher at 93.4 with a weakest-two mean of 87. Production and the official gates are unchanged.
 
+### Offline Scout quotation verification
+
+Replayed 95 saved Scout responses against the exact excerpts sent with each request.
+The table counts single-line quotations of at least ten normalized words without marked omissions.
+A retained match means the full word sequence appeared in a verified passage from that Scout's input.
+
+| Generation run | Quotations checked | Matched own input | Matches retained |
+| --- | ---: | ---: | ---: |
+| Ember 1.1 | 727 | 721 | 695 |
+| Ember 1.1 repeat | 734 | 725 | 700 |
+| Sol Medium | 627 | 431 | 425 |
+
+None of the 162 Sol quotations lacking even an eight-word match in their own input contributed
+an eight-word sequence to that Scout's verified packet. One Sol response yielded no verified
+passages. Full-text overlap alone cannot establish correct attribution. These are extraction
+checks on existing responses; the revised prompts and resulting legal answers remain unscored.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.

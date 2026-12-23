@@ -323,7 +323,7 @@ class SectionRetrievalTest(unittest.TestCase):
             "track_1": ["12:229.2", "12:1006.2 | § 1006.2 Definitions."],
             "track_2": keys + ["12:1006.2", "12:1006.999"],
         }
-        messages = {}
+        messages, quotations = {}, {}
         pool = Mock()
         pool.pick.side_effect = lambda role, idx=None: f"{role}:{idx}"
 
@@ -335,7 +335,13 @@ class SectionRetrievalTest(unittest.TestCase):
                 return json.dumps(plan), {}
             if system == pipeline.SECTION_SYSTEM:
                 return json.dumps(selection), {"finish_reason": "stop"}
-            return "Scout quotation" if endpoint.startswith("scouts:") else "Memo", {}
+            if not endpoint.startswith("scouts:"):
+                return "Memo", {}
+            source, words = re.search(
+                r"(?m)^=== (S\d+): .*\n(?:(?!===).*\n)*?([A-Z(].{40,})$", user
+            ).groups()
+            quotations[endpoint] = " ".join(words.split())
+            return f'[{source}]: "{words}"\nScout quotation', {}
 
         pool.chat.side_effect = chat
         _, trace = pipeline.run_pipeline("Question", pool)
@@ -364,11 +370,16 @@ class SectionRetrievalTest(unittest.TestCase):
         self.assertIn("15_usc_7001.md [FULL SECTION]", other)
         self.assertIn("recent_rulemakings_2024_2026.md", other)
         draft_prompt = messages["drafter:None"]
-        self.assertEqual(draft_prompt.count("Scout quotation"), 4)
+        self.assertEqual(len(quotations), 4)
+        self.assertNotIn("Scout quotation", draft_prompt)
+        for words in quotations.values():
+            self.assertIn(words, draft_prompt)
         self.assertNotIn("primary_docs", draft_prompt)
         self.assertNotIn("12:1006", draft_prompt)
         self.assertNotIn("corpus/", draft_prompt)
         review = messages["repair:None"]
         self.assertIn("Question:\nQuestion", review)
         self.assertIn("Draft Memo to Audit & Fix:\nMemo", review)
-        self.assertEqual(review.count("Scout quotation"), 4)
+        self.assertNotIn("Scout quotation", review)
+        for words in quotations.values():
+            self.assertIn(words, review)
