@@ -7,7 +7,10 @@ Pipeline stages:
   3. 4 Parallel Scouts (split 2/2 across Q and M) pick numbered passages; evidence_grounding.py copies
      those words from the text each Scout was shown, and lists each required authority still missing
   4. Zero-context Fresh Drafter (single or optional --parallel-draft 2-way split)
-  5. In-process legal_lint.py gate + evidence check + optional 1-shot citation repair
+  5. Ordinary review (default) with optional citation repair, or verified line edits.
+     --review-mode patch: one reviewer proposes replacements; split: a separate editor writes them.
+     Both modes verify edits in a fresh call and roll back the batch on rejection.
+     Final citation warnings and source-gap disclosures still apply in every mode.
 
 A saved run can be replayed without any model: see replay_evidence and check_memo.
 
@@ -41,6 +44,7 @@ if str(ROOT / "scripts") not in sys.path:
 import evidence_grounding as grounding
 import legal_lint
 import search_corpus
+import targeted_review
 
 DEFAULT_MODELS_YAML = ROOT / "evals/models.yaml"
 DEFAULT_PLANNER_MAX_TOKENS = 8192
@@ -1068,7 +1072,7 @@ def source_catalog(corpus_dir: Path) -> list[tuple[grounding.Excerpt, dict[str, 
 
 
 def authority_text(
-    corpus_dir: Path, catalog: list[tuple[grounding.Excerpt, dict[str, Any]]], authority: str
+    corpus_dir: Path, catalog: list[tuple[grounding.Excerpt, dict[str, Any]]], authority: str, *, max_chars: int | None = None
 ) -> str | None:
     """Look up a cited section by title, number and paragraph, never by search rank.
 
@@ -1090,6 +1094,8 @@ def authority_text(
     # Center a long section's window on the cited paragraph, and keep it small enough
     # that one section does not use up the room for the others.
     limit = 12000 if cites[0].pins else 22000
+    if max_chars is not None:
+        limit = min(limit, max_chars)
     for chunk in map(dict, chunks):
         if cites[0].kind == "CFR":
             if chunk["heading"].startswith("§") and chunk["heading"] != found[0]["heading"]:
@@ -1162,21 +1168,47 @@ def required_authorities(
     return list(required.values())
 
 
-def supply_required(corpus_dir: Path, required: list[dict[str, Any]], raw_by_track: list[str]) -> list[str]:
-    """Add the exact text of each required section that the corpus holds but retrieval missed."""
+def supply_required(corpus_dir: Path, required: list[dict[str, Any]], raw_by_track: list[str],
+                    audit: list[dict[str, Any]] | None = None) -> list[str]:
+    """Reserve each Scout's own additions first, then use spare slots for whole excerpts."""
     raw = list(raw_by_track)
     catalog = source_catalog(corpus_dir)
     supplied = [s for text in raw for s in grounding.parse_excerpts(text, corpus_dir.parent)]
     room = [REQUIRED_TEXT_CHARS] * len(raw)
+    pending = []
+
+    def place(need, text, idx):
+        addition = ("\n\n" if raw[idx] else "") + text
+        if len(addition) > room[idx]:
+            return False
+        raw[idx] += addition
+        room[idx] -= len(addition)
+        supplied.extend(grounding.parse_excerpts(text, corpus_dir.parent))
+        if audit is not None:
+            audit.append(dict(authority=need["authority"], assigned=need["track"], track=idx + 1,
+                              chars=len(addition), status="added"))
+        return True
+
     for need in required:
-        idx = need["track"] - 1
         if not need.get("in_corpus") or any(grounding.supplies(need["authority"], s) for s in supplied):
             continue
         text = authority_text(corpus_dir, catalog, need["authority"])
-        if text and len(text) <= room[idx]:
-            raw[idx] = "\n\n".join(filter(None, [raw[idx], text]))
-            room[idx] -= len(text)
-            supplied += grounding.parse_excerpts(text, corpus_dir.parent)
+        if text and not place(need, text, need["track"] - 1):
+            pending.append((need, text))
+    for need, text in pending:
+        if any(grounding.supplies(need["authority"], s) for s in supplied):
+            continue
+        choices = sorted(range(len(room)), key=room.__getitem__, reverse=True)
+        if any(place(need, text, i) for i in choices):
+            continue
+        # Use a smaller exact section window only if the named paragraph still resolves.
+        cites = legal_lint.find_citations(need["authority"])
+        if cites and cites[0].pins and room[choices[0]] > 200:
+            window = authority_text(corpus_dir, catalog, need["authority"], max_chars=room[choices[0]] - 200)
+            if window and place(need, window, choices[0]):
+                continue
+        if audit is not None:
+            audit.append(dict(authority=need["authority"], assigned=need["track"], status="budget"))
     return raw
 
 
@@ -1389,6 +1421,7 @@ def run_pipeline(
     corpus_dir: Path = ROOT / "corpus",
     scratch_dir: Path | None = None,
     parallel_draft: bool = False,
+    review_mode: str = "ordinary",
     planner_max_tokens: int = DEFAULT_PLANNER_MAX_TOKENS,
     scout_max_tokens: int = DEFAULT_SCOUT_MAX_TOKENS,
     drafter_max_tokens: int | None = None,
@@ -1413,6 +1446,7 @@ def run_pipeline(
     trace: dict[str, Any] = {
         "parallel_draft": parallel_draft,
         "config": {
+            "review_mode": review_mode,
             "planner_max_tokens": planner_max_tokens,
             "scout_max_tokens": scout_max_tokens,
             "drafter_max_tokens": effective_drafter_max_tokens,
@@ -1471,7 +1505,8 @@ def run_pipeline(
         corpus_dir, question, tracks, selected
     )
     # Search can miss a required source or cut it off, so check what was really supplied.
-    raw_by_track = supply_required(corpus_dir, required, raw_by_track)
+    trace["required_packing"] = []
+    raw_by_track = supply_required(corpus_dir, required, raw_by_track, trace["required_packing"])
     sources = [grounding.parse_excerpts(raw, corpus_dir.parent) for raw in raw_by_track]
     cases = []
     for idx, track in enumerate(tracks):
@@ -1587,7 +1622,7 @@ def run_pipeline(
 
     draft_md = review_and_lint(
         question, draft_md, evidence_packet, pool, trace, corpus_dir, scratch_dir,
-        draft_max_words, effective_repair_max_tokens,
+        draft_max_words, effective_repair_max_tokens, review_mode,
     )
     trace["total_elapsed_s"] = round(time.monotonic() - t_total, 2)
     return draft_md, trace
@@ -1603,25 +1638,39 @@ def review_and_lint(
     scratch_dir: Path | None,
     draft_max_words: int,
     effective_repair_max_tokens: int,
+    review_mode: str = "ordinary",
 ) -> str:
     """Decide the original issues from source evidence, then check the final memo."""
     t0 = time.monotonic()
     ep_rev = pool.pick("repair")
-    reviewer_system = REVIEWER_SYSTEM.format(draft_max_words=draft_max_words)
-    review_user = (
-        f"Question:\n{question}\n\n"
-        f"Draft Memo to Audit & Fix:\n{draft_md}\n\n"
-        f"Verified Verbatim Evidence Packets:\n{evidence_packet}"
-    )
-    reviewed_md, review_meta = pool.chat(
-        ep_rev,
-        reviewer_system,
-        review_user,
-        temperature=0.1,
-        max_tokens=effective_repair_max_tokens,
-    )
-    if reviewed_md.strip():
-        draft_md = reviewed_md.strip() + "\n"
+    if review_mode == "ordinary":
+        reviewer_system = REVIEWER_SYSTEM.format(draft_max_words=draft_max_words)
+        review_user = (
+            f"Question:\n{question}\n\n"
+            f"Draft Memo to Audit & Fix:\n{draft_md}\n\n"
+            f"Verified Verbatim Evidence Packets:\n{evidence_packet}"
+        )
+        reviewed_md, review_meta = pool.chat(
+            ep_rev, reviewer_system, review_user, temperature=0.1, max_tokens=effective_repair_max_tokens
+        )
+        if reviewed_md.strip():
+            draft_md = reviewed_md.strip() + "\n"
+    else:
+        def ask(stage, system, data):
+            text, meta = pool.chat(
+                ep_rev, system, json.dumps(data, ensure_ascii=False),
+                temperature=0.0, max_tokens=effective_repair_max_tokens,
+            )
+            return (text if meta.get("finish_reason") in (None, "stop") else ""), meta
+
+        def passes(text):
+            return check_memo(text, evidence_packet, corpus_dir)["status"] == "PASS"
+
+        original = check_memo(draft_md, evidence_packet, corpus_dir)
+        issues = {k: original[k] for k in ("unverified_citations", "placeholders")}
+        draft_md, review_meta = targeted_review.review(
+            review_mode, question, draft_md, evidence_packet, issues, ask, passes
+        )
     trace["stages"]["reviewer"] = {
         "elapsed_s": round(time.monotonic() - t0, 2),
         **review_meta,
@@ -1633,7 +1682,7 @@ def review_and_lint(
     legal_lint.append_lint_trace(corpus_dir, lint_report)
     repaired = False
     repair_meta = None
-    if lint_report["status"] == "FAIL" and (
+    if review_mode == "ordinary" and lint_report["status"] == "FAIL" and (
         lint_report["unverified_citations"] or lint_report["placeholders"]
     ):
         ep_r = pool.pick("repair")
@@ -1750,6 +1799,8 @@ def main() -> int:
     parser.add_argument(
         "--trace-out", type=Path, help="Optional path to save timing/usage JSON trace"
     )
+    parser.add_argument("--review-mode", choices=("ordinary", "patch", "split"), default="ordinary",
+                        help="Full rewrite, reviewer patches, or separate defect finder and editor")
     args = parser.parse_args()
 
     q = (
@@ -1773,6 +1824,7 @@ def main() -> int:
         pool,
         scratch_dir=args.scratch_dir,
         parallel_draft=args.parallel_draft,
+        review_mode=args.review_mode,
         planner_max_tokens=args.planner_max_tokens,
         scout_max_tokens=args.scout_max_tokens,
         drafter_max_tokens=args.drafter_max_tokens,
