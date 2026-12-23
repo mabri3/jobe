@@ -883,6 +883,25 @@ Eight fresh OpenAI Sol medium sessions graded the saved answers before any subse
 
 On 31 identical research answers, the new grades differed from the earlier Sol max grades by 6.42 points on average in absolute terms. The sessions and surrounding answers also changed. These repeated development questions show no consistent benefit from full rewrites. The standing reference grades, development champion and official gates remain unchanged.
 
+### Sol Medium in all generation roles
+
+OpenAI GPT-6.2 Sol Medium handled planning, section selection, quotation extraction, drafting, review and citation repair on the same ten development questions. Its main practical recommendations agreed with both Ember runs on all ten. The detailed grades differed.
+
+| Version | Mean | Weakest two | Lowest | Above 90 | Critical misses |
+|---|---:|---:|---:|---:|---:|
+| Ember 1.1 first | 85.6 | 59 | 59 | 6/10 | 1/26 |
+| Ember 1.1 repeat | 85.1 | 62.5 | 51 | 4/10 | 1/26 |
+| Sol Medium drafts | 90.2 | 63.5 | 63 | 7/10 | 1/26 |
+| Sol Medium delivered | 91.7 | 66 | 63 | 8/10 | 0/26 |
+
+**Keep the reviewer for Sol for now.** On the eight research answers, the mean rose from 87.75 to 89.625. Three improved, five tied and none lost points. All three gains came from supplementary checks, including one critical omission. The relevant text was present in the reviewer’s output before the four citation repairs. The two unchanged quick controls scored 100 both times. Two material errors outside the rubric persisted. Three delivered answers still had citation warnings.
+
+**Quotation accuracy needs separate attention.** In a supplemental check, 162 of 627 longer Sol quotations shared no eight consecutive word tokens with the excerpts given to that extraction call. For 32, no such match appeared in any supplied excerpts for the question. Both Ember runs had zero misses under this partial-match test across 1,461 quotations. The check covered single-line quotations of at least ten tokens, excluding marked omissions. A partial match cannot verify a whole quotation.
+
+All ten answers were delivered. One provider-filtered extraction was excluded; 69 other turns succeeded. All 14 tracked section selections reached extraction. The review gain persisted when the affected question was excluded. Two fresh Sol Max sessions scored drafts and delivered answers separately using the existing 80/20 weighting. The author and grader share a model family. A separate local grader credited 21 of 26 critical checks on the delivered answers and agreed with Sol Max on 50 of 62 comparable credit decisions.
+
+This is one run on familiar questions with different provider settings from Ember. It supports a modest review benefit for this Sol run. The selected Qwen result remains higher at 93.4 with a weakest-two mean of 87. Production and the official gates are unchanged.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
