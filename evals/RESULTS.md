@@ -919,6 +919,35 @@ an eight-word sequence to that Scout's verified packet. One Sol response yielded
 passages. Full-text overlap alone cannot establish correct attribution. These are extraction
 checks on existing responses; the revised prompts and resulting legal answers remain unscored.
 
+### Numbered passage selection: Sol and Sonnet
+
+Both arms used the same 31 archived Scout inputs from eight development questions,
+with the same unavailable track omitted. Two quick questions went directly to drafting.
+Each model selected passages, drafted, reviewed and handled its own repairs. Separate
+Sol Max sessions graded 66 issues and reviewed each full answer using the frozen criteria.
+
+| Measure | Sol Medium | Sonnet 5.6 Max |
+| --- | ---: | ---: |
+| Mean / 100 | 92.2 | 96.5 |
+| Weakest two mean | 76.5 | 92.5 |
+| Minimum | 74 | 90 |
+| Answers above 90 | 6 | 9 |
+| Critical misses | 0 | 0 |
+| Issues credited / 66 | 57 | 60 |
+| Additional error findings (answers affected) | 6 (4) | 11 (7) |
+| Citation repair calls | 4 | 7 |
+| Research answers with unresolved pipeline lint failures | 1 | 0 |
+| Generation time, four slots per arm | 6m 16s | 34m 21s |
+
+All 62 Scout replies parsed as JSON. All 292 Sol and 281 Sonnet address entries resolved
+to supplied passages, including ranges. Sol abstained once. The parser rejected 19 and
+11 missing-source reports respectively for lacking a recognizable citation. Neither run
+repeated the previously observed unsupported wording. Both omitted a supplied deadline
+on the same question. The earlier Sol run averaged 91.7 with a weakest-two mean of 66.
+This comparison includes changed evidence handling, drafting instructions and citation
+checks. It measures one run per model on familiar questions at different reasoning settings.
+The additional findings are reviewer judgments outside the score. No official gate was run.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
