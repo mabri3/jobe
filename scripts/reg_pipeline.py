@@ -10,6 +10,7 @@ Pipeline stages:
   5. Ordinary review (default) with optional citation repair, or verified line edits.
      --review-mode patch: one reviewer proposes replacements; split: a separate editor writes them.
      Both modes verify edits in a fresh call and roll back the batch on rejection.
+     --review-mode atomic: one fresh draft per issue, independent reviews and verified edits.
      Final citation warnings and source-gap disclosures still apply in every mode.
 
 A saved run can be replayed without any model: see replay_evidence and check_memo.
@@ -45,6 +46,7 @@ import evidence_grounding as grounding
 import legal_lint
 import search_corpus
 import targeted_review
+import atomic_review
 
 DEFAULT_MODELS_YAML = ROOT / "evals/models.yaml"
 DEFAULT_PLANNER_MAX_TOKENS = 8192
@@ -1428,6 +1430,8 @@ def run_pipeline(
     scout_max_words: int = DEFAULT_SCOUT_MAX_WORDS,
     draft_max_words: int = DEFAULT_DRAFT_MAX_WORDS,
 ) -> tuple[str, dict[str, Any]]:
+    if review_mode == "atomic" and parallel_draft:
+        raise ValueError("atomic review uses issue drafts; omit --parallel-draft")
     t_total = time.monotonic()
     effective_drafter_max_tokens = (
         drafter_max_tokens
@@ -1573,7 +1577,29 @@ def run_pipeline(
     # Stage 4: Zero-Context Fresh Drafter (single or optional --parallel-draft)
     t0 = time.monotonic()
     drafter_user = f"Question:\n{question}\n\nVerified Verbatim Evidence Packets:\n{evidence_packet}"
-    if parallel_draft:
+    if review_mode == "atomic":
+        def ask(stage, system, user):
+            role = "drafter" if stage.startswith("issue") else "repair"
+            return pool.chat(pool.pick(role), system, user, temperature=0.0,
+                             max_tokens=effective_drafter_max_tokens if role == "drafter"
+                             else effective_repair_max_tokens)
+
+        research = atomic_review.Research(question, evidence_packet, ask)
+        research.plan()
+        if not research.trace["tasks"]:
+            raise RuntimeError("Atomic planning failed; no memo issued: " +
+                               research.trace["failures"]["partner"])
+        research.supplement(atomic_review.exact_lookup(sys.modules[__name__], corpus_dir))
+        evidence_packet = atomic_review.expanded_packet(research, grounding)
+        research.solve()
+        draft_md = atomic_review.assembled(research.trace["answers"])
+        trace["stages"]["drafter"] = {
+            "elapsed_s": round(time.monotonic() - t0, 2), "mode": "atomic",
+            "calls": [data["meta"] for key, data in research.trace["calls"].items() if key.startswith("issue")],
+        }
+        if scratch_dir:
+            (scratch_dir / "expanded_evidence.md").write_text(evidence_packet, encoding="utf-8")
+    elif parallel_draft:
         ep_a = pool.pick("parallel_drafters", idx=0)
         ep_b = pool.pick("parallel_drafters", idx=1)
         with ThreadPoolExecutor(max_workers=2) as ex:
@@ -1623,6 +1649,7 @@ def run_pipeline(
     draft_md = review_and_lint(
         question, draft_md, evidence_packet, pool, trace, corpus_dir, scratch_dir,
         draft_max_words, effective_repair_max_tokens, review_mode,
+        research if review_mode == "atomic" else None,
     )
     trace["total_elapsed_s"] = round(time.monotonic() - t_total, 2)
     return draft_md, trace
@@ -1639,11 +1666,21 @@ def review_and_lint(
     draft_max_words: int,
     effective_repair_max_tokens: int,
     review_mode: str = "ordinary",
+    research: atomic_review.Research | None = None,
 ) -> str:
     """Decide the original issues from source evidence, then check the final memo."""
     t0 = time.monotonic()
-    ep_rev = pool.pick("repair")
-    if review_mode == "ordinary":
+    if review_mode == "atomic":
+        if research is None or question != research.question or draft_md != atomic_review.assembled(research.trace["answers"]):
+            raise ValueError("atomic review requires matching issue drafts")
+        if evidence_packet != atomic_review.expanded_packet(research, grounding):
+            raise ValueError("atomic evidence changed")
+        draft_md = atomic_review.finish(
+            research, draft_md, lambda text: check_memo(text, evidence_packet, corpus_dir)["status"] == "PASS"
+        )
+        review_meta = research.trace
+    elif review_mode == "ordinary":
+        ep_rev = pool.pick("repair")
         reviewer_system = REVIEWER_SYSTEM.format(draft_max_words=draft_max_words)
         review_user = (
             f"Question:\n{question}\n\n"
@@ -1656,6 +1693,8 @@ def review_and_lint(
         if reviewed_md.strip():
             draft_md = reviewed_md.strip() + "\n"
     else:
+        ep_rev = pool.pick("repair")
+
         def ask(stage, system, data):
             text, meta = pool.chat(
                 ep_rev, system, json.dumps(data, ensure_ascii=False),
@@ -1799,8 +1838,8 @@ def main() -> int:
     parser.add_argument(
         "--trace-out", type=Path, help="Optional path to save timing/usage JSON trace"
     )
-    parser.add_argument("--review-mode", choices=("ordinary", "patch", "split"), default="ordinary",
-                        help="Full rewrite, reviewer patches, or separate defect finder and editor")
+    parser.add_argument("--review-mode", choices=("ordinary", "patch", "split", "atomic"), default="ordinary",
+                        help="Full review, patches, separate editor, or scoped research and issue drafts")
     args = parser.parse_args()
 
     q = (
