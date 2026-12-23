@@ -976,6 +976,34 @@ shorter (396 versus 1,916 words on average). Additional findings are raw reviewe
 counts outside the rubric. These single runs on familiar questions do not isolate
 the effect of individual pipeline stages or establish a general accuracy advantage.
 
+### Sonnet High and Gemini Helium High on fixed passage inputs
+
+Both runs used the preceding ten questions, 31 Scout inputs and four generation slots.
+Separate Sol Max sessions scored 66 issues and reviewed all ten answers per run.
+Times exclude grading. Helium ran through Antigravity in sandboxed plan mode with
+the instructions and user request combined. Sonnet used Claude CLI with separate
+system and user messages. These times include provider and CLI overhead.
+
+| Measure | Sonnet 5.6 High | Gemini Helium High |
+| --- | ---: | ---: |
+| Mean / 100 | 91.4 | 93.3 |
+| Weakest two mean | 67.5 | 81.5 |
+| Minimum | 56 | 79 |
+| Above 90 | 7 | 7 |
+| Critical misses | 1 | 0 |
+| Issues credited / 66 | 61 | 57 |
+| Additional error findings (answers affected) | 9 (6) | 8 (6) |
+| Citation repairs / unresolved research answers | 6 / 0 | 8 / 3 |
+| Generation time | 9m 06s | 17m 18s |
+
+All 62 Scout replies parsed as JSON and all 598 address entries resolved. The
+missing-source parser rejected five Sonnet and 12 Helium reports without recognizable
+citations. A CLI wrapper flagged language in one successful Helium answer as a
+permission error. The original one-turn response was verified and retained unchanged.
+Sonnet High missed the same critical issue as Medium on their lowest-scoring answer.
+The weighted mean reflects issue weights, so credit on more issues need not yield a
+higher score. Single observations on familiar questions; no official gate was run.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
