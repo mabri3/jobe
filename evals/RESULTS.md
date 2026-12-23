@@ -1144,6 +1144,27 @@ flagged the known reversal and 12 other reviews among 60. A manually scoped edit
 preserved the unrelated condition in a simulation. Automated scope selection and
 live legal accuracy remain untested. Neither safeguard was put into production.
 
+### Required authorities and targeted review: development checks
+
+The private grader now follows explicit primary-source references one hop in
+title-qualified batches, prioritizing incorporations within a separate character
+budget. Regrading four unchanged answers with Sol High reproduced all four
+scores. Two unsupported findings became incomplete after the incorporated text
+was supplied. The historical totals stand.
+
+On the saved retrieval failure, moving a required excerpt to another Scout
+restored the missing source and its checklist entry without exceeding any
+supplemental budget. This measured source availability only.
+
+Two opt-in review modes ran on one archived development draft with a known
+revision error. PaidFish Max selected the targets without manual annotations.
+Direct patches changed five lines; separate diagnosis and editing changed two.
+Both preserved the previously reversed condition, passed citation checks and
+scored 100 on the original criteria in separate Sol High sessions. The separate
+editor's memo had one additional error finding; direct patches had none.
+The five PaidFish calls cost approximately $0.05 excluding grading. One selected
+case cannot establish a quality advantage. Ordinary review remains the default.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
