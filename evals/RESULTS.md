@@ -1299,6 +1299,30 @@ marked down 36 of those 57 items. The assignment, source packets and grouping
 also differed, so this comparison cannot isolate the checklist's effect.
 These are model judgments on development data. Ordinary review remains the default.
 
+### Can PaidFish prepare its own review checklist?
+
+For each unchanged development memo, PaidFish Max first saw only the client
+question and original verified evidence. A fresh session received its checklist
+alongside the same whole-memo inputs and five-finding limit as the single pass.
+All 60 requests verified. The 30 checklists contained 297 checks (5–14 each).
+Generation took 18 minutes 24 seconds at eight concurrent slots and cost
+about $0.92 ($0.30 planning, $0.62 review), excluding independent grading.
+
+| Cases | Silent reviews | Confident errors found | Hidden omissions found | Prior deductions identified | False alarms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20 additional | 17 | 1/3 | 2/13 | 7/38 | 0 |
+| 10 familiar | 5 | 0/3 | 0/8 | 2/19 | 1 |
+| All 30 | 22 | 1/6 | 2/21 | 9/57 | 1 |
+
+Sol High matched five findings to reference risks (including one previously
+uncertain concern), accepted three additional findings outside that reference
+set and rejected one. Both methods caught the same confident error. The
+checklist gained one hidden omission and lost another, failing the retention
+criterion. On the separate item comparison it retained all eight previously
+identified deductions and added one. These measures overlap and cannot be
+added. One run per method cannot separate checklist effects from model
+variation. No memos were edited. Ordinary review remains the default.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
