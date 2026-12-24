@@ -1498,6 +1498,44 @@ was excluded. Eleven calls were rejected and 66 unstarted. Estimated PaidFish
 spend was $2.27 including two empty initial responses, excluding grading.
 No memo or default changed.
 
+### Completed follow-up: which recovered passages helped the reviewer?
+
+The 77 outstanding requests completed on OpenCode Go DeepSeek V4.1 Flash
+at max effort. Two FreeFish quota refusals produced no answers. The study
+preserved all completed PaidFish outputs and judgments. All 126 downstream
+requests returned responses; the earlier incomplete review remains excluded.
+The 25 Sol High grading batches cover both phases. These mixed-provider results
+supersede the partial legal comparison above.
+
+| Method | Cases | Hidden omissions found | Confident errors found | Accepted alerts | False alarms | Unresolved alerts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original explicit review | 16 | 4/20 | 3/5 | 15 | 10 | 2 |
+| Complete short subdivisions | 16 | 5/20 | 3/5 | 17 | 6 | 4 |
+| Classify each paragraph | 15 | 4/17 | 4/5 | 21 | 10 | 7 |
+| Review exclusions independently | 16 | 6/20 | 4/5 | 28 | 8 | 6 |
+| Check prerequisites of proposed advice | 16 | 10/20 | 3/5 | 30 | 5 | 16 |
+| Separate law and action verdicts | 16 | 4/20 | 2/5 | 16 | 12 | 3 |
+| Exclusions plus advice prerequisites | 16 | 9/20 | 2/5 | 26 | 9 | 10 |
+
+Advice-driven research surfaced seven of the nine skipped obligations whose
+passages it restored. It lost one prior hidden detection and traded one prior
+confident-error detection for another. The combined method restored ten
+passages but surfaced only five of those obligations. Independent exclusion
+review gained a confident-error detection without losing one and missed one
+previously detected omission. No method retained all prior serious detections.
+Across the 15 cases common to every method, advice-driven review found eight
+hidden omissions versus four at baseline.
+
+The ten cases from the less familiar set showed a smaller benefit: advice-driven
+review moved hidden detections from four to five, held confident errors at two,
+and raised false alarms from four to five and unresolved alerts from one to
+eleven. Some alerts cited material absent from the grader's packet. Missing
+grader evidence leaves validity open. These results measure issue detection
+on selected development memos before challenge. They do not establish better
+final advice, a provider effect or generalization. The Go sessions reported
+zero marginal cost; subscription and grading costs are excluded. Ordinary
+review remains the default.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
