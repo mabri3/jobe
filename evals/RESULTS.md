@@ -1835,6 +1835,25 @@ checks were inconclusive. This review prompt failed the advancement criteria.
 The result does not establish a model capability limit. No expansion or
 production change.
 
+### Detection-only review of the same three saved drafts
+
+Three local calls used the frozen inputs and a structured verification
+prompt. No new drafts or external grading calls were made. Two reports
+completed. One hit the 24,576-token limit during its final list and was
+retained as partial. Mean reported reasoning tokens rose from 191 to 3,604.
+
+Manual comparison against the original eight-check judgments found no
+correct identification of either critical miss or any of six other missed
+checks in the available text. The two complete reports alone missed one
+critical and four other checks. A reviewer had to identify the specific
+defect; mentioning the relevant provision alone did not count. No proposed
+correction on the highest-scoring draft appeared to turn correct advice
+into incorrect advice, although several flags were unwarranted.
+
+The completed critical miss alone failed the gate. No downstream patching,
+additional trials or production changes followed. This result is specific
+to one scenario and the existing rubric.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
