@@ -1432,6 +1432,35 @@ reported list cost over 27 minutes 27 seconds. PaidFish used OpenCode at
 eight slots. Grading and original authoring are excluded. The different
 runtimes and single development run limit generalization. No default changed.
 
+### Helium High comparison on the same 30 memos
+
+The Helium run generated 411 checks and 145 alerts. Twenty-six memos hit the
+five-alert cap. Sol High accepted 55 alerts before challenge, rejected 68,
+left 21 uncertain and marked one duplicate. The challenge removed 30 false
+alarms and seven accepted alerts, including one hidden omission. Retained
+results include ten reservations.
+
+| Development cases | Confident errors | Hidden omissions | Accepted | False | Uncertain | Duplicate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 additional | 3/3 | 7/13 | 32 | 20 | 11 | 1 |
+| 10 familiar | 0/3 | 0/8 | 16 | 18 | 4 | 0 |
+| All 30 | 3/6 | 7/21 | 48 | 38 | 15 | 1 |
+
+Of 48 accepted alerts, 31 were outside the frozen reference set. They may
+overlap other models' additional findings. All three retained confident errors
+and five of the seven hidden omissions also appeared in PaidFish's retained
+results. One retained hidden omission was unique across all three runs.
+Twenty prior graded deficiencies overlapped accepted pre-challenge alerts.
+
+The Antigravity CLI requested gemini-helium-high at high effort, with two
+concurrent slots, a combined instruction and data prompt and isolated scratch
+directories. Its 90 single-turn responses took about 59 minutes including
+recovery. The envelopes did not confirm effective model, effort or dollar cost.
+One successful JSON response triggered a wrapper warning on legal wording.
+Its exact saved response passed independent input and schema checks and was
+reused without regeneration. These are development comparisons judged by a
+model. No production change.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
