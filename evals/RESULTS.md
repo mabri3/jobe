@@ -1782,6 +1782,22 @@ one assembled answer. Generation took 138 seconds. All three stopped
 normally without repetition flags; two internal ending checks were
 inconclusive. No broader evaluation or production change.
 
+### Isolated questions with a shared evidence packet
+
+Three parallel calls used identical requests except for the assigned question.
+Each received the entire packet from the focused provisions and interpretations
+trial. The prior isolated requests changed only in their evidence blocks.
+Sol High scored the unedited assembly 35/100, with four of eight checks
+correct, one critical miss and three additional errors. A response revisited
+a question assigned elsewhere and contradicted its answer. Citation lint
+flagged a commentary reference formatted as a regulatory subsection.
+
+The earlier issue-specific assembly scored 53. Bundled answers with the
+shared packet averaged 63.7. These are descriptive comparisons on one case.
+Generation took 152 seconds. All three calls stopped normally without
+repetition flags; two internal ending checks remained inconclusive.
+No broader evaluation or production change.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
