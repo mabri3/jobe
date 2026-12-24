@@ -1601,6 +1601,30 @@ raise the mean to 78.7; the recorded result remains 70.7. This diagnostic
 compares one draw per model on development questions with preassembled
 research. It does not isolate model size or establish end-to-end performance.
 
+### Neutrino-2: separate requests within the seven lower-scoring cases
+
+A medium-effort pass divided each client's requests into verbatim clauses.
+Six cases yielded 16 assignments. Each isolated xhigh answer saw one assigned
+clause plus the full original question and evidence. Python concatenated the
+answers unchanged. One missing conjunction and punctuation were restored
+from the original input before verifying every partition. The remaining
+single-request case reused its original answer and grade.
+
+| Same seven development cases | Original | Separate requests |
+| --- | ---: | ---: |
+| Weighted mean | 59.6 | 62.7 |
+| Correct checks | 30/47 | 31/47 |
+| Critical misses | 4 | 2 |
+| Additional errors / uncertainties | 13 / 6 | 10 / 5 |
+| Answer words | 15,018 | 17,528 |
+
+One score rose by 54 points, three fell by 32 points combined and three were
+unchanged. Among the six actually split, the mean rose from 66.2 to 69.8.
+The 23 local calls took 21.1 minutes in total. Six independent Sol High
+assessments used the same questions, authorities and checks as before.
+Selecting low prior scores and drawing fresh responses limits inference.
+This test retained the full packet and did not route authorities.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
