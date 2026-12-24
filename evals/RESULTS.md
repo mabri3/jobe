@@ -1571,6 +1571,36 @@ the frozen checks; the historical Sol Max assessments were batched. These
 differences and sampling variation limit attribution to prompt design.
 The single prompt did not meet the existing release criteria. No default changed.
 
+### Neutrino-2 versus Ember on identical single-message inputs
+
+All ten local responses completed normally in 886 seconds of sequential
+generation. The endpoint identified itself as Neutrino-2. We requested xhigh,
+temperature 1 and top-p 0.95. The server did not independently confirm effective
+effort or parameter count. Each message matched the saved Ember user text.
+Sol High graded each answer separately with the same facts, authorities and
+66 checks used for Ember. No answer was revised or resampled.
+
+| Measure | Ember 1.1 Max | Neutrino-2 |
+| --- | ---: | ---: |
+| Weighted mean | 91.3 | 70.7 |
+| Weakest two mean | 79 | 12.5 |
+| Above 90 | 5/10 | 3/10 |
+| Original questions | 96 | 71.5 |
+| Supplemental checks | 72.5 | 67.5 |
+| Correct checks | 53/66 | 47/66 |
+| Critical misses | 1/26 | 4/26 |
+| Additional errors / uncertainties | 6 / 7 | 19 / 9 |
+
+Neutrino-2 scored higher once, tied four times and scored lower five times.
+Two cases accounted for 175 of the 206 total points separating the runs.
+One answer identified the correct trigger but later attributed an unstated
+fact to the client copy. In another, the model gave the correct operational
+direction, then qualified it because its packet lacked a definition that the
+grader had. The latter check carried 80 points. Crediting it fully would
+raise the mean to 78.7; the recorded result remains 70.7. This diagnostic
+compares one draw per model on development questions with preassembled
+research. It does not isolate model size or establish end-to-end performance.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
