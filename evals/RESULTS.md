@@ -1716,6 +1716,37 @@ and continued with a separate duty. This is a plausible contributor to one
 error. The runs do not establish causation or a reliable prompt improvement.
 The three trials concern one case. No default changed.
 
+### Neutrino-2: rotating three evidence packets on one development case
+
+Each of three local endpoints answered the same question once per packet
+in rotated order. All nine used the guide's verdict-first template, one
+isolated call, xhigh requested and a 24,576-token completion limit. The
+optional computed-facts block was omitted. No rewrite or second author
+was used. Sol High assessed each first answer on the same eight checks.
+
+| Packet | Scores in fixed endpoint order | Mean | Target correct | Critical misses | Additional errors | Citation lint passed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Existing excerpts | 74, 95, 69 | 79.3 | 3/3 | 1 | 9 | 2/3 |
+| Complete core regulatory text | 64, 85, 46 | 65.0 | 2/3 | 2 | 5 | 3/3 |
+| Focused provisions with official interpretations | 80, 62, 49 | 63.7 | 2/3 | 4 | 5 | 1/3 |
+
+The second packet restored the full core provisions, including the skipped
+alternative. The third retained the complete error-resolution and retention
+rules, narrowed coverage material and paired relevant text with official
+interpretations. It was the longest input. This design cannot isolate the
+effect of adding commentary from other changes to the packet.
+
+No configuration scored above 90 with zero critical misses on all three
+attempts. All nine missed the same supporting obligation despite its presence
+in every packet. The highest-scoring answer included a nonexistent citation
+and four additional errors outside the weighted score. Citation flags also
+included references to commentary formatted as regulatory subsections.
+
+All responses stopped normally without a reported repetition stop. A coarse
+end-punctuation check was inconclusive on seven internal traces. All visible
+answers had complete endings. The unit of analysis is one question; nine
+responses do not establish generalization. No broader run or default change.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
