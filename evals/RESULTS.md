@@ -1536,6 +1536,41 @@ final advice, a provider effect or generalization. The Go sessions reported
 zero marginal cost; subscription and grading costs are excluded. Ordinary
 review remains the default.
 
+### Ember 1.1 Max: one direct answer from each saved evidence packet
+
+Each of ten development questions went into one user message with the first
+Ember run's original drafting evidence and the same self-audit instructions.
+There was no system message, tool use, review, repair or second author turn.
+The existing pilot answer and verified assessment were reused. Nine new
+answers completed in 64 seconds at up to four concurrent requests. All ten
+answers and 66 check results verified against their scheduled inputs.
+
+| Measure | Earlier pipeline | Repeat pipeline | One message |
+| --- | ---: | ---: | ---: |
+| Weighted mean | 85.6 | 85.1 | 91.3 |
+| Mean excluding pilot | 88.6 | 88.9 | 92.0 |
+| Weakest two mean | 59 | 62.5 | 79 |
+| Above 90 | 6/10 | 4/10 | 5/10 |
+| Original questions (80% weight) | 87 | 84.5 | 96 |
+| Supplemental checks (20% weight) | 80 | 87.5 | 72.5 |
+| Checks correct | 53/66 | 55/66 | 53/66 |
+| Critical misses | 1/26 | 1/26 | 1/26 |
+| Additional errors / uncertainties | 3 / 15 | 4 / 6 | 6 / 7 |
+
+The single prompt improved three cases, tied five and lost two against the
+first run. Against the repeat it improved four, tied three and lost three.
+It met the exploratory comparison criterion on mean, weakest two and critical
+miss count. The gain came from the heavily weighted original questions.
+Additional errors are outside the weighted score.
+
+The ten direct calls used 56,115 input and 89,940 output tokens ($0.0354 at
+list price, zero direct Go charge). They reused completed research. The prior
+full pipelines included research, so their costs cannot establish end-to-end
+savings. Grading is excluded. Sol High graded individual responses using
+the frozen checks; the historical Sol Max assessments were batched. These
+differences and sampling variation limit attribution to prompt design.
+The single prompt did not meet the existing release criteria. No default changed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
