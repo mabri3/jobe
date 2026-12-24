@@ -1765,6 +1765,23 @@ additional errors came with more critical misses, so the candidate failed
 the advancement criterion. One fresh answer per endpoint cannot establish
 an ordering effect. No broader evaluation or default change.
 
+### Three isolated calls on one development case
+
+Three local endpoints answered one question each in parallel using the
+guide protocol and issue-specific verbatim excerpts. Sol High scored the
+three unchanged responses assembled in client order at 53/100 (three
+of eight checks correct, one critical miss and one additional error).
+Citation lint passed. A separate synthesis written after grading was
+excluded from the score.
+
+One packet omitted a qualification that appeared in another. The first
+response went beyond its assigned question and contradicted the second.
+Another response contradicted its own timing advice. The earlier bundled
+means were 79.3 and 83.0; scope and evidence both changed, and this is
+one assembled answer. Generation took 138 seconds. All three stopped
+normally without repetition flags; two internal ending checks were
+inconclusive. No broader evaluation or production change.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
