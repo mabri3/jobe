@@ -1272,6 +1272,33 @@ Sol High also defined the requirements. This experiment tests the two models
 as graders given the same prepared material. It does not test a production
 reviewer working without the checklist, or the quality of proposed edits.
 
+### One final whole-memo review without a checklist
+
+PaidFish Max reviewed each of the 30 unchanged development memos once, using
+the original question and verified drafting evidence. It could raise up to
+five material problems. It received no grading requirements, prior findings or
+supplemental research. All 30 calls verified in 14 minutes 41 seconds at an
+estimated $0.57 excluding evaluation. No memo reached the cap or was edited.
+
+| Cases | Silent reviews | Confident errors found | Hidden omissions found | Prior deductions identified |
+| --- | ---: | ---: | ---: | ---: |
+| 20 additional | 18 | 1/3 | 2/13 | 6/38 |
+| 10 familiar | 8 | 0/3 | 0/8 | 2/19 |
+| All 30 | 26 | 1/6 | 2/21 | 8/57 |
+
+Sol High matched four findings to prior risks, accepted one new material
+finding and left one uncertain. It rejected none of the six. The two hidden
+omissions were both missed by the earlier action review, which found three
+different omissions, four confident errors and produced 71 false alarms.
+The whole-memo pass failed the target of retaining detection while reducing
+false alarms. Silence provides little assurance.
+
+The separate comparison to 57 graded deficiencies measures overlap in meaning:
+three findings covered eight deductions. The earlier checklist-based reviewer
+marked down 36 of those 57 items. The assignment, source packets and grouping
+also differed, so this comparison cannot isolate the checklist's effect.
+These are model judgments on development data. Ordinary review remains the default.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
