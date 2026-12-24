@@ -1747,6 +1747,24 @@ end-punctuation check was inconclusive on seven internal traces. All visible
 answers had complete endings. The unit of analysis is one question; nine
 responses do not establish generalization. No broader run or default change.
 
+### Same evidence, governing rule first
+
+Three new answers on the same development case used the original excerpt
+packet with the investigation and extension provisions moved ahead of
+coverage material. Every line and its multiplicity were preserved. The
+question, guide template, model settings and 4,236 input tokens were unchanged.
+
+| Order | Scores in fixed endpoint order | Mean | Target correct | Critical misses | Additional errors | Citation lint passed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 74, 95, 69 | 79.3 | 3/3 | 1 | 9 | 2/3 |
+| Governing rule first | 85, 69, 95 | 83.0 | 3/3 | 2 | 5 | 3/3 |
+
+Both new critical misses concerned the same duty. All six answers missed
+the extended retention requirement. The modest mean gain and fewer
+additional errors came with more critical misses, so the candidate failed
+the advancement criterion. One fresh answer per endpoint cannot establish
+an ordering effect. No broader evaluation or default change.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
