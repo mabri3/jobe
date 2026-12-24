@@ -1798,6 +1798,25 @@ Generation took 152 seconds. All three calls stopped normally without
 repetition flags; two internal ending checks remained inconclusive.
 No broader evaluation or production change.
 
+### Analysis before verdicts on the frozen governing-rule-first packet
+
+Three first answers used a replacement system prompt with a general check
+for routine and conditional duties. The bundled question, evidence order,
+generation settings and eight Sol High checks matched the earlier trial.
+
+| Prompt | Scores in fixed endpoint order | Mean | Critical misses | Additional errors | Citation lint passed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Original | 85, 69, 95 | 83.0 | 2 | 5 | 3/3 |
+| Analysis first | 67, 69, 85 | 73.7 | 3 | 5 | 2/3 |
+
+One verdict contradicted its own analysis. The other two answers omitted
+the same conditional duty. All three missed an extended retention duty
+present in the packet. One further finding was uncertain. All calls stopped
+normally without repetition flags. Internal ending checks were inconclusive;
+reported reasoning usage ranged from 1,374 to 5,135 tokens. This single-case
+trial failed the advancement criteria. It tested the whole prompt change
+and cannot isolate the effect of output order. No broader run or promotion.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
