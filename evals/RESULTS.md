@@ -1684,6 +1684,21 @@ proposed changes. No original draft was edited or rescored.
 The proposed fixes remain available for human review. This run does not
 establish that a second answer improves on reviewing the first draft alone.
 
+### Single-case consistency and disagreement checks
+
+On one previously weak development case, we added one general consistency
+sentence drafted by Neon to the original Neutrino-2 solver instructions.
+The question, evidence, other instructions and generation settings matched.
+The new answer scored 46 versus 57 under the same eight Sol High checks.
+Both passed four checks. The new answer recovered one critical check but
+lost a higher-weighted check and still contradicted its analysis in the verdict.
+
+Separately, a short disagreement review of the two earlier saved answers
+recommended no correction, missing the contradiction the longer review had
+flagged. The saved independent answer had stopped early due to repetition.
+Neither new call reported a repetition stop. One draw on a selected case
+cannot isolate a prompt effect. No original answer or default changed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
