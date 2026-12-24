@@ -1244,6 +1244,34 @@ left an unsupported citation on an untouched line. Both batches rolled back
 before independent verification. This tested the safeguards; it provides no
 comparative legal accuracy result for atomic drafting.
 
+### Identical grading inputs: PaidFish Max and Sol High
+
+PaidFish Max received the same reviewer instructions and six saved batches
+as Sol High: facts, complete numbered memos, authority packets and 368 frozen
+requirements. No reference verdicts, scoring weights or answer keys were shown.
+All six responses passed the original checks. The calls ran concurrently for
+about seven minutes and cost an estimated $0.21, excluding prior work to create
+the requirements and prepare sources.
+
+| Development cases | Exact item agreement | Sol High mean | PaidFish mean |
+| --- | ---: | ---: | ---: |
+| 20 additional | 214/234 | 91.20 | 93.15 |
+| 10 familiar | 121/134 | 95.33 | 96.94 |
+| All 30 | 335/368 | 92.58 | 94.41 |
+
+Sixteen memos had identical grades on every item. Both reviewers gave full
+credit on 310 items. Of the 57 Sol High marked down, PaidFish marked down
+36 and gave 21 full credit. It marked down one item Sol High passed.
+Of five items Sol High called wrong, PaidFish called two wrong, reserved
+one and gave two full credit.
+
+In the separate risk review, Sol High labeled six findings confidently wrong;
+PaidFish used that label once, on a matching finding. Some related concerns
+appeared under other labels. Counts describe agreement, not legal accuracy.
+Sol High also defined the requirements. This experiment tests the two models
+as graders given the same prepared material. It does not test a production
+reviewer working without the checklist, or the quality of proposed edits.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
