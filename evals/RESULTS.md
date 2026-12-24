@@ -1699,6 +1699,23 @@ flagged. The saved independent answer had stopped early due to repetition.
 Neither new call reported a repetition stop. One draw on a selected case
 cannot isolate a prompt effect. No original answer or default changed.
 
+### Single-case check: authority and application before the verdict
+
+Three local Neutrino-2 endpoints received byte-identical requests on the same
+previously weak development case. The sole change from the original solver
+prompt was to request authority and application before the verdict, followed
+by the next action. All three responses completed without a repetition flag.
+Sol High scored the first answer from each on the same eight checks.
+
+Scores were 67, 57 and 67, compared with 57 originally and 46 with a separate
+consistency instruction. All three gave the correct bottom line but failed
+the same critical check elsewhere. One misstated permission as prohibition,
+one treated a separate duty as an exception, and one introduced an unsupported
+condition. The saved evidence skipped an alternative after a trailing “or”
+and continued with a separate duty. This is a plausible contributor to one
+error. The runs do not establish causation or a reliable prompt improvement.
+The three trials concern one case. No default changed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
