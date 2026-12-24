@@ -1461,6 +1461,43 @@ Its exact saved response passed independent input and schema checks and was
 reused without regeneration. These are development comparisons judged by a
 model. No production change.
 
+### Five PaidFish experiments: passage recovery and partial legal review
+
+This diagnostic used 13 development memos with prior hidden misses and three
+comparison memos. It reused the Scout window containing all 11 previously
+skipped primary passages. Four methods added verbatim evidence within a
+1,000-word source budget per memo. A fifth kept the original evidence and
+checklist and required separate legal and operational judgments. The combined
+method interleaved two complementary selections under the same budget.
+
+| Method | Skipped passages recovered | Added words across 16 | Usable memo comparisons | Hidden gains / losses | Confident error gains / losses | False alarms before → after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Complete short subdivisions | 2/11 | 2,528 | 10 | 1 / 0 | 0 / 0 | 8 → 3 |
+| Classify each paragraph | 4/11 | 2,543 | 8 | 1 / 0 | 1 / 0 | 5 → 3 |
+| Review exclusions independently | 7/11 | 5,955 | 8 | 1 / 0 | 1 / 0 | 6 → 3 |
+| Check prerequisites of proposed advice | 9/11 | 6,188 | 5 | 3 / 0 | 1 / 1 | 4 → 0 |
+| Separate law and action verdicts | — | 0 | 16 | 0 / 0 | 0 / 1 | 10 → 12 |
+| Exclusions plus advice prerequisites | 10/11 | 8,613 | 4 | 1 / 0 | 1 / 1 | 3 → 1 |
+
+All passage counts cover the full screen. Classification omitted two of 3,116
+paragraph dispositions; its ranked selections are exploratory. The split review
+gave both judgments for all 175 checks but missed a previously identified
+confident error. It produced 16 accepted alerts versus 15 previously.
+
+Each downstream row compares only its usable cases against the same memos'
+original explicit review before challenge. Unchanged packets reuse baseline
+results. Changed packets received fresh checklists and reviews; identical
+packets were reused across methods. Sol High evaluated pooled distinct new
+alerts per case, with baseline judgments retained for exact repeats. Only four
+cases had results for all methods. Passage coverage cannot establish legal
+quality, and the different subsets and sampling variation preclude ranking.
+
+DeepSeek reported insufficient balance after 49 of 126 scheduled follow-up
+calls succeeded at transport level. One returned only 14 of 15 verdicts and
+was excluded. Eleven calls were rejected and 66 unstarted. Estimated PaidFish
+spend was $2.27 including two empty initial responses, excluding grading.
+No memo or default changed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
