@@ -1817,6 +1817,24 @@ reported reasoning usage ranged from 1,374 to 5,135 tokens. This single-case
 trial failed the advancement criteria. It tested the whole prompt change
 and cannot isolate the effect of output order. No broader run or promotion.
 
+### Fresh-context audit of three frozen drafts
+
+Each original governing-rule-first draft received one local review with
+the same question and evidence. The review instructions requested minimal
+corrections and omitted examples tied to known failures. All three returned
+the input memo byte for byte, verified by direct comparison and SHA-256.
+The eight labels per memo were unchanged: scores 85, 69 and 95 (mean 83),
+two critical misses, and three citation lint passes. Independent reassessment
+flagged seven additional errors versus five previously on identical text.
+The difference reflects grading variability. No repairs or new errors were
+introduced by the reviewer.
+
+The calls averaged 34.4 seconds in parallel and reported 165–209 reasoning
+tokens each. All stopped normally without repetition flags; internal ending
+checks were inconclusive. This review prompt failed the advancement criteria.
+The result does not establish a model capability limit. No expansion or
+production change.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
