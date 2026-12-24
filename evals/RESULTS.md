@@ -1403,6 +1403,35 @@ alerts. This trace identifies where information was lost; it cannot establish
 how many omissions supplying the text would prevent. The reference judgments
 include conditional obligations whose materiality can be disputed.
 
+### Haiku 5.5: same three review stages on frozen memos
+
+Haiku generated its own 450 checks, evaluated each and challenged its 128
+alerts. All 90 fresh sessions verified. Sol High judged alerts independently.
+Retained counts include 19 reservations. Eleven silent PaidFish cases remained
+in the comparison; Haiku raised at least one alert on every memo.
+
+| Development cases | Review stage | Confident errors | Hidden omissions | Accepted | False | Uncertain |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 20 additional | Before challenge | 2/3 | 4/13 | 15 | 58 | 13 |
+| 20 additional | Retained | 2/3 | 4/13 | 12 | 37 | 10 |
+| 10 familiar | Before challenge | 1/3 | 0/8 | 10 | 30 | 2 |
+| 10 familiar | Retained | 0/3 | 0/8 | 8 | 18 | 1 |
+| All 30 | Before challenge | 3/6 | 4/21 | 25 | 88 | 15 |
+| All 30 | Retained | 2/6 | 4/21 | 20 | 55 | 11 |
+
+The challenger dropped five accepted alerts, including a confident error.
+KEEP alone retained 17 accepted, 41 false and nine uncertain. Haiku retained
+one hidden omission missed by PaidFish. The two models shared three hidden
+omissions and two confident errors after challenge. Seventeen prior deductions
+overlapped Haiku alerts before challenge; only 12 overlapped accepted alerts.
+
+The review prompts, original evidence, five-alert cap and memos were held
+fixed. Haiku ran through Claude CLI with high effort requested (effective
+effort unverified), four concurrent sessions, no tools and about $1.00 in
+reported list cost over 27 minutes 27 seconds. PaidFish used OpenCode at
+eight slots. Grading and original authoring are excluded. The different
+runtimes and single development run limit generalization. No default changed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
