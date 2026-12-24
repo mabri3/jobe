@@ -1323,6 +1323,39 @@ identified deductions and added one. These measures overlap and cannot be
 added. One run per method cannot separate checklist effects from model
 variation. No memos were edited. Ordinary review remains the default.
 
+### Requiring a verdict for every checklist entry
+
+PaidFish Max reviewed the same 30 development memos with identical input
+packets, including all 297 previously generated checks. The revised instructions
+required a verdict and reason for each check, exact memo quotations for satisfied
+checks, and up to five material alerts after reviewing the whole memo. Sol High
+assessed those alerts separately from the checklist verdicts.
+
+| Cases | Confident errors found | Hidden omissions found | Accepted alerts | False alarms | Uncertain |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20 additional | 3/3 | 5/13 | 15 | 8 | 3 |
+| 10 familiar | 1/3 | 0/8 | 5 | 6 | 1 |
+| All 30 | 4/6 | 5/21 | 20 | 14 | 4 |
+
+The alerts retained all five reference risks found by the prior checklist
+review and added three confident errors and three hidden omissions. Nine
+other accepted alerts were outside the reference set. False alarms rose from
+one to 14. On a separate comparison by meaning, the alerts covered 16 of 57
+graded deficiencies, retaining all nine previous matches. One of the 16
+corresponded to a rejected alert; 15 corresponded to accepted alerts.
+
+All 30 sessions verified in 13 minutes 56 seconds. PaidFish cost about $0.97
+for new calls, or $1.27 including original checklist generation, excluding
+grading. Of 257 satisfied verdicts, 249 had an exact quote in the cited
+paragraph, seven had mismatches and one omitted the quote. The remaining
+verdicts were 13 incomplete, 10 incorrect and 17 unresolved. A quoted passage
+can state a rule even when an instruction elsewhere violates it. The final
+alerts caught one such contradiction despite a satisfied verdict.
+
+This single paired run supports further testing. The models missed 16 hidden
+omissions, and the judgments have no independent human validation. Ordinary
+review remains the default. No memos were changed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
