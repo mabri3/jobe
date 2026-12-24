@@ -1656,6 +1656,34 @@ limits, server sampling defaults and authority routing changed together.
 The improvement cannot be attributed to source reduction alone. No default
 or release criterion changed.
 
+### Neutrino-2: independent answer followed by partner review
+
+On the same seven routed drafts, an isolated analyst received only the
+question and its routed law. A fresh reviewer received those inputs and
+both answers. Neon supplied both prompts from a description of the task
+without the prior prompts, cases or scores. Fourteen local calls took
+12 minutes 33 seconds. Seven independent Sol High assessments evaluated
+proposed changes. No original draft was edited or rescored.
+
+- Two approvals, three rejections and two missing decisions. Both approved
+  drafts had previously flagged errors. Every draft had at least one prior
+  concern, so this sample cannot measure approval of clean answers.
+- The server reported a normal stop for every request, but its repetition
+  flag identified one incomplete analyst response and two reviews that
+  ended before a decision. The latter count as incomplete.
+- Sol separated the three proposed replacements into four substantive
+  changes: three helpful and one harmful. The proposals fully repaired
+  one of 13 deficient checks, including one of the two critical misses.
+  The remaining 46 checks were unchanged. Two additional concerns were
+  partly addressed. One replacement introduced an inaccurate coverage test.
+- The original solver's role instructions supplied party names absent from
+  the reviewer and grader's factual inputs. They treated these names as
+  invented. Removing them may still clarify the advice, but this finding
+  cannot establish fabrication by the solver.
+
+The proposed fixes remain available for human review. This run does not
+establish that a second answer improves on reviewing the first draft alone.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
