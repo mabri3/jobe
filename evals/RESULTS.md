@@ -1381,6 +1381,28 @@ The pass took 143 seconds at eight concurrent slots and added about $0.12,
 bringing the three review stages to $1.38 excluding drafting and grading.
 This is one development run against model judgments. No memo or default changed.
 
+### Where the 16 missed hidden omissions first appear
+
+A retrospective audit matched all 16 missed reference IDs to saved Scout
+inputs and selections, the final evidence packet, checklist, verdicts and
+alerts. Each row counts the earliest observed gap for the specific obligation.
+
+| First observed gap | Missed omissions |
+| --- | ---: |
+| Scout received the relevant primary passage and did not select it | 11 |
+| Relevant text existed locally but fell outside the supplied excerpts | 2 |
+| Incorporated statutory provision absent from the frozen corpus | 1 |
+| Evidence included the duty but the checklist omitted it | 1 |
+| Reviewer credited language covering a different procedure | 1 |
+
+In the 11 selection cases, saved paragraph addresses show the Scouts skipped
+the text. No selected address was lost in parsing for those passages. Some
+packets still contained partial clues or secondary guidance. No reviewed
+verdict clearly identified the exact omission and then excluded it from the
+alerts. This trace identifies where information was lost; it cannot establish
+how many omissions supplying the text would prevent. The reference judgments
+include conditional obligations whose materiality can be disputed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
