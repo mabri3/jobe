@@ -1625,6 +1625,37 @@ assessments used the same questions, authorities and checks as before.
 Selecting low prior scores and drawing fresh responses limits inference.
 This test retained the full packet and did not route authorities.
 
+### Neutrino-2: Neon routing and isolated answers on the same seven cases
+
+| Measure | Single message | Split clauses | Neon routing |
+| --- | ---: | ---: | ---: |
+| Weighted mean | 59.6 | 62.7 | 84.3 |
+| Weakest two mean | 12.5 | 39.5 | 65.5 |
+| Correct checks | 30/47 | 31/47 | 34/47 |
+| Critical misses | 4 | 2 | 2 |
+| Additional errors / uncertainties | 13 / 6 | 10 / 5 | 12 / 5 |
+| Answer words | 15,018 | 17,528 | 12,720 |
+
+We adapted Neon's original prompts to two bundles, separating closely related
+variants. Each medium-effort router saw its whole bundle and had 8,192 output
+tokens. Python attached the selected source blocks verbatim. Seven fresh xhigh
+calls each received a single original scenario with related requests together
+and a 24,576-token budget. Python joined the results without editing. Both
+router passes and all seven answers completed in 520 seconds of local inference.
+No repair or fallback was needed. All fact patterns matched, no sources crossed
+case boundaries, and Sol High used identical grading inputs except for the answers.
+
+Four cases improved and three declined versus the single message. The three
+cases retaining all evidence gained 181 points combined. The four with reduced
+evidence lost eight points combined. The two remaining critical misses occurred
+in one case despite the relevant text being present. A conditional permission
+was later restated as a prohibition.
+
+This is a selected development subset. Fresh sampling, instructions, token
+limits, server sampling defaults and authority routing changed together.
+The improvement cannot be attributed to source reduction alone. No default
+or release criterion changed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
