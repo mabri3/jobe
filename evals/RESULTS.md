@@ -1356,6 +1356,31 @@ This single paired run supports further testing. The models missed 16 hidden
 omissions, and the judgments have no independent human validation. Ordinary
 review remains the default. No memos were changed.
 
+### Independent challenge of the 38 explicit-review alerts
+
+A fresh PaidFish Max session per affected memo received only the question,
+complete memo, original verified evidence and proposed alerts. All 19 sessions
+verified; 11 silent memos stayed unchanged. The challenger kept 27 alerts,
+dropped 11 and reserved none. The comparison uses the frozen Sol High judgments.
+
+| Development cases | Accepted before → kept | False alarms before → kept | Uncertain before → kept |
+| --- | ---: | ---: | ---: |
+| 20 additional | 15 → 13 | 8 → 4 | 3 → 3 |
+| 10 familiar | 5 → 4 | 6 → 3 | 1 → 0 |
+| All 30 | 20 → 17 | 14 → 7 | 4 → 3 |
+
+The challenger retained all four previously detected confident errors and
+five hidden omissions. It dropped two additional material findings and one
+accepted alert matching a previously uncertain risk. In two disagreements,
+the challenger relied on qualifications elsewhere in the memo while the
+grader considered an individual instruction misleading. This supports
+prioritizing alerts for counsel while keeping challenged alerts accessible.
+It did not meet the target of retaining every accepted finding.
+
+The pass took 143 seconds at eight concurrent slots and added about $0.12,
+bringing the three review stages to $1.38 excluding drafting and grading.
+This is one development run against model judgments. No memo or default changed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
