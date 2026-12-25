@@ -1854,6 +1854,16 @@ The completed critical miss alone failed the gate. No downstream patching,
 additional trials or production changes followed. This result is specific
 to one scenario and the existing rubric.
 
+### Hosted Ember detection on the same three drafts
+
+Ember 1.1 received the exact frozen detection messages through the hosted
+Responses API at max effort. All three calls returned incomplete at the
+24,576-token output limit. The provider attributed all 24,576 output tokens
+per call to reasoning and returned no visible report. Completion was 0/3;
+recall and false positives were unmeasurable. This fails the completion
+gate for this configuration. It does not establish detection quality or
+local latency. No retries, additional grading calls or patching followed.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
