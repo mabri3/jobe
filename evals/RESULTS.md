@@ -1864,6 +1864,22 @@ recall and false positives were unmeasurable. This fails the completion
 gate for this configuration. It does not establish detection quality or
 local latency. No retries, additional grading calls or patching followed.
 
+### Ember High detection with the same output budget
+
+Changing only requested effort from Max to High produced three complete
+reports in 33–38 seconds each. The provider confirmed High on every call.
+Manual comparison with frozen judgments found 0/2 critical and 0/6 other
+weighted misses flagged. Both critical misses concern the same disputed
+conditional duty. Both reports treated the provision as inapplicable.
+The remaining misses included two related conditional checks, three
+retention checks and one deadline check.
+
+Two reports returned no defects. The third caught a separate previously
+recorded error outside the weighted checks and proposed a citation
+clarification. No harmful false positive was identified on that draft.
+The completion improvement did not meet the detection gate. No additional
+grading, drafting or patching calls were made.
+
 ## Reproducing a run
 
 On Apple Silicon, copy `evals/models.example.yaml` to `evals/models.yaml` and set the local inference endpoints. Start the embedding server and authenticate the OpenAI provider in OpenCode. The commands below use the direct local pipeline, one Drafter per question, and independent Sol grading. Use a new run directory after changing the pipeline. `--resume` reuses saved outputs.
