@@ -1199,6 +1199,181 @@ class TestPhase2LocalPipeline(unittest.TestCase):
         self.assertIn("fewer than 1 million", status_txt)
         self.assertNotIn("<=1 million", status_txt)
 
+    def test_21_safety_breakthrough_fixes_and_positive_controls(self):
+        """Regression suite for the 5-Fix Safety Breakthrough batch + positive controls."""
+        # 1. Fix 1: Pointed repair verifier 7-check prompt + AFTER line token parser
+        for needle in (
+            "Actor and scope",
+            "Triggers and prerequisites",
+            "Required actions and fields",
+            "Deadlines and sequencing",
+            "Exceptions and carve-outs",
+            "Previously correct qualifications",
+            "Legal currency warnings",
+            "plain integer line numbers ONLY",
+        ):
+            self.assertIn(needle, lp.VERIFY_REPAIR_SYSTEM)
+
+        ok_after = parsers.parse_review_findings(
+            "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: LINE 9 (AFTER), LINE 12 (AFTER)\n"
+            "RULE: 12 CFR § 1026.9(g)\nPROBLEM: Dropped second notice.\nFIX: Restore second notice."
+        )
+        self.assertEqual(ok_after["verdict"], "needs_fix")
+        self.assertEqual(ok_after["findings"][0]["lines"], [9, 12])
+
+        bad_before = parsers.parse_review_findings(
+            "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: LINE 9 (BEFORE)\n"
+            "RULE: 12 CFR § 1026.9(g)\nPROBLEM: Flagged BEFORE line.\nFIX: N/A."
+        )
+        self.assertEqual(bad_before["verdict"], "indeterminate")
+
+        bad_prose = parsers.parse_review_findings(
+            "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 1 (not line 2)\n"
+            "RULE: 12 CFR § 1005.17\nPROBLEM: Malformed.\nFIX: Fix."
+        )
+        self.assertEqual(bad_prose["verdict"], "indeterminate")
+
+        # 2. Fix 2: Specialized-subpart definition precedence + Subpart A positive control
+        conn = sqlite3.connect(CORPUS_DIR / ".corpus_index.sqlite")
+        try:
+            b_remit = lp.ai.load_authority_bundle(conn, "12cfr:1005.33")
+            self.assertIsNotNone(b_remit)
+            sl_remit = parsers.slice_issue_packet(
+                conn,
+                {"12cfr:1005.33": ["c"]},
+                {"12cfr:1005.33": b_remit},
+                max_chars=40000,
+            )
+            self.assertIn("Specialized subpart definition", sl_remit["text"])
+            self.assertIn("12cfr:1005.30", sl_remit["text"])
+            self.assertIn("Business day", sl_remit["text"])
+            # Colliding general 1005.2(d) Business day must be excluded when 1005.30(b) governs
+            self.assertNotIn("(d) *Business day*", sl_remit["text"])
+            self.assertNotIn("(d) Business day", sl_remit["text"])
+
+            # Positive control: Subpart A section keeps general 1005.2 definitions intact
+            b_sub_a = lp.ai.load_authority_bundle(conn, "12cfr:1005.17")
+            self.assertIsNotNone(b_sub_a)
+            sl_sub_a = parsers.slice_issue_packet(
+                conn,
+                {"12cfr:1005.17": ["b"]},
+                {"12cfr:1005.17": b_sub_a},
+                max_chars=40000,
+            )
+            self.assertIn("12cfr:1005.2", sl_sub_a["text"])
+            self.assertNotIn("Specialized subpart definition", sl_sub_a["text"])
+        finally:
+            conn.close()
+
+        # 3. Fix 2 prompts: DRAFT-17 & REVIEW-21 operational rules + length cap
+        draft_txt = (ROOT / "prompts" / "DRAFT-17.md").read_text(encoding="utf-8")
+        review_txt = (ROOT / "prompts" / "REVIEW-21.md").read_text(encoding="utf-8")
+        spotter_txt = (ROOT / "prompts" / "CONTRADICTION-23.md").read_text(encoding="utf-8")
+        self.assertLess(len(draft_txt), 2800)
+        self.assertIn("Governing rule & applicability", draft_txt)
+        self.assertIn("Mandatory operational prerequisites", draft_txt)
+        self.assertIn("Definition precedence", draft_txt)
+        self.assertIn("Mandatory operational prerequisites (no bare-citation stubs)", review_txt)
+        self.assertIn("at most 6", spotter_txt)
+
+        # 4. Fix 3: build_verifier_slice deduplication & commentary-preserving split
+        shared_primary = "### 12cfr:1026.9(g) | Increase in rates due to delinquency\n" + ("P" * 2000)
+        comm_a = "### 12cfr:1026.9#supp-i:g#part1 | Commentary Part 1\n" + ("A" * 5000)
+        comm_b = "### 12cfr:1026.9#supp-i:g#part2 | Commentary Part 2\n" + ("B" * 5000)
+        memo_split = "## Sec 1\n\nParagraph one claims no second notice is required.\n\n## Sec 2\n\nParagraph two cites 45-day notice."
+        prov_split = [
+            {"issue_id": "i1", "start_line": 1, "end_line": 3, "authority_ids": ["12cfr:1026.9(g)", "12cfr:1026.9#supp-i:g#part1"]},
+            {"issue_id": "i2", "start_line": 5, "end_line": 7, "authority_ids": ["12cfr:1026.9(g)", "12cfr:1026.9#supp-i:g#part2"]},
+        ]
+        slices_by_id = {
+            "i1": f"{shared_primary}\n\n{comm_a}",
+            "i2": f"{shared_primary}\n\n{comm_b}",
+        }
+        vs = parsers.build_verifier_slice(
+            memo_split,
+            {"paragraphs": [2, 4], "problem": "Conflict over second notice requirement"},
+            {},
+            max_chars=9000,
+            issue_provenance=prov_split,
+            issue_slices_by_id=slices_by_id,
+        )
+        self.assertEqual(vs["status"], "split")
+        self.assertEqual(len(vs["slices"]), 2)
+        for sv in vs["slices"]:
+            self.assertLessEqual(sv["chars"], 9000)
+            self.assertIn("12cfr:1026.9(g)", sv["rule_excerpt"])
+        self.assertIn("Commentary Part 1", vs["slices"][0]["rule_excerpt"])
+        self.assertIn("Commentary Part 2", vs["slices"][1]["rule_excerpt"])
+
+        # 5. Fix 4: Readiness gate blockers + save_stages_dir checkpointing
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            ckpt_dir = Path(td) / "stages"
+
+            def mock_clean_with_ckpt(stage, system, user, **kwargs):
+                meta = {"finish_reason": "stop"}
+                if stage == "select_authorities":
+                    return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+                if stage == "split":
+                    return json.dumps({
+                        "issues": [{
+                            "title": "Overdraft Opt-In",
+                            "question": "Opt-in rules",
+                            "sections": {"12cfr:1005.17": ["b"]},
+                        }]
+                    }), meta
+                if stage == "draft_issue_1":
+                    return "Under 12 CFR § 1005.17(b)(1), affirmative consent is required before charging overdraft fees.", meta
+                return "VERDICT: CLEAN", meta
+
+            res_clean = lp.run_local_pipeline(
+                "Overdraft opt-in consent",
+                lp.ResilientEndpointPool(chat_fn=mock_clean_with_ckpt),
+                corpus_dir=CORPUS_DIR,
+                embed_url="",
+                save_stages_dir=ckpt_dir,
+            )
+            self.assertEqual(res_clean["disposition"], "ready_for_counsel")
+            self.assertEqual(res_clean["readiness_blockers"], [])
+            self.assertTrue((ckpt_dir / "stage2_slices.json").exists())
+            self.assertTrue((ckpt_dir / "stage3_drafts.json").exists())
+            s2_data = json.loads((ckpt_dir / "stage2_slices.json").read_text(encoding="utf-8"))
+            s3_data = json.loads((ckpt_dir / "stage3_drafts.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(s2_data["issue_slices"]), 1)
+            self.assertEqual(len(s3_data["issue_drafts"]), 1)
+
+            # Indeterminate Stage 5 candidate blocks ready_for_counsel with explicit readiness_blockers
+            def mock_s5_indeterminate(stage, system, user, **kwargs):
+                meta = {"finish_reason": "stop"}
+                if stage == "select_authorities":
+                    return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+                if stage == "split":
+                    return json.dumps({
+                        "issues": [{
+                            "title": "Overdraft Opt-In",
+                            "question": "Opt-in rules",
+                            "sections": {"12cfr:1005.17": ["b"]},
+                        }]
+                    }), meta
+                if stage == "draft_issue_1":
+                    return "Under 12 CFR § 1005.17(b)(1), affirmative consent is required.\nConfirmation is required.", meta
+                if stage == "stage5_spotter":
+                    return "VERDICT: NEEDS_FIX\n\nFINDING\nPARAGRAPHS: ¶1, ¶2\nPROBLEM: Potential conflict.", meta
+                if stage.startswith("stage5_verify_"):
+                    return "Not sure whether this is a conflict.", meta
+                return "VERDICT: CLEAN", meta
+
+            res_s5 = lp.run_local_pipeline(
+                "Overdraft opt-in consent",
+                lp.ResilientEndpointPool(chat_fn=mock_s5_indeterminate),
+                corpus_dir=CORPUS_DIR,
+                embed_url="",
+            )
+            self.assertEqual(res_s5["disposition"], "needs_review")
+            self.assertTrue(
+                any("stage5_indeterminate_candidate" in b for b in res_s5["readiness_blockers"])
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
