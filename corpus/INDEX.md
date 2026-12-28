@@ -1,14 +1,14 @@
 # Corpus Knowledge Index
 
-Indexed **199 Markdown files** into **9,740 searchable sections** (`corpus/.corpus_index.sqlite`, mode: Hybrid (BM25 + 100%-Coverage Dense Vectors)).
+Indexed **199 Markdown files** into **9,740 chunks** and **2,449 hierarchical authorities** (`corpus/.corpus_index.sqlite`, mode: Hybrid (BM25 + Dense Vectors)).
 
 ## Agent Retrieval Protocol (Do Not Bulk-Read Regulations)
 1. Search first: `python3 scripts/search_corpus.py "<keywords or plain-English question>" --top 6`
-   - Filter by source: `--bucket primary` (eCFR), `--bucket exam_manuals` (CFPB/FTC/FFIEC/TPRM), or `--bucket internal`.
+   - Filter by source: `--bucket primary` (eCFR/USC), `--bucket exam_manuals` (CFPB/FTC/FFIEC/TPRM), or `--bucket internal`.
    - Filter by doc/part: `--doc 1005` or `--doc ftc_dotcom`.
 2. Read full primary CFR sections: `python3 scripts/search_corpus.py --read <chunk_id> --full-section`.
 
-## Primary Regulations (`corpus/primary/`)
+## Primary Regulations & Statutes (`corpus/primary/`)
 - `12_cfr_1002_reg_b_ecoa` — 10 file(s), 462 KB (`corpus/primary/12_cfr_1002_reg_b_ecoa`)
 - `12_cfr_1005_reg_e_efta` — 7 file(s), 799 KB (`corpus/primary/12_cfr_1005_reg_e_efta`)
 - `12_cfr_1006_reg_f_fdcpa` — 9 file(s), 213 KB (`corpus/primary/12_cfr_1006_reg_f_fdcpa`)

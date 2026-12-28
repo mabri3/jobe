@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+import local_pipeline  # noqa: E402
 import reg_pipeline  # noqa: E402
 
 RUNS = ROOT / "evals/runs"
@@ -375,8 +376,28 @@ def draft_and_lint(case, suite, question, folder, args, pool=None, resume=False)
     grade_path = folder / f"{case}_grade.md"
     lint_log = prefix.with_suffix(".lint.json")
 
+    def _check_local_pipeline_meta() -> tuple[bool, str, str]:
+        pjson = prefix.with_suffix(".pipeline.json")
+        if not pjson.exists():
+            return False, "ERROR", "Cached local run missing .pipeline.json"
+        try:
+            cached_meta = read_object(read(pjson))
+            cdisp = str(cached_meta.get("disposition") or "unknown")
+            if cdisp not in ("ready_for_counsel", "needs_review"):
+                return False, cdisp.upper(), f"Not graded ({cdisp})"
+            return True, "", ""
+        except ERRORS as exc:
+            return False, "ERROR", f"Cached pipeline JSON rejected: {exc}"
+
     if resume and grade_path.exists() and grade_path.stat().st_size > 0:
         try:
+            if getattr(args, "backend", None) == "direct" and getattr(args, "engine", None) == "local":
+                ok_meta, meta_lint, meta_summary = _check_local_pipeline_meta()
+                if not ok_meta:
+                    row.lint = meta_lint
+                    row.summary = meta_summary
+                    print(f"  {case}: {row.summary}", flush=True)
+                    return row, None
             grade = read(grade_path)
             if args.grader == "sol":
                 check_cached_sol(prefix, grade_prompt(question, read(draft_path)), grade)
@@ -393,14 +414,55 @@ def draft_and_lint(case, suite, question, folder, args, pool=None, resume=False)
             return row, None
 
     if resume and draft_path.exists() and draft_path.stat().st_size > 0:
+        cached_draft = read(draft_path)
+        if not cached_draft.strip():
+            row.lint = "INCOMPLETE"
+            row.summary = "Not graded (empty cached draft)"
+            print(f"  {case}: cached draft is empty; skipping grade", flush=True)
+            return row, None
+        if getattr(args, "backend", None) == "direct" and getattr(args, "engine", None) == "local":
+            ok_meta, meta_lint, meta_summary = _check_local_pipeline_meta()
+            if not ok_meta:
+                row.lint = meta_lint
+                row.summary = meta_summary
+                print(f"  {case}: {row.summary}; skipping grade", flush=True)
+                return row, None
         print(f"  {case}: reusing saved draft → lint → grade", flush=True)
         try:
             row.lint = run_lint(draft_path, lint_log)
         except ERRORS:
             row.lint = "ERROR"
-        return row, read(draft_path)
+        return row, cached_draft
 
     if args.backend == "direct":
+        if args.engine == "local":
+            print(f"  {case}: local pipeline (v2.0) → lint", flush=True)
+            try:
+                result = local_pipeline.run_local_pipeline(
+                    question,
+                    pool,
+                    corpus_dir=ROOT / "corpus",
+                )
+                write(prefix.with_suffix(".pipeline.json"), json.dumps(result, indent=2))
+                disp = str(result.get("disposition") or "unknown")
+                memo_text = (result.get("memo_markdown") or "").strip()
+                elapsed = result.get("timings_s", {}).get("total_s", 0)
+                if disp not in ("ready_for_counsel", "needs_review") or not memo_text:
+                    row.lint = disp.upper()
+                    row.summary = f"Not graded ({disp})"
+                    print(f"  {case}: halted in {elapsed}s (disposition={disp}; skipping grade)", flush=True)
+                    return row, None
+                answer = memo_text + "\n"
+                write(draft_path, answer)
+                self_fixes = sum(1 for r in result.get("repairs", []) if r.get("accepted"))
+                row.lint = run_lint(draft_path, lint_log, self_fixes)
+                print(f"  {case}: drafted in {elapsed}s (disposition={disp}, lint={row.lint})", flush=True)
+                return row, answer
+            except ERRORS as exc:
+                row.summary = f"Draft error: {exc}"
+                print(f"  {case}: {row.summary}", flush=True)
+                return row, None
+
         print(f"  {case}: direct pipeline → lint", flush=True)
         try:
             scratch = folder / f"{case}_scratch"
@@ -509,6 +571,10 @@ def propose(folder, findings, ids, original):
 def build_pool(args):
     if args.backend != "direct":
         return None
+    if args.engine == "local":
+        return local_pipeline.ResilientEndpointPool.from_env(
+            args.neutrino_pool, models_yaml=Path(args.models_config)
+        )
     cfg = reg_pipeline.parse_models_yaml(Path(args.models_config))
     pool = reg_pipeline.EndpointPool(cfg)
     pool.override_role("planner", args.planner)
@@ -541,7 +607,7 @@ def run(args, selected, regressions, ids):
             check_grader(folder, args.grader)
             batch = selected + (extra if pending else [])
             print(
-                f"Cycle {cycle}: {folder} (backend={args.backend}, workers={workers}, grader={args.grader}, parallel_draft={args.parallel_draft})",
+                f"Cycle {cycle}: {folder} (backend={args.backend}, engine={args.engine}, workers={workers}, grader={args.grader}, parallel_draft={args.parallel_draft})",
                 flush=True,
             )
             skill_version = SKILL.read_bytes() if updating else None
@@ -607,7 +673,10 @@ def main():
                         help="Run this ID regardless of suite; repeat for multiple cases. Never update the skill.")
     parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--auto-update", action="store_true", help="Trial edits on a later cycle")
+    parser.add_argument("--questions-file", default=str(ROOT / "evals/fintech_bench.yaml"), help="Benchmark YAML file (default: evals/fintech_bench.yaml)")
     parser.add_argument("--backend", choices=("direct", "opencode"), default="direct", help="Drafting backend (default: direct llama-server)")
+    parser.add_argument("--engine", choices=("legacy", "local"), default="local", help="Pipeline engine for --backend direct (default: local)")
+    parser.add_argument("--neutrino-pool", default=None, help="Optional NEUTRINO_POOL override for --engine local (url|slots[|api_key],...)")
     parser.add_argument("--models-config", default=str(reg_pipeline.DEFAULT_MODELS_YAML), help="YAML config for direct endpoints/roles")
     parser.add_argument("--planner", default=None, help="Override planner endpoint(s), e.g. speedy or q,m")
     parser.add_argument("--scouts", default=None, help="Override scout endpoint(s), e.g. q,m")
@@ -653,7 +722,7 @@ def main():
     if args.cycles < 1:
         parser.error("--cycles must be positive")
     try:
-        items = list(questions(ROOT / "evals/fintech_bench.yaml"))
+        items = list(questions(Path(args.questions_file)))
         if args.only is None:
             selected = [q for q in items if args.suite in ("all", q[1])]
         else:

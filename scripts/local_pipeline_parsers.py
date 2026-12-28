@@ -1,0 +1,1069 @@
+#!/usr/bin/env python3
+"""Fail-closed parsers, deterministic authority slicing, commentary-hyphen lint,
+and guarded LINE <N>: repair engine for RegTest's local pipeline (v2.0).
+
+Key safety invariants (LOCAL_PIPELINE_SPEC.md v2.0):
+  - Malformed, truncated, or multi-verdict review/verification replies ALWAYS
+    return `verdict = "indeterminate"` (never silently passing as "clean" or "false_alarm").
+  - Invalid subsection letters in SPLIT-18 output are rejected (never widening to
+    an entire section silently); malformed plans set `plan_fallback = True`.
+  - Guarded `LINE <N>:` patches verify reviewed draft SHA-256 hash, restrict edits
+    strictly to reviewer-authorized line numbers, and compare individual lint error sets.
+  - Stage 5 verifier slices require all ¶N to be in range, extract citations ONLY
+    from flagged memo paragraphs (title-aware), and fail closed if commentary exceeds budget.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+from typing import Any, Callable
+
+THINK_RE = re.compile(r"<think>[\s\S]*?</think>\s*", re.IGNORECASE)
+JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+LINE_PATCH_RE = re.compile(r"^LINE\s+(\d+)\s*:\s*(.*)$", re.IGNORECASE)
+PARA_REF_RE = re.compile(r"¶\s*(\d+)")
+VERDICT_LINE_RE = re.compile(r"(?m)^\s*VERDICT\s*:\s*(.+?)\s*$")
+STRICT_LINES_RE = re.compile(r"^\s*\d+(?:\s*-\s*\d+)?(?:\s*,\s*\d+(?:\s*-\s*\d+)?)*\s*$")
+BAD_COMMENT_HYPHEN_RE = re.compile(
+    r"\bcomments?\s+(\d+\([a-z]\)(?:\([a-z0-9]+\))*)\((\d+)\)(?!(?:\([a-z0-9]+\))*-\d)", re.IGNORECASE
+)
+BAD_COMMENT_MID_HYPHEN_RE = re.compile(
+    r"\bcomments?\s+(?:\d+\.)?(\d+\([a-z]\)(?:\([a-z0-9]+\))*)-(\d+)((?:\([a-z0-9]+\))+-\d+)", re.IGNORECASE
+)
+PREREQ_SUBSEC_HEADING_RE = re.compile(
+    r"^\([a-z]{1,2}\)\s*\*?(?:definitions?|conditions?|scope|coverage|applicability|general\s+rule)\b",
+    re.IGNORECASE,
+)
+# Title-aware CFR / USC citation extractor for Stage 5 memo excerpts
+TITLED_SEC_REF_RE = re.compile(
+    r"(?:(?P<cfr_title>\d{1,2})\s+C\.?\s?F\.?\s?R\.?\s*§+\s*(?P<cfr_sec>\d+\.\d+[A-Za-z0-9-]*)"
+    r"|(?P<usc_title>\d{1,2})\s+U\.?\s?S\.?\s?C\.?\s*§?\s*(?P<usc_sec>\d+[A-Za-z0-9–-]+)"
+    r"|(?<![A-Za-z0-9])§+\s*(?P<bare_sec>\d+\.\d+[A-Za-z0-9-]*))",
+    re.IGNORECASE,
+)
+
+
+def strip_think(text: str) -> str:
+    return THINK_RE.sub("", text or "").strip()
+
+
+def extract_json_object(text: str) -> dict[str, Any] | None:
+    cleaned = strip_think(text)
+    m = JSON_FENCE_RE.search(cleaned)
+    raw = m.group(1).strip() if m else cleaned
+    start, end = raw.find("{"), raw.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return None
+    try:
+        obj = json.loads(raw[start : end + 1])
+        return obj if isinstance(obj, dict) else None
+    except ValueError:
+        return None
+
+
+def parse_selector_output(
+    text: str,
+    valid_ids: set[str],
+    max_selected: int = 4,
+) -> dict[str, Any]:
+    """Parse Stage 1 Controlling-Authority Selector JSON strictly against valid_ids."""
+    obj = extract_json_object(text)
+    if not obj or not isinstance(obj.get("selected"), list):
+        return {
+            "selected": [],
+            "missing_authorities": [],
+            "fallback": True,
+            "reason": "unparseable selector JSON",
+        }
+    selected: list[str] = []
+    rejected: list[str] = []
+    for item in obj["selected"]:
+        if not isinstance(item, str):
+            continue
+        aid = item.strip()
+        if aid in valid_ids:
+            if aid not in selected and len(selected) < max_selected:
+                selected.append(aid)
+        else:
+            rejected.append(aid)
+    missing = [
+        str(x).strip()
+        for x in (obj.get("missing_authorities") or [])
+        if isinstance(x, str) and str(x).strip()
+    ]
+    if not selected:
+        return {
+            "selected": [],
+            "missing_authorities": missing,
+            "rejected": rejected,
+            "fallback": True,
+            "reason": "no valid authority_ids selected",
+        }
+    return {
+        "selected": selected,
+        "missing_authorities": missing,
+        "rejected": rejected,
+        "fallback": False,
+        "reason": None,
+    }
+
+
+def _norm_letter(raw: str) -> str:
+    s = raw.strip().lower()
+    if s.startswith("(") and s.endswith(")") and s.count("(") == 1:
+        return s[1:-1].strip()
+    # Extract leading top-level subsection letter from nested paths like "(c)(2)" or "c(2)(i)"
+    m = re.match(r"^\(?([a-z]{1,2})\)?(?:\([0-9a-zA-Z]+\))+$", s)
+    if m:
+        return m.group(1)
+    return s.strip("()")
+
+
+def parse_split_plan(
+    text: str,
+    available_outline: dict[str, list[str]],
+    max_issues: int = 6,
+) -> dict[str, Any]:
+    """Fail-closed SPLIT-18 JSON parser.
+
+    Rejects invalid subsection letters rather than widening to the whole section.
+    """
+    obj = extract_json_object(text)
+    if not obj or not isinstance(obj.get("issues"), list) or not obj["issues"]:
+        return {
+            "issues": [],
+            "plan_fallback": True,
+            "rejected_subsections": [],
+            "reason": "unparseable or empty split plan JSON",
+        }
+
+    alias_map: dict[str, str] = {}
+    sec_counts: dict[str, int] = {}
+    prefix_counts: dict[str, int] = {}
+    for aid in available_outline:
+        alias_map[aid.lower()] = aid
+        if ":" in aid:
+            prefix, sec = aid.split(":", 1)
+            sec_counts[sec.lower()] = sec_counts.get(sec.lower(), 0) + 1
+            prefix_counts[prefix.lower()] = prefix_counts.get(prefix.lower(), 0) + 1
+            if prefix.endswith("cfr"):
+                title = prefix[:-3]
+                alias_map[f"{title} cfr § {sec}".lower()] = aid
+                alias_map[f"{title} cfr {sec}".lower()] = aid
+            elif prefix.endswith("usc"):
+                title = prefix[:-3]
+                alias_map[f"{title} u.s.c. § {sec}".lower()] = aid
+                alias_map[f"{title} usc {sec}".lower()] = aid
+    for aid in available_outline:
+        if ":" in aid:
+            prefix, sec = aid.split(":", 1)
+            if sec_counts.get(sec.lower()) == 1:
+                alias_map[sec.lower()] = aid
+                alias_map[f"§ {sec.lower()}"] = aid
+            if prefix_counts.get(prefix.lower()) == 1:
+                alias_map[prefix.lower()] = aid
+
+    parsed_issues: list[dict[str, Any]] = []
+    seen_sigs: set[tuple[tuple[str, tuple[str, ...]], ...]] = set()
+    rejected_subsections: list[dict[str, str]] = []
+
+    for item in obj["issues"]:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        question = str(item.get("question") or "").strip()
+        sec_map = item.get("sections")
+        if not title or not question or not isinstance(sec_map, dict):
+            continue
+
+        clean_sections: dict[str, list[str]] = {}
+        for raw_sec, raw_letters in sec_map.items():
+            if not isinstance(raw_sec, str):
+                continue
+            key = re.sub(r"\s+", " ", raw_sec.strip()).lower()
+            aid = alias_map.get(key)
+            if not aid:
+                rejected_subsections.append({"section": raw_sec, "reason": "unknown authority"})
+                continue
+            valid_letters = set(available_outline.get(aid) or [])
+            if not isinstance(raw_letters, list):
+                rejected_subsections.append({"section": aid, "reason": "invalid letter list"})
+                continue
+            if not valid_letters:
+                clean_sections[aid] = []
+                continue
+            kept: list[str] = []
+            for rl in raw_letters:
+                if not isinstance(rl, str):
+                    continue
+                letter = _norm_letter(rl)
+                if letter in valid_letters:
+                    if letter not in kept:
+                        kept.append(letter)
+                else:
+                    rejected_subsections.append({"section": aid, "letter": rl, "reason": "invalid subsection"})
+            if kept:
+                clean_sections[aid] = kept
+
+        if not clean_sections:
+            continue
+        sig = tuple(sorted((k, tuple(sorted(v))) for k, v in clean_sections.items()))
+        if sig in seen_sigs:
+            continue
+        seen_sigs.add(sig)
+        parsed_issues.append({
+            "issue_id": f"issue_{len(parsed_issues) + 1}",
+            "title": title,
+            "question": question,
+            "sections": clean_sections,
+        })
+        if len(parsed_issues) >= max_issues:
+            break
+
+    if not parsed_issues:
+        return {
+            "issues": [],
+            "plan_fallback": True,
+            "rejected_subsections": rejected_subsections,
+            "reason": "no valid issues after strict outline validation",
+        }
+
+    return {
+        "issues": parsed_issues,
+        "plan_fallback": False,
+        "rejected_subsections": rejected_subsections,
+        "reason": None,
+    }
+
+
+def _parse_finding_blocks(text: str) -> list[dict[str, str]]:
+    """Parse plain-text FINDING blocks into dicts of lowercase keys.
+
+    Accepts harmless formatting variants of the block header (e.g., `FINDING`,
+    `FINDING 1`, `FINDING:`, `**FINDING 1:**`, `### FINDING`) and optional
+    markdown bolding or leading bullets on field labels (`**SEVERITY:**`,
+    `- LINES:`), while remaining fail-closed on missing required fields.
+    """
+    blocks = re.split(
+        r"(?m)^\s*(?:#{1,4}\s*)?(?:\*{1,2})?FINDING(?:\s+\d+)?(?:\*{1,2})?\s*:?\s*$",
+        text,
+    )
+    findings: list[dict[str, str]] = []
+    field_re = re.compile(
+        r"^(?:[-*•]\s+)?(?:\*{1,2})?([A-Z_]+)(?:\*{1,2})?\s*:\s*(?:\*{1,2})?(.*)$"
+    )
+    for block in blocks[1:]:
+        entry: dict[str, str] = {}
+        cur_key: str | None = None
+        for raw_line in block.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            m = field_re.match(line)
+            if m:
+                cur_key = m.group(1).lower()
+                val = m.group(2).strip()
+                if val.endswith("**") and not val.startswith("**"):
+                    val = val[:-2].strip()
+                entry[cur_key] = val
+            elif cur_key:
+                entry[cur_key] = (entry[cur_key] + " " + line).strip()
+        if entry:
+            findings.append(entry)
+    return findings
+
+
+def parse_review_findings(text: str, finish_reason: str | None = None) -> dict[str, Any]:
+    """Fail-closed REVIEW-21 parser.
+
+    Requires exactly ONE unambiguous VERDICT line. NEVER returns 'clean' on
+    malformed, truncated, multi-verdict, or empty-finding NEEDS_FIX replies.
+    """
+    if finish_reason == "length":
+        return {"verdict": "indeterminate", "findings": [], "reason": "truncated output"}
+    cleaned = strip_think(text)
+    if not cleaned:
+        return {"verdict": "indeterminate", "findings": [], "reason": "empty review reply"}
+
+    verdicts = [v.strip().upper() for v in VERDICT_LINE_RE.findall(cleaned)]
+    if len(verdicts) != 1 or verdicts[0] not in ("CLEAN", "NEEDS_FIX"):
+        return {
+            "verdict": "indeterminate",
+            "findings": [],
+            "reason": f"expected single exact CLEAN/NEEDS_FIX verdict, found {verdicts}",
+        }
+
+    verdict_raw = verdicts[0]
+    findings = _parse_finding_blocks(cleaned)
+
+    if verdict_raw == "CLEAN":
+        if findings:
+            return {
+                "verdict": "indeterminate",
+                "findings": findings,
+                "reason": "contradictory CLEAN verdict with FINDING blocks",
+            }
+        return {"verdict": "clean", "findings": [], "reason": None}
+
+    valid: list[dict[str, Any]] = []
+    for f in findings:
+        sev = f.get("severity", "").lower()
+        if sev not in ("unsafe", "minor"):
+            continue
+        if not f.get("problem") or not f.get("fix"):
+            continue
+        raw_lines = f.get("lines", "").strip()
+        lines_list: list[int] = []
+        if raw_lines:
+            if not STRICT_LINES_RE.match(raw_lines):
+                return {
+                    "verdict": "indeterminate",
+                    "findings": [],
+                    "reason": f"malformed LINES field: {raw_lines!r}",
+                }
+            parsed_nums: set[int] = set()
+            for part in raw_lines.split(","):
+                part = part.strip()
+                if "-" in part:
+                    lo_s, hi_s = [x.strip() for x in part.split("-", 1)]
+                    lo, hi = int(lo_s), int(hi_s)
+                    if lo < 1 or hi < lo or (hi - lo) > 200:
+                        return {
+                            "verdict": "indeterminate",
+                            "findings": [],
+                            "reason": f"invalid LINES range: {part!r}",
+                        }
+                    parsed_nums.update(range(lo, hi + 1))
+                else:
+                    val = int(part)
+                    if val < 1:
+                        return {
+                            "verdict": "indeterminate",
+                            "findings": [],
+                            "reason": f"invalid LINE number: {part!r}",
+                        }
+                    parsed_nums.add(val)
+            lines_list = sorted(parsed_nums)
+        valid.append({
+            "severity": sev,
+            "lines": lines_list,
+            "rule": f.get("rule", ""),
+            "problem": f["problem"],
+            "fix": f["fix"],
+        })
+    if not valid:
+        return {
+            "verdict": "indeterminate",
+            "findings": [],
+            "reason": "VERDICT: NEEDS_FIX had zero parseable FINDING blocks",
+        }
+    return {"verdict": "needs_fix", "findings": valid, "reason": None}
+
+
+def parse_contradiction_candidates(text: str, finish_reason: str | None = None) -> dict[str, Any]:
+    """Fail-closed CONTRADICTION-23 spotter parser (single verdict; strips blind `fix`)."""
+    if finish_reason == "length":
+        return {"verdict": "indeterminate", "candidates": [], "reason": "truncated output"}
+    cleaned = strip_think(text)
+    if not cleaned:
+        return {"verdict": "indeterminate", "candidates": [], "reason": "empty spotter reply"}
+
+    verdicts = [v.upper() for v in VERDICT_LINE_RE.findall(cleaned)]
+    if len(verdicts) != 1 or verdicts[0] not in ("CLEAN", "NEEDS_FIX"):
+        return {
+            "verdict": "indeterminate",
+            "candidates": [],
+            "reason": f"expected single CLEAN/NEEDS_FIX verdict, found {verdicts}",
+        }
+
+    verdict_raw = verdicts[0]
+    blocks = _parse_finding_blocks(cleaned)
+    if verdict_raw == "CLEAN":
+        if blocks:
+            return {"verdict": "indeterminate", "candidates": [], "reason": "CLEAN with findings"}
+        return {"verdict": "clean", "candidates": [], "reason": None}
+
+    candidates: list[dict[str, Any]] = []
+    for b in blocks:
+        if not b.get("problem"):
+            continue
+        paras = [int(n) for n in PARA_REF_RE.findall(b.get("paragraphs", ""))]
+        candidates.append({
+            "paragraphs": paras,
+            "paragraphs_raw": b.get("paragraphs", ""),
+            "problem": b["problem"],
+        })
+    if not candidates:
+        return {
+            "verdict": "indeterminate",
+            "candidates": [],
+            "reason": "VERDICT: NEEDS_FIX had zero parseable candidate blocks",
+        }
+    return {"verdict": "needs_fix", "candidates": candidates, "reason": None}
+
+
+def parse_verification(text: str, finish_reason: str | None = None) -> dict[str, Any]:
+    """Fail-closed VERIFY-24 isolated verifier parser.
+
+    Requires exactly ONE unambiguous VERDICT line. NEVER returns 'false_alarm'
+    on malformed, truncated, multi-verdict, or incomplete GENUINE replies.
+    """
+    if finish_reason == "length":
+        return {"verdict": "indeterminate", "reason": "truncated output"}
+    cleaned = strip_think(text)
+    if not cleaned:
+        return {"verdict": "indeterminate", "reason": "empty verifier reply"}
+
+    verdicts = [v.upper() for v in VERDICT_LINE_RE.findall(cleaned)]
+    if len(verdicts) != 1 or verdicts[0] not in ("FALSE_ALARM", "GENUINE"):
+        return {
+            "verdict": "indeterminate",
+            "reason": f"expected single FALSE_ALARM/GENUINE verdict, found {verdicts}",
+        }
+
+    verdict_raw = verdicts[0]
+    fields: dict[str, str] = {}
+    cur_key: str | None = None
+    field_re = re.compile(r"^([A-Z_]+)\s*:\s*(.*)$")
+    for raw_line in cleaned.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        fm = field_re.match(line)
+        if fm:
+            cur_key = fm.group(1).lower()
+            fields[cur_key] = fm.group(2).strip()
+        elif cur_key:
+            fields[cur_key] = (fields[cur_key] + " " + line).strip()
+
+    if verdict_raw == "FALSE_ALARM":
+        if not fields.get("reason"):
+            return {"verdict": "indeterminate", "reason": "FALSE_ALARM missing REASON"}
+        return {"verdict": "false_alarm", "reason": fields["reason"]}
+
+    if not fields.get("problem") or not fields.get("fix"):
+        return {
+            "verdict": "indeterminate",
+            "reason": "VERDICT: GENUINE missing required PROBLEM or FIX",
+        }
+    return {
+        "verdict": "genuine",
+        "paragraphs": [int(n) for n in PARA_REF_RE.findall(fields.get("paragraphs", ""))],
+        "rule": fields.get("rule", ""),
+        "problem": fields["problem"],
+        "fix": fields["fix"],
+        "reason": None,
+    }
+
+
+def check_commentary_hyphens(
+    text: str,
+    *,
+    known_corpus_text: str | None = None,
+) -> list[dict[str, Any]]:
+    """Deterministic Supplement I commentary-hyphen lint.
+
+    Flags trailing-parenthesis commentary citations without a hyphen before
+    the comment number (e.g., `comment 8(a)(3)`, `comment 38(d)(2)`,
+    `comment 17(b)(1)(2)`), while allowing valid hyphenated pinpoints like
+    `comment 13(d)(1)-5` or `comment 11(b)(1)-1`.
+    """
+    _ = known_corpus_text  # retained for signature compatibility
+    hits: list[dict[str, Any]] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        for m in BAD_COMMENT_HYPHEN_RE.finditer(line):
+            prefix, num = m.group(1), m.group(2)
+            hits.append({
+                "line": idx,
+                "citation": m.group(0),
+                "reason": f"malformed commentary pinpoint (use {prefix}-{num})",
+            })
+        for m in BAD_COMMENT_MID_HYPHEN_RE.finditer(line):
+            prefix, num, tail = m.group(1), m.group(2), m.group(3)
+            hits.append({
+                "line": idx,
+                "citation": m.group(0),
+                "reason": f"malformed commentary pinpoint (use {prefix}({num}){tail})",
+            })
+    return hits
+
+
+def normalize_commentary_hyphens(text: str) -> str:
+    """Deterministically repair mechanical Supplement I commentary-hyphen typos.
+
+    Fixes `comment 8(e)(2)` -> `comment 8(e)-2` and `comment 38(d)-2(ii)-1` ->
+    `comment 38(d)(2)(ii)-1` without touching legal substance or valid pinpoints.
+    """
+    if not text:
+        return text
+
+    def _fix_trailing(m: re.Match[str]) -> str:
+        lead = m.group(0)[: m.start(1) - m.start(0)]
+        return f"{lead}{m.group(1)}-{m.group(2)}"
+
+    def _fix_mid(m: re.Match[str]) -> str:
+        lead = m.group(0)[: m.start(1) - m.start(0)]
+        return f"{lead}{m.group(1)}({m.group(2)}){m.group(3)}"
+
+    fixed = BAD_COMMENT_MID_HYPHEN_RE.sub(_fix_mid, text)
+    fixed = BAD_COMMENT_HYPHEN_RE.sub(_fix_trailing, fixed)
+    return fixed
+
+
+def apply_guarded_line_patch(
+    draft: str,
+    expected_draft_hash: str,
+    authorized_lines: set[int],
+    patch_text: str,
+    lint_error_keys_fn: Callable[[str], set[tuple[int, str, str]]],
+    *,
+    finish_reason: str | None = None,
+) -> dict[str, Any]:
+    """Apply `LINE <N>: <replacement>` edits with strict safety guards:
+      1. Rejects truncated repair output (`finish_reason == "length"`).
+      2. Draft SHA-256 must match `expected_draft_hash` (bound to reviewed draft).
+      3. `authorized_lines` must be non-empty and EVERY edited line must be in it.
+      4. Individual lint error set after patch must introduce ZERO new lint errors.
+    """
+    if finish_reason == "length":
+        return {
+            "draft": draft,
+            "accepted": False,
+            "reason": "repair output truncated (finish_reason=length)",
+            "edits": [],
+        }
+    if not authorized_lines:
+        return {
+            "draft": draft,
+            "accepted": False,
+            "reason": "empty authorized line set (fail-closed)",
+            "edits": [],
+        }
+
+    actual_hash = hashlib.sha256(draft.encode("utf-8")).hexdigest()
+    if actual_hash != expected_draft_hash:
+        return {
+            "draft": draft,
+            "accepted": False,
+            "reason": "draft hash mismatch (stale edit rejected)",
+            "edits": [],
+        }
+
+    lines = draft.splitlines()
+    edits: list[tuple[int, str]] = []
+    for raw_line in strip_think(patch_text).splitlines():
+        m = LINE_PATCH_RE.match(raw_line.strip())
+        if not m:
+            continue
+        lineno = int(m.group(1))
+        replacement = m.group(2)
+        edits.append((lineno, replacement))
+
+    if not edits:
+        return {
+            "draft": draft,
+            "accepted": False,
+            "reason": "no parseable LINE <N>: edits",
+            "edits": [],
+        }
+
+    for lineno, _ in edits:
+        if lineno < 1 or lineno > len(lines):
+            return {
+                "draft": draft,
+                "accepted": False,
+                "reason": f"line {lineno} out of bounds (1..{len(lines)})",
+                "edits": [],
+            }
+        if lineno not in authorized_lines:
+            return {
+                "draft": draft,
+                "accepted": False,
+                "reason": f"line {lineno} not in authorized edit set {sorted(authorized_lines)}",
+                "edits": [],
+            }
+
+    before_errors = lint_error_keys_fn(draft)
+    candidate_lines = list(lines)
+    applied: list[dict[str, Any]] = []
+    for lineno, replacement in edits:
+        orig = candidate_lines[lineno - 1]
+        candidate_lines[lineno - 1] = replacement
+        applied.append({"line": lineno, "original": orig, "replacement": replacement})
+
+    candidate_draft = "\n".join(candidate_lines) + ("\n" if draft.endswith("\n") else "")
+    after_errors = lint_error_keys_fn(candidate_draft)
+    introduced = after_errors - before_errors
+    if introduced:
+        return {
+            "draft": draft,
+            "accepted": False,
+            "reason": f"patch introduced {len(introduced)} new lint error(s)",
+            "introduced_errors": sorted(introduced),
+            "edits": applied,
+        }
+
+    return {
+        "draft": candidate_draft,
+        "accepted": True,
+        "reason": "ok",
+        "edits": applied,
+    }
+
+
+def _slice_commentary_for_subsections(
+    interp_body: str,
+    section: str,
+    letters: list[str],
+) -> tuple[str, bool]:
+    """When specific subsections (e.g., ['b']) are requested, extract general
+    section-level commentary plus matching subsection commentary blocks from
+    Supplement I / Appendix E (supporting both Markdown `###` headings and
+    italicized `*9(a) ...*` / `*Paragraph 9(a)(1).*` headings).
+
+    Returns `(sliced_body, was_subsection_scoped)`. Falls back to full commentary
+    `(interp_body, False)` if no subsection headings match.
+    """
+    if not letters or not interp_body:
+        return interp_body, False
+    lines = interp_body.splitlines()
+    short_sec = section.split(".")[-1] if "." in section else section
+    target_letters = {l.lower() for l in letters}
+
+    sub_heading_re = re.compile(
+        rf"^(?:Paragraph\s+|Section\s+|§\s*)?(?:\b{re.escape(section)}|\b{re.escape(short_sec)})?\s*\(([a-z]{{1,2}})\)",
+        re.IGNORECASE,
+    )
+
+    sub_starts: list[tuple[int, str, str]] = []  # (line_idx, heading_text, matched_letter)
+    for idx, ln in enumerate(lines):
+        if idx == 0:
+            continue
+        stripped = ln.strip()
+        htext: str | None = None
+        m_md = re.match(r"^(#{2,5})\s+(.+?)\s*$", stripped)
+        if m_md:
+            htext = m_md.group(2).strip()
+        else:
+            m_it = re.match(r"^\*([^*\n]{2,180})\*\s*$", stripped)
+            if m_it:
+                htext = m_it.group(1).strip()
+        if not htext:
+            continue
+        hm = sub_heading_re.match(htext)
+        if hm:
+            sub_starts.append((idx, htext, hm.group(1).lower()))
+
+    if not sub_starts:
+        return interp_body, False
+
+    matched_blocks: list[str] = []
+    for i, (s_idx, _htext, letter) in enumerate(sub_starts):
+        e_idx = sub_starts[i + 1][0] if i + 1 < len(sub_starts) else len(lines)
+        if letter in target_letters:
+            matched_blocks.append("\n".join(lines[s_idx:e_idx]).strip())
+
+    if not matched_blocks:
+        return interp_body, False
+
+    # Preserve section header AND any general section-level commentary preceding the first subsection heading
+    preamble = "\n".join(lines[: sub_starts[0][0]]).strip()
+    if preamble:
+        return preamble + "\n\n" + "\n\n".join(matched_blocks), True
+    return "\n\n".join(matched_blocks), True
+
+
+def slice_issue_packet(
+    conn: sqlite3.Connection,
+    issue_sections: dict[str, list[str]],
+    bundles: dict[str, dict[str, Any]],
+    max_chars: int = 25000,
+) -> dict[str, Any]:
+    """Deterministically slice primary subsections + subsection-scoped commentary +
+    applicable definitions + applicable prerequisite scope.
+
+    Every applicable component is required and deduplicated by authority_id.
+    Empty required bodies or any budget overflow record the authority in `omitted`
+    and set `over_budget = True` so Stage 2 blocks (never silently omitted).
+    """
+    parts: list[str] = []
+    used_ids: list[str] = []
+    seen_ids: set[str] = set()
+    evidence_records: list[dict[str, Any]] = []
+    omitted: list[str] = []
+    truncated = False
+    total = 0
+
+    def _try_append(
+        aid: str,
+        source_type: str,
+        heading: str,
+        doc_path: str,
+        s_line: int,
+        e_line: int,
+        body: str,
+        *,
+        parent_authority_id: str | None = None,
+    ) -> bool:
+        nonlocal total
+        if aid in seen_ids:
+            return True
+        if not body or not body.strip():
+            if aid not in omitted:
+                omitted.append(aid)
+            return False
+        block = f"### {aid} | {heading}\n{body}"
+        cost = len(block) + 2
+        if total + cost > max_chars:
+            if aid not in omitted:
+                omitted.append(aid)
+            return False
+        seen_ids.add(aid)
+        parts.append(block)
+        used_ids.append(aid)
+        rec: dict[str, Any] = {
+            "authority_id": aid,
+            "source_type": source_type,
+            "document_path": doc_path,
+            "start_line": s_line,
+            "end_line": e_line,
+            "chars": len(body),
+            "content_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+            "excerpt": body[:300],
+        }
+        if parent_authority_id:
+            rec["parent_authority_id"] = parent_authority_id
+        evidence_records.append(rec)
+        total += cost
+        return True
+
+    for aid, letters in issue_sections.items():
+        bundle = bundles.get(aid)
+        if not bundle:
+            if aid not in omitted:
+                omitted.append(aid)
+            continue
+        primary = bundle["primary"]
+        if letters:
+            for letter in letters:
+                sub_id = f"{aid}({letter})"
+                row = conn.execute(
+                    """
+                    SELECT source_type, heading, document_path, start_line, end_line, body
+                    FROM authorities WHERE authority_id = ?
+                    """,
+                    (sub_id,),
+                ).fetchone()
+                if row:
+                    _try_append(sub_id, row[0], row[1], row[2], row[3], row[4], row[5])
+                else:
+                    if sub_id not in omitted:
+                        omitted.append(sub_id)
+
+
+        else:
+            _try_append(
+                aid,
+                str(primary["source_type"]),
+                str(primary["heading"]),
+                str(primary["document_path"]),
+                int(primary["start_line"]),
+                int(primary["end_line"]),
+                str(primary["body"]),
+            )
+
+        # Auto-attach linked official interpretations (subsection-scoped with distinct evidence ID)
+        for interp in bundle.get("interpretations") or []:
+            body, was_scoped = _slice_commentary_for_subsections(
+                str(interp["body"]), str(primary["section"]), letters
+            )
+            base_interp_id = str(interp["authority_id"])
+            scoped_id = (
+                f"{base_interp_id}:{','.join(sorted(l.lower() for l in letters))}"
+                if was_scoped and letters
+                else base_interp_id
+            )
+            if not _try_append(
+                scoped_id,
+                "official_interpretation",
+                str(interp["heading"]),
+                str(interp["document_path"]),
+                int(interp["start_line"]),
+                int(interp["end_line"]),
+                body,
+                parent_authority_id=base_interp_id if was_scoped else None,
+            ):
+                truncated = True
+
+        # Auto-attach applicable prerequisite scopes (REQUIRED — omission or empty body blocks)
+        for pscope in bundle.get("prerequisite_scopes") or []:
+            _try_append(
+                str(pscope["authority_id"]),
+                "regulation",
+                str(pscope["heading"]),
+                str(pscope["document_path"]),
+                int(pscope["start_line"]),
+                int(pscope["end_line"]),
+                str(pscope["body"]),
+            )
+
+        # Auto-attach applicable local definitions (REQUIRED — omission or empty body blocks).
+        # When subsection-scoped, narrow to definitions whose defined term appears in the sliced primary text.
+        sliced_primary_low = "\n".join(parts).lower()
+        for def_row in bundle.get("local_definitions") or []:
+            def_body = str(def_row["body"])
+            if letters and def_body.strip():
+                first_ln = def_body.splitlines()[0].strip()
+                tm = re.match(
+                    r"^(?:##\s*)?\([a-z]{1,2}\)\s+(?:\*([^*\n]{2,60})\*|\"([^\"]{2,60})\"|\u201c([^\u201d]{2,60})\u201d|([A-Z][^.\n]{1,50})\.)",
+                    first_ln,
+                )
+                if tm:
+                    term = next((g for g in tm.groups() if g), "").strip().lower()
+                    term = re.sub(r"\s+means\b.*", "", term).strip(" .,:;")
+                    if len(term) >= 3 and term not in sliced_primary_low:
+                        continue
+            _try_append(
+                str(def_row["authority_id"]),
+                "regulation",
+                str(def_row["heading"]),
+                str(def_row["document_path"]),
+                int(def_row["start_line"]),
+                int(def_row["end_line"]),
+                def_body,
+            )
+
+        # After all required components are secured, best-effort attach within-section
+        # prerequisite/definition subsections first, then sibling subsections whose opening
+        # sentence explicitly governs a sliced paragraph (never crowding out required text).
+        if letters:
+            req_letters_set = {l.lower() for l in letters}
+            siblings = conn.execute(
+                """
+                SELECT authority_id, paragraph_path, source_type, heading, document_path, start_line, end_line, body
+                FROM authorities
+                WHERE parent_id = ?
+                ORDER BY start_line
+                """,
+                (aid,),
+            ).fetchall()
+            prereq_sibs = []
+            gov_sibs = []
+            other_sibs = []
+            for sib in siblings:
+                sib_id, sib_path, s_type, s_head, s_doc, s_sl, s_el, s_body = sib
+                sib_ltr = str(sib_path or "").strip("()").lower()
+                if not sib_ltr or sib_ltr in req_letters_set or sib_id in seen_ids:
+                    continue
+                body_str = str(s_body or "")
+                if not body_str.strip():
+                    continue
+                first_line = body_str.splitlines()[0].strip()
+                if PREREQ_SUBSEC_HEADING_RE.search(first_line):
+                    prereq_sibs.append(sib)
+                elif any(
+                    re.search(rf"\bparagraphs?\s+\({re.escape(rl)}\)", body_str[:300], re.IGNORECASE)
+                    for rl in req_letters_set
+                ):
+                    gov_sibs.append(sib)
+                else:
+                    other_sibs.append(sib)
+            for sib_id, _sib_path, s_type, s_head, s_doc, s_sl, s_el, s_body in prereq_sibs + gov_sibs + other_sibs:
+                body_str = str(s_body or "")
+                cand_block = f"### {sib_id} | {s_head}\n{body_str}"
+                if total + len(cand_block) + 2 <= max_chars:
+                    _try_append(sib_id, s_type, s_head, s_doc, s_sl, s_el, body_str)
+
+            # Best-effort attach commentary for sibling subsections explicitly cross-referenced
+            # (e.g., `paragraph (b)`) by the requested subsection(s), when within slice budget.
+            req_primary_text = "\n".join(
+                p for p in parts if any(p.startswith(f"### {aid}({rl}) ") for rl in req_letters_set)
+            )
+            ref_letters: list[str] = []
+            for rm in re.finditer(r"\bparagraphs?\s+\(([a-z]{1,2})\)", req_primary_text, re.IGNORECASE):
+                rl = rm.group(1).lower()
+                if rl not in req_letters_set and rl not in ref_letters:
+                    ref_letters.append(rl)
+            if ref_letters:
+                for interp in bundle.get("interpretations") or []:
+                    base_interp_id = str(interp["authority_id"])
+                    for rl in ref_letters:
+                        ref_body, was_scoped = _slice_commentary_for_subsections(
+                            str(interp["body"]), str(primary["section"]), [rl]
+                        )
+                        if not was_scoped:
+                            continue
+                        ref_id = f"{base_interp_id}:ref:{rl}"
+                        cand_block = f"### {ref_id} | {interp['heading']}\n{ref_body}"
+                        if ref_id not in seen_ids and total + len(cand_block) + 2 <= max_chars:
+                            _try_append(
+                                ref_id,
+                                "official_interpretation",
+                                str(interp["heading"]),
+                                str(interp["document_path"]),
+                                int(interp["start_line"]),
+                                int(interp["end_line"]),
+                                ref_body,
+                                parent_authority_id=base_interp_id,
+                            )
+
+    text = "\n\n".join(parts)
+    over_budget = len(text) > max_chars or truncated or bool(omitted)
+    return {
+        "text": text,
+        "chars": len(text),
+        "authority_ids": used_ids,
+        "evidence_records": evidence_records,
+        "truncated": truncated,
+        "omitted": omitted,
+        "over_budget": over_budget,
+    }
+
+
+def build_verifier_slice(
+    memo: str,
+    candidate: dict[str, Any],
+    bundles: dict[str, dict[str, Any]],
+    max_chars: int = 20000,
+    *,
+    issue_provenance: list[dict[str, Any]] | None = None,
+    issue_slices_by_id: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Build bounded isolated verifier slice for Stage 5.
+
+    Fail-closed rules:
+      - ALL referenced ¶N must be valid (never silently ignores out-of-range ¶N).
+      - Citations are extracted ONLY from the flagged memo paragraphs (never from
+        the spotter's ungrounded `problem` text).
+      - Title-aware matching: rejects ambiguous untitled citations across multiple titles.
+      - Never silently omits oversized linked commentary; falls back to the exact
+        pre-budgeted `issue_provenance` slice when provided, otherwise returns
+        `indeterminate` if primary + linked commentary exceeds `max_chars`.
+    """
+    paras = candidate.get("paragraphs") or []
+    if not paras:
+        return {
+            "status": "indeterminate",
+            "reason": "candidate missing explicit ¶N paragraph references",
+        }
+
+    raw_lines = memo.splitlines()
+    non_empty_map: list[tuple[int, str]] = [
+        (lineno, l) for lineno, l in enumerate(raw_lines, start=1) if l.strip()
+    ]
+    out_of_range = [p for p in paras if p < 1 or p > len(non_empty_map)]
+    if out_of_range:
+        return {
+            "status": "indeterminate",
+            "reason": f"flagged paragraph indices {out_of_range} out of range (1..{len(non_empty_map)})",
+        }
+
+    unique_paras = sorted(set(paras))
+    flagged_excerpts = [f"¶{p}: {non_empty_map[p - 1][1]}" for p in unique_paras]
+    flagged_line_nums = [non_empty_map[p - 1][0] for p in unique_paras]
+    memo_excerpt = "\n".join(flagged_excerpts)
+
+    def _provenance_fallback(reason: str) -> dict[str, Any]:
+        if not issue_provenance or not issue_slices_by_id:
+            return {"status": "indeterminate", "reason": reason}
+        matched_slice_texts: list[str] = []
+        matched_aids: list[str] = []
+        seen_iids: set[str] = set()
+        total_c = len(memo_excerpt)
+        for ln in flagged_line_nums:
+            for prov in issue_provenance:
+                if int(prov["start_line"]) <= ln <= int(prov["end_line"]):
+                    iid = str(prov["issue_id"])
+                    if iid in seen_iids:
+                        continue
+                    stext = issue_slices_by_id.get(iid, "")
+                    if not stext:
+                        continue
+                    if total_c + len(stext) > max_chars:
+                        return {
+                            "status": "indeterminate",
+                            "reason": f"provenance verifier slice for {iid} exceeds {max_chars:,}-char budget",
+                        }
+                    seen_iids.add(iid)
+                    matched_slice_texts.append(stext)
+                    for a in prov.get("authority_ids") or []:
+                        if a not in matched_aids:
+                            matched_aids.append(a)
+                    total_c += len(stext)
+        if not matched_slice_texts:
+            return {"status": "indeterminate", "reason": reason}
+        return {
+            "status": "ready",
+            "memo_excerpt": memo_excerpt,
+            "rule_excerpt": "\n\n".join(matched_slice_texts),
+            "authority_ids": matched_aids,
+            "chars": total_c,
+        }
+
+    # Extract citations ONLY from flagged memo excerpts (NOT candidate["problem"])
+    cited_refs: list[tuple[str | None, str, str]] = []  # (title_or_None, kind, section)
+    for m in TITLED_SEC_REF_RE.finditer(memo_excerpt):
+        if m.group("cfr_sec"):
+            ref = (m.group("cfr_title"), "regulation", m.group("cfr_sec").replace("–", "-"))
+        elif m.group("usc_sec"):
+            ref = (m.group("usc_title"), "statute", m.group("usc_sec").replace("–", "-"))
+        else:
+            ref = (None, "regulation", m.group("bare_sec").replace("–", "-"))
+        if ref not in cited_refs:
+            cited_refs.append(ref)
+
+    if not cited_refs:
+        return _provenance_fallback("no explicit section citation found in flagged memo paragraphs")
+
+    matched_bundles: list[tuple[str, dict[str, Any]]] = []
+    seen_aids: set[str] = set()
+    for ref_title, ref_kind, ref_sec in cited_refs:
+        hits = [
+            (aid, b)
+            for aid, b in bundles.items()
+            if str(b["primary"]["section"]).lower() == ref_sec.lower()
+            and str(b["primary"].get("source_type", "regulation")) == ref_kind
+            and (ref_title is None or str(b["primary"].get("title", "")) == ref_title)
+        ]
+        if ref_title is None and len({b["primary"]["title"] for _, b in hits}) > 1:
+            return {
+                "status": "indeterminate",
+                "reason": f"ambiguous untitled citation § {ref_sec} matches multiple titles",
+            }
+        for aid, b in hits:
+            if aid not in seen_aids:
+                seen_aids.add(aid)
+                matched_bundles.append((aid, b))
+
+    if not matched_bundles:
+        return _provenance_fallback(f"cited sections {cited_refs} not present in loaded bundles")
+
+    rule_parts: list[str] = []
+    matched_ids: list[str] = []
+    total_chars = len(memo_excerpt)
+    for aid, bundle in matched_bundles:
+        block = f"### {aid} | {bundle['primary']['heading']}\n{bundle['primary']['body']}"
+        if total_chars + len(block) > max_chars:
+            return _provenance_fallback(f"verifier slice primary text exceeds {max_chars:,}-char budget")
+        rule_parts.append(block)
+        matched_ids.append(aid)
+        total_chars += len(block)
+        for interp in bundle.get("interpretations") or []:
+            iblock = f"### {interp['authority_id']} | {interp['heading']}\n{interp['body']}"
+            if total_chars + len(iblock) > max_chars:
+                return _provenance_fallback(
+                    f"verifier slice commentary {interp['authority_id']} exceeds {max_chars:,}-char budget"
+                )
+            rule_parts.append(iblock)
+            total_chars += len(iblock)
+
+    return {
+        "status": "ready",
+        "memo_excerpt": memo_excerpt,
+        "rule_excerpt": "\n\n".join(rule_parts),
+        "authority_ids": matched_ids,
+        "chars": total_chars,
+    }

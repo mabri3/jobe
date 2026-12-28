@@ -82,6 +82,11 @@ Configured in `.opencode/skills/reg-product-studio/SKILL.md`. By default, `reg-p
 - **All 4 roles on one model:** `Use reg-product-studio (all: deepseek): <your question>` *(select `deepseek` as your active OpenCode session model if you want it as Orchestrator too)*
 - **Mix and match per role:** `Use reg-product-studio (examiner: deepseek, verifier: deepseek): <your question>` *(any role you omit inherits its default)*
 
+## Observability & Eval Logs
+
+- `corpus/.search_trace.jsonl` — Logs every `search_corpus.py` query, mode (`hybrid-rrf` vs. `bm25-only`), and `bm25_rank` / `vec_rank` hits.
+- `corpus/.lint_trace.jsonl` — Logs every `legal_lint.py` run (including `Speedy`'s `--stdin` self-lint checks); `eval_harness.py` surfaces caught self-fixes right in `evals/runs/<timestamp>/scoreboard.md` (e.g., `PASS (1 self-fix)`).
+
 ## First Calibration Test
 
 Pick any prompt from `SAMPLE_BENCHMARK_QUESTIONS.md` (for example, Prompt 1 on Reg E unauthorized EFT error resolution + provisional credit timelines) and run it through OpenCode with `reg-product-studio` to verify end-to-end retrieval, Examiner cross-checks, and citation linting.

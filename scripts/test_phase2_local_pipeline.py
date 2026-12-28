@@ -1,0 +1,744 @@
+#!/usr/bin/env python3
+"""Offline Phase 2 unit & integration test suite (LOCAL_PIPELINE_SPEC.md v2.0).
+
+Zero live LLM calls. Tests every fail-closed parser, guarded LINE patcher,
+grounded post-repair verification & rollback, Stage 1.5 evidence & budget gate,
+Stage 2 slice completeness & budget gate, Stage 5 verifier slice guard,
+NEUTRINO_POOL Bearer key parsing, prompt neutrality, and full 6-stage
+end-to-end execution against real SQLite.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import sys
+import unittest
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import local_pipeline as lp
+import local_pipeline_parsers as parsers
+
+CORPUS_DIR = ROOT / "corpus"
+PROMPTS_DIR = ROOT / "prompts"
+
+
+class TestPhase2LocalPipeline(unittest.TestCase):
+    def test_01_fail_closed_review_parser(self) -> None:
+        # VERDICT: NEEDS_FIX with no FINDING blocks MUST NOT return clean
+        res = parsers.parse_review_findings("VERDICT: NEEDS_FIX")
+        self.assertEqual(res["verdict"], "indeterminate")
+
+        # Truncated reply -> indeterminate
+        res_trunc = parsers.parse_review_findings("VERDICT: CLEAN", finish_reason="length")
+        self.assertEqual(res_trunc["verdict"], "indeterminate")
+
+        # Contradictory CLEAN with FINDING -> indeterminate
+        res_contra = parsers.parse_review_findings(
+            "VERDICT: CLEAN\n\nFINDING\nSEVERITY: unsafe\nLINES: 1\nPROBLEM: x\nFIX: y"
+        )
+        self.assertEqual(res_contra["verdict"], "indeterminate")
+
+        # Conflicting multi-verdict reply (CLEAN + NEEDS_FIX) -> indeterminate
+        res_multi = parsers.parse_review_findings(
+            "VERDICT: CLEAN\n\nVERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 1\nPROBLEM: x\nFIX: y"
+        )
+        self.assertEqual(res_multi["verdict"], "indeterminate")
+
+        # P1 malformed verdict probes: indented second verdict & compound verdict line -> indeterminate
+        self.assertEqual(
+            parsers.parse_review_findings("VERDICT: CLEAN\n  VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 1\nPROBLEM: x\nFIX: y")["verdict"],
+            "indeterminate",
+        )
+        self.assertEqual(
+            parsers.parse_review_findings("VERDICT: CLEAN or NEEDS_FIX")["verdict"],
+            "indeterminate",
+        )
+        # P1 malformed LINES field ('1 (not line 2)') MUST fail closed (never authorize line 2)
+        self.assertEqual(
+            parsers.parse_review_findings(
+                "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 1 (not line 2)\nRULE: x\nPROBLEM: p\nFIX: f"
+            )["verdict"],
+            "indeterminate",
+        )
+
+        # Valid CLEAN
+        res_ok = parsers.parse_review_findings("VERDICT: CLEAN")
+        self.assertEqual(res_ok["verdict"], "clean")
+
+        # Valid NEEDS_FIX with LINES binding
+        res_fix = parsers.parse_review_findings(
+            "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 1, 3-4\nRULE: 12 CFR § 1005.17(b)\n"
+            "PROBLEM: Missing affirmative consent prerequisite.\nFIX: State opt-in prerequisite."
+        )
+        self.assertEqual(res_fix["verdict"], "needs_fix")
+        self.assertEqual(len(res_fix["findings"]), 1)
+        self.assertEqual(res_fix["findings"][0]["lines"], [1, 3, 4])
+
+    def test_02_fail_closed_verification_and_spotter_parsers(self) -> None:
+        # VERDICT: GENUINE missing PROBLEM/FIX MUST NOT return false_alarm
+        res = parsers.parse_verification("VERDICT: GENUINE")
+        self.assertEqual(res["verdict"], "indeterminate")
+
+        # FALSE_ALARM missing REASON -> indeterminate
+        res_no_reason = parsers.parse_verification("VERDICT: FALSE_ALARM")
+        self.assertEqual(res_no_reason["verdict"], "indeterminate")
+
+        # Conflicting FALSE_ALARM + GENUINE (including indented second verdict) -> indeterminate
+        res_conflict = parsers.parse_verification(
+            "VERDICT: FALSE_ALARM\nREASON: Ok.\n\n  VERDICT: GENUINE\nPARAGRAPHS: ¶1\nPROBLEM: Bad.\nFIX: Fix."
+        )
+        self.assertEqual(res_conflict["verdict"], "indeterminate")
+
+        # Conflicting Stage 5 spotter CLEAN + NEEDS_FIX -> indeterminate
+        spot_conflict = parsers.parse_contradiction_candidates(
+            "VERDICT: CLEAN\nVERDICT: NEEDS_FIX\n\nFINDING\nCATEGORY: contradiction\nPARAGRAPHS: ¶1\nPROBLEM: x"
+        )
+        self.assertEqual(spot_conflict["verdict"], "indeterminate")
+
+        # Valid FALSE_ALARM
+        res_fa = parsers.parse_verification(
+            "VERDICT: FALSE_ALARM\nREASON: Consistent with 12 CFR § 1026.13(a)."
+        )
+        self.assertEqual(res_fa["verdict"], "false_alarm")
+
+        # Valid GENUINE
+        res_gen = parsers.parse_verification(
+            "VERDICT: GENUINE\nPARAGRAPHS: ¶10, ¶20\nRULE: 12 CFR § 1002.9(a)(2)\n"
+            "PROBLEM: ¶20 contradicts ¶10.\nFIX: Reconcile ¶20 to match ¶10."
+        )
+        self.assertEqual(res_gen["verdict"], "genuine")
+        self.assertEqual(res_gen["paragraphs"], [10, 20])
+
+    def test_03_fail_closed_split_plan_parser(self) -> None:
+        outline = {
+            "12cfr:1005.17": ["a", "b", "c", "d"],
+            "12cfr:229.2": ["a", "b", "aa"],
+        }
+        # Malformed JSON -> plan_fallback = True
+        bad = parsers.parse_split_plan("not json at all", outline)
+        self.assertTrue(bad["plan_fallback"])
+
+        # Invalid subsection letter "z" rejected (does NOT widen to whole section)
+        invalid_sub = parsers.parse_split_plan(
+            json.dumps({
+                "issues": [{
+                    "title": "Bad sub",
+                    "question": "Check z",
+                    "sections": {"12cfr:1005.17": ["z"]},
+                }]
+            }),
+            outline,
+        )
+        self.assertTrue(invalid_sub["plan_fallback"])
+        self.assertTrue(invalid_sub["rejected_subsections"])
+
+        # Multi-letter (aa) accepted cleanly
+        ok = parsers.parse_split_plan(
+            json.dumps({
+                "issues": [{
+                    "title": "Check AA",
+                    "question": "Check multi-letter definition",
+                    "sections": {"12cfr:229.2": ["aa"]},
+                }]
+            }),
+            outline,
+        )
+        self.assertFalse(ok["plan_fallback"])
+        self.assertEqual(ok["issues"][0]["sections"], {"12cfr:229.2": ["aa"]})
+
+    def test_04_guarded_line_patch_safeguards(self) -> None:
+        draft = "Line one cites 12 CFR § 1005.17(b).\nLine two cites 12 CFR § 1005.17(z).\n"
+        draft_hash = hashlib.sha256(draft.encode("utf-8")).hexdigest()
+
+        def fake_lint_keys(txt: str) -> set[tuple[int, str, str]]:
+            errs: set[tuple[int, str, str]] = set()
+            for idx, ln in enumerate(txt.splitlines(), start=1):
+                if "(z)" in ln:
+                    errs.add((idx, "1005.17(z)", "bad sub z"))
+                if "(q)" in ln:
+                    errs.add((idx, "1005.17(q)", "bad sub q"))
+            return errs
+
+        # 1. Truncated repair (finish_reason="length") rejected
+        trunc = parsers.apply_guarded_line_patch(
+            draft, draft_hash, {2}, "LINE 2: Fixed.", fake_lint_keys, finish_reason="length"
+        )
+        self.assertFalse(trunc["accepted"])
+        self.assertIn("truncated", trunc["reason"])
+
+        # 2. Empty authorized_lines rejected
+        no_auth = parsers.apply_guarded_line_patch(
+            draft, draft_hash, set(), "LINE 2: Fixed.", fake_lint_keys
+        )
+        self.assertFalse(no_auth["accepted"])
+
+        # 3. Stale hash rejected
+        stale = parsers.apply_guarded_line_patch(
+            draft, "wronghash", {1, 2}, "LINE 2: Fixed.", fake_lint_keys
+        )
+        self.assertFalse(stale["accepted"])
+
+        # 4. Unauthorized line rejected
+        unauth = parsers.apply_guarded_line_patch(
+            draft, draft_hash, {2}, "LINE 1: Unauthorized edit.", fake_lint_keys
+        )
+        self.assertFalse(unauth["accepted"])
+
+        # 5. Equal lint count (1 -> 1) that introduces a NEW error (q) MUST BE REJECTED
+        new_err = parsers.apply_guarded_line_patch(
+            draft, draft_hash, {1, 2}, "LINE 2: Line two cites 12 CFR § 1005.17(q).", fake_lint_keys
+        )
+        self.assertFalse(new_err["accepted"])
+        self.assertIn("new lint error", new_err["reason"])
+
+        # 6. Valid repair fixing (z) -> (b) accepted
+        good = parsers.apply_guarded_line_patch(
+            draft, draft_hash, {1, 2}, "LINE 2: Line two cites 12 CFR § 1005.17(b).", fake_lint_keys
+        )
+        self.assertTrue(good["accepted"])
+        self.assertIn("1005.17(b)", good["draft"].splitlines()[1])
+
+    def test_05_commentary_hyphen_lint(self) -> None:
+        bad_hits = parsers.check_commentary_hyphens("See comment 8(a)(3) and comment 17(b)(1)(2).")
+        self.assertEqual(len(bad_hits), 2)
+        ok_hits = parsers.check_commentary_hyphens("See comment 8(a)-3 and comment 17(b)-7.")
+        self.assertEqual(ok_hits, [])
+
+    def test_06_stage1_5_evidence_gate_enforces_all_blocking_conditions(self) -> None:
+        # Legitimately absent commentary (has_commentary=False, commentary_expected=False) -> PASS
+        b_no_comm = {
+            "12cfr:328.2": {
+                "primary": {"body": "x" * 500},
+                "has_commentary": False,
+                "commentary_expected": False,
+                "interpretations": [],
+                "local_definitions": [],
+                "prerequisite_scopes": [],
+            }
+        }
+        gate_ok = lp.run_evidence_sufficiency_gate(b_no_comm, [], [])
+        self.assertTrue(gate_ok["passed"])
+        self.assertFalse(gate_ok["blocked"])
+
+        # Broken heading-only commentary (has_commentary=True, 23 chars) -> BLOCKED
+        b_broken = {
+            "12cfr:1005.17": {
+                "primary": {"body": "x" * 500},
+                "has_commentary": True,
+                "interpretations": [{"authority_id": "12cfr:1005.17#supp-i", "body": "Section 1005.17 Heading"}],
+            }
+        }
+        gate_bad = lp.run_evidence_sufficiency_gate(b_broken, [], [])
+        self.assertTrue(gate_bad["blocked"])
+        self.assertFalse(gate_bad["passed"])
+        self.assertTrue(any("heading-only" in i for i in gate_bad["gate_issues"]))
+
+        # Expected commentary but empty interpretations -> BLOCKED
+        b_missing_comm = {
+            "12cfr:1005.17": {
+                "primary": {"body": "x" * 500},
+                "has_commentary": True,
+                "commentary_expected": True,
+                "interpretations": [],
+            }
+        }
+        gate_mc = lp.run_evidence_sufficiency_gate(b_missing_comm, [], [])
+        self.assertTrue(gate_mc["blocked"])
+        self.assertFalse(gate_mc["passed"])
+
+        # Missing selector authority -> BLOCKED
+        gate_missing_auth = lp.run_evidence_sufficiency_gate(b_no_comm, ["12cfr:9999.1"], [])
+        self.assertTrue(gate_missing_auth["blocked"])
+        self.assertFalse(gate_missing_auth["passed"])
+
+        # Over-budget (including local_definitions) -> BLOCKED
+        b_huge = {
+            "12cfr:1026.43": {
+                "primary": {"body": "x" * 40000},
+                "has_commentary": False,
+                "interpretations": [],
+                "local_definitions": [{"authority_id": "12cfr:1026.2", "body": "d" * 25000}],
+                "prerequisite_scopes": [],
+            }
+        }
+        gate_over = lp.run_evidence_sufficiency_gate(b_huge, [], [], max_packet_chars=60000)
+        self.assertTrue(gate_over["over_budget"])
+        self.assertTrue(gate_over["blocked"])
+        self.assertFalse(gate_over["passed"])
+
+    def test_07_stage5_verifier_slice_guard_hardening(self) -> None:
+        memo = "¶1 text.\n¶2 text cites 12 CFR § 1005.17(b).\n"
+        bundles = {
+            "12cfr:1005.17": {
+                "primary": {"title": "12", "section": "1005.17", "heading": "§ 1005.17", "body": "x" * 200},
+                "interpretations": [],
+            }
+        }
+        # Missing ¶N -> indeterminate
+        no_para = parsers.build_verifier_slice(memo, {"paragraphs": [], "problem": "conflict"}, bundles)
+        self.assertEqual(no_para["status"], "indeterminate")
+
+        # Partial out-of-range ¶N ([2, 99]) -> indeterminate (must NOT silently drop 99)
+        bad_para = parsers.build_verifier_slice(memo, {"paragraphs": [2, 99], "problem": "conflict"}, bundles)
+        self.assertEqual(bad_para["status"], "indeterminate")
+
+        # Citation ONLY in candidate["problem"] (not in flagged ¶1) -> indeterminate
+        prob_only = parsers.build_verifier_slice(
+            memo, {"paragraphs": [1], "problem": "Conflicts with 12 CFR § 1005.17(b)"}, bundles
+        )
+        self.assertEqual(prob_only["status"], "indeterminate")
+
+        # Multi-title ambiguity (12 CFR 1022.1 vs 31 CFR 1022.1) with untitled § 1022.1 -> indeterminate
+        ambig_memo = "¶1 cites § 1022.1.\n"
+        ambig_bundles = {
+            "12cfr:1022.1": {"primary": {"title": "12", "section": "1022.1", "heading": "12 CFR § 1022.1", "body": "a" * 200}, "interpretations": []},
+            "31cfr:1022.1": {"primary": {"title": "31", "section": "1022.1", "heading": "31 CFR § 1022.1", "body": "b" * 200}, "interpretations": []},
+        }
+        ambig = parsers.build_verifier_slice(ambig_memo, {"paragraphs": [1], "problem": "conflict"}, ambig_bundles)
+        self.assertEqual(ambig["status"], "indeterminate")
+
+        # Oversized linked commentary that does not fit max_chars -> indeterminate (no silent drop)
+        oversized_bundles = {
+            "12cfr:1005.17": {
+                "primary": {"title": "12", "section": "1005.17", "heading": "§ 1005.17", "body": "x" * 200},
+                "interpretations": [{"authority_id": "12cfr:1005.17#supp-i", "heading": "Supp I", "body": "c" * 5000}],
+            }
+        }
+        over_comm = parsers.build_verifier_slice(
+            memo, {"paragraphs": [2], "problem": "conflict"}, oversized_bundles, max_chars=1000
+        )
+        self.assertEqual(over_comm["status"], "indeterminate")
+
+        # Valid ¶N + citation -> ready
+        ok = parsers.build_verifier_slice(memo, {"paragraphs": [2], "problem": "conflict"}, bundles)
+        self.assertEqual(ok["status"], "ready")
+        self.assertEqual(ok["authority_ids"], ["12cfr:1005.17"])
+
+    def test_08_neutrino_pool_bearer_api_key_parsing(self) -> None:
+        host_a = "http://" + "10.0.0.1" + ":8080/v1"
+        host_b = "http://" + "10.0.0.2" + ":8080/v1"
+        eps = lp.parse_neutrino_pool(f"{host_a}|10|secret-bearer-key,{host_b}|4")
+        self.assertEqual(len(eps), 2)
+        self.assertEqual(eps[0]["slots"], 10)
+        self.assertEqual(eps[0]["api_key"], "secret-bearer-key")
+        self.assertIsNone(eps[1]["api_key"])
+        pool = lp.ResilientEndpointPool(eps)
+        self.assertEqual(pool._headers(eps[0])["Authorization"], "Bearer secret-bearer-key")
+        self.assertNotIn("Authorization", pool._headers(eps[1]))
+
+    def test_09_end_to_end_verified_repair_and_full_provenance(self) -> None:
+        def mock_chat(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Overdraft Opt-In Consent",
+                        "question": "What prerequisites apply before assessing ATM and one-time debit card overdraft fees?",
+                        "sections": {"12cfr:1005.17": ["b"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return (
+                    "Under 12 CFR § 1005.17(b)(1), a financial institution may not assess a fee for ATM or one-time debit card overdrafts without affirmative consent.\n"
+                    "The notice must follow 12 CFR § 1005.17(b)(1)(i) and confirm consent under 12 CFR § 1005.17(b)(1)(iv)."
+                ), meta
+            if stage == "review_issue_1":
+                return (
+                    "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 2\n"
+                    "RULE: 12 CFR § 1005.17(b)(1)\n"
+                    "PROBLEM: Clarify written/electronic confirmation timing.\n"
+                    "FIX: Specify that written or electronic confirmation of consent must be provided to the consumer."
+                ), meta
+            if stage == "repair_issue_1":
+                return (
+                    "LINE 2: The institution must provide written or electronic confirmation of consent under 12 CFR § 1005.17(b)(1)(iv) after delivering the notice under 12 CFR § 1005.17(b)(1)(i)."
+                ), meta
+            if stage == "verify_repair_issue_1":
+                return "VERDICT: CLEAN", meta
+            if stage == "stage5_spotter":
+                return (
+                    "VERDICT: NEEDS_FIX\n\nFINDING\nCATEGORY: contradiction\nSEVERITY: unsafe\n"
+                    "PARAGRAPHS: ¶2\nPROBLEM: Potential conflict on consent confirmation.\nFIX: Ignored blind fix."
+                ), meta
+            if stage.startswith("stage5_verify_"):
+                return (
+                    "VERDICT: FALSE_ALARM\n"
+                    "REASON: 12 CFR § 1005.17(b)(1)(iv) explicitly requires written or electronic confirmation."
+                ), meta
+            return "VERDICT: CLEAN", meta
+
+        pool = lp.ResilientEndpointPool(chat_fn=mock_chat)
+        res = lp.run_local_pipeline(
+            "Can we charge overdraft fees on ATM and one-time debit card transactions without opt-in?",
+            pool,
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+        )
+        self.assertEqual(res["schema_version"], "2.0")
+        self.assertEqual(res["disposition"], "ready_for_counsel")
+        self.assertEqual(res["lint_errors"], [])
+        self.assertEqual(res["retrieval_diagnostics"]["selected"], ["12cfr:1005.17"])
+        # Defect #5 & P0 companion completeness: Full evidence provenance and ZERO omitted required companions
+        self.assertTrue(res["issue_provenance"])
+        self.assertTrue(all(p["omitted"] == [] for p in res["issue_provenance"]), f"Unexpected omissions: {res['issue_provenance']}")
+        ev_types = {e["source_type"] for e in res["evidence"]}
+        self.assertIn("regulation", ev_types)
+        self.assertIn("official_interpretation", ev_types)
+        self.assertTrue(any(e["authority_id"] == "12cfr:1005.17(b)" for e in res["evidence"]))
+        self.assertEqual(len(res["repairs"]), 1)
+        self.assertTrue(res["repairs"][0]["accepted"])
+        self.assertTrue(res["repairs"][0]["verified"])
+        self.assertFalse(res["repairs"][0]["rolled_back"])
+        self.assertEqual(res["advisory_notes"], [])
+        self.assertIn("written or electronic confirmation", res["memo_markdown"])
+
+    def test_10_defect1_unauthorized_line_and_failed_post_repair_verification_rollback(self) -> None:
+        """Reproduces Reviewer Defect #1:
+        (a) Reviewer flags line 1 as unsafe; repair tries to mutate unrelated line 2 -> REJECTED.
+        (b) Repair mutates authorized line 1 and passes lint, but grounded post-repair
+            verification fails -> ROLLED BACK and NEVER ready_for_counsel.
+        """
+        # Case A: unauthorized line 2 mutation when only line 1 was flagged
+        def mock_unauth(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Overdraft Opt-In",
+                        "question": "Opt-in rules",
+                        "sections": {"12cfr:1005.17": ["b"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return (
+                    "Line 1 unsafe statement under 12 CFR § 1005.17(b)(1).\n"
+                    "Line 2 benign note on 12 CFR § 1005.17(b)(1)(iv)."
+                ), meta
+            if stage == "review_issue_1":
+                return (
+                    "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 1\n"
+                    "RULE: 12 CFR § 1005.17(b)(1)\nPROBLEM: Line 1 is unsafe.\nFIX: Fix line 1."
+                ), meta
+            if stage == "repair_issue_1":
+                return "LINE 2: Unrelated unauthorized change on line 2.", meta
+            return "VERDICT: CLEAN", meta
+
+        res_a = lp.run_local_pipeline(
+            "Overdraft opt-in", lp.ResilientEndpointPool(chat_fn=mock_unauth), corpus_dir=CORPUS_DIR, embed_url=""
+        )
+        self.assertNotEqual(res_a["disposition"], "ready_for_counsel")
+        self.assertEqual(res_a["disposition"], "needs_review")
+        self.assertFalse(res_a["repairs"][0]["accepted"])
+        self.assertFalse(res_a["repairs"][0]["verified"])
+        self.assertNotIn("Unrelated unauthorized change", res_a["memo_markdown"])
+
+        # Case B: authorized line 1 edited & passes lint, but grounded post-repair verifier returns NEEDS_FIX -> ROLLBACK
+        def mock_rollback(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Overdraft Opt-In",
+                        "question": "Opt-in rules",
+                        "sections": {"12cfr:1005.17": ["b"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return "Original line 1 under 12 CFR § 1005.17(b)(1).", meta
+            if stage == "review_issue_1":
+                return (
+                    "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 1\n"
+                    "RULE: 12 CFR § 1005.17(b)(1)\nPROBLEM: Missing opt-in.\nFIX: Add opt-in."
+                ), meta
+            if stage == "repair_issue_1":
+                return "LINE 1: Hallucinated replacement under 12 CFR § 1005.17(b)(1).", meta
+            if stage == "verify_repair_issue_1":
+                return (
+                    "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 1\n"
+                    "RULE: 12 CFR § 1005.17(b)(1)\nPROBLEM: Still unsupported.\nFIX: Fix."
+                ), meta
+            return "VERDICT: CLEAN", meta
+
+        res_b = lp.run_local_pipeline(
+            "Overdraft opt-in", lp.ResilientEndpointPool(chat_fn=mock_rollback), corpus_dir=CORPUS_DIR, embed_url=""
+        )
+        self.assertEqual(res_b["disposition"], "needs_review")
+        self.assertFalse(res_b["repairs"][0]["accepted"])
+        self.assertFalse(res_b["repairs"][0]["verified"])
+        self.assertTrue(res_b["repairs"][0]["rolled_back"])
+        self.assertIn("Original line 1", res_b["memo_markdown"])
+        self.assertNotIn("Hallucinated replacement", res_b["memo_markdown"])
+
+    def test_11_defect2_stage1_5_and_stage2_budget_blocks_pipeline(self) -> None:
+        """Reproduces Reviewer Defect #2: oversized authority (§ 1026.43) or missing selector
+        authority MUST halt with disposition == 'evidence_blocked' before drafting."""
+        def mock_over_budget(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1026.43"], "missing_authorities": []}), meta
+            raise AssertionError(f"Should have blocked at Stage 1.5 before calling {stage}")
+
+        res_over = lp.run_local_pipeline(
+            "Ability to repay qualified mortgage rules",
+            lp.ResilientEndpointPool(chat_fn=mock_over_budget),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+        )
+        self.assertEqual(res_over["disposition"], "evidence_blocked")
+        gate_cov = next(c for c in res_over["review_coverage"] if c["stage"] == "stage1_5_evidence_gate")
+        self.assertTrue(gate_cov["over_budget"])
+
+        def mock_missing_auth(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": ["state:NY-banking"]}), meta
+            raise AssertionError(f"Should have blocked at Stage 1.5 before calling {stage}")
+
+        res_miss = lp.run_local_pipeline(
+            "NY state overdraft rule",
+            lp.ResilientEndpointPool(chat_fn=mock_missing_auth),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+        )
+        self.assertEqual(res_miss["disposition"], "evidence_blocked")
+
+    def test_12_defect4_truncated_draft_and_spotter_indeterminate_mark_incomplete(self) -> None:
+        # Case A: Truncated draft (finish_reason="length") -> incomplete
+        def mock_trunc_draft(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Overdraft Opt-In",
+                        "question": "Check opt-in.",
+                        "sections": {"12cfr:1005.17": ["b"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return "Under 12 CFR § 1005.17(b)(1), opt-in", {"finish_reason": "length", "model": "mock-local"}
+            return "VERDICT: CLEAN", meta
+
+        res_trunc = lp.run_local_pipeline(
+            "Overdraft opt-in", lp.ResilientEndpointPool(chat_fn=mock_trunc_draft), corpus_dir=CORPUS_DIR, embed_url=""
+        )
+        self.assertEqual(res_trunc["disposition"], "incomplete")
+
+        # Case B: Stage 5 spotter returns indeterminate -> disposition == incomplete (never ready_for_counsel)
+        def mock_spotter_indet(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Overdraft Opt-In",
+                        "question": "Check opt-in.",
+                        "sections": {"12cfr:1005.17": ["b"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return "Under 12 CFR § 1005.17(b)(1), opt-in consent is required.", meta
+            if stage == "review_issue_1":
+                return "VERDICT: CLEAN", meta
+            if stage == "stage5_spotter":
+                return "VERDICT: NEEDS_FIX", meta  # malformed -> indeterminate
+            return "VERDICT: CLEAN", meta
+
+        res_spot = lp.run_local_pipeline(
+            "Overdraft opt-in", lp.ResilientEndpointPool(chat_fn=mock_spotter_indet), corpus_dir=CORPUS_DIR, embed_url=""
+        )
+        self.assertEqual(res_spot["disposition"], "incomplete")
+        spot_cov = next(c for c in res_spot["review_coverage"] if c["stage"] == "stage5_spotter")
+        self.assertEqual(spot_cov["status"], "indeterminate")
+
+    def test_13_prompts_contain_zero_hardcoded_regulation_numbers(self) -> None:
+        cfr_re = re.compile(r"\b(?:1005|1006|1016|1022|1024|1026|1681|7001|229)\.\d+|\b15usc:\d+|\b12cfr:\d+")
+        for name in ("SELECT-AUTHORITIES-1.md", "SPLIT-18.md", "DRAFT-17.md", "REVIEW-21.md", "CONTRADICTION-23.md", "VERIFY-24.md"):
+            text = (PROMPTS_DIR / name).read_text(encoding="utf-8")
+            self.assertIsNone(cfr_re.search(text), f"Hardcoded regulation/statute number found in prompts/{name}")
+
+    def test_14_p1_rejected_selector_id_and_missing_question_citation_block(self) -> None:
+        # Case A: Selector returns valid ID alongside nonexistent 12cfr:9999.99 without missing_authorities
+        def mock_rej(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17", "12cfr:9999.99"], "missing_authorities": []}), meta
+            raise AssertionError(f"Should have blocked at Stage 1.5 before {stage}")
+
+        res_a = lp.run_local_pipeline(
+            "Overdraft opt-in fees", lp.ResilientEndpointPool(chat_fn=mock_rej), corpus_dir=CORPUS_DIR, embed_url=""
+        )
+        self.assertEqual(res_a["disposition"], "evidence_blocked")
+
+        # Case B: Client question explicitly cites nonexistent 12 CFR § 9999.99
+        def mock_qcite(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            raise AssertionError(f"Should have blocked at Stage 1.5 before {stage}")
+
+        res_b = lp.run_local_pipeline(
+            "How do 12 CFR § 1005.17 and 12 CFR § 9999.99 interact?",
+            lp.ResilientEndpointPool(chat_fn=mock_qcite),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+        )
+        self.assertEqual(res_b["disposition"], "evidence_blocked")
+
+    def test_15_p0_all_10_holdouts_pass_stage1_5_and_eval_harness_skips_blocked_grading(self) -> None:
+        import authority_index as ai
+        import eval_harness
+        import tempfile
+        import types
+
+        conn = sqlite3.connect(CORPUS_DIR / ".corpus_index.sqlite")
+        try:
+            holdouts = {
+                "H01": ["12cfr:1005.17"],
+                "H02": ["12cfr:1005.11", "12cfr:1005.6"],
+                "H03": ["12cfr:1002.9"],
+                "H05": ["12cfr:1006.34"],
+                "H06": ["12cfr:1026.13"],
+                "H09": ["12cfr:1005.7", "12cfr:1005.8"],
+                "H10": ["12cfr:1002.12"],
+                "H11": ["12cfr:1006.38"],
+                "H12": ["12cfr:1026.11"],
+                "H13": ["12cfr:1030.8"],
+            }
+            for cid, sels in holdouts.items():
+                hop = ai.expand_one_hop_multi(conn, sels, max_per_source=2, max_packet_chars=60000)
+                bundles = {aid: ai.load_authority_bundle(conn, aid) for aid in hop["all_authorities"]}
+                gate = lp.run_evidence_sufficiency_gate(bundles, [], [], max_packet_chars=60000)
+                self.assertTrue(gate["passed"], f"{cid} unexpectedly blocked: {gate['gate_issues']}")
+                self.assertLessEqual(gate["total_chars"], 60000)
+        finally:
+            conn.close()
+
+        # P1 eval_harness: blocked local run MUST return answer=None (never submit '\n' to grading)
+        def mock_block(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            return json.dumps({"selected": ["12cfr:1026.43"], "missing_authorities": []}), {"finish_reason": "stop"}
+
+        fake_args = types.SimpleNamespace(backend="direct", engine="local", grader="sol")
+        with tempfile.TemporaryDirectory() as td:
+            row, answer = eval_harness.draft_and_lint(
+                "test_blocked", "core", "Ability to repay rules", Path(td), fake_args,
+                pool=lp.ResilientEndpointPool(chat_fn=mock_block),
+            )
+            self.assertIsNone(answer)
+            self.assertEqual(row.lint, "EVIDENCE_BLOCKED")
+
+    def test_16_h03_italicized_commentary_multi_issue_provenance_empty_body_and_resume_guard(self) -> None:
+        import authority_index as ai
+        import eval_harness
+        import tempfile
+        import types
+
+        # 1. P0 H03: italicized *9(a) ...* commentary headings slice cleanly under 25k with general commentary preserved
+        conn = sqlite3.connect(CORPUS_DIR / ".corpus_index.sqlite")
+        try:
+            bundle = ai.load_authority_bundle(conn, "12cfr:1002.9")
+            sliced = parsers.slice_issue_packet(
+                conn,
+                {"12cfr:1002.9": ["a"]},
+                {"12cfr:1002.9": bundle},
+                max_chars=25000,
+            )
+            self.assertFalse(sliced["over_budget"], f"H03 slice unexpectedly over budget: {sliced['omitted']}")
+            self.assertEqual(sliced["omitted"], [])
+            self.assertLessEqual(sliced["chars"], 25000)
+            self.assertIn("Use of the term adverse action", sliced["text"])
+            self.assertIn("12cfr:1002.9#supp-i:a", sliced["authority_ids"])
+
+            # 2. P1 empty required companion body MUST NOT be silently dropped
+            empty_bundle = {
+                "12cfr:1005.17": {
+                    "primary": {
+                        "authority_id": "12cfr:1005.17",
+                        "section": "1005.17",
+                        "heading": "§ 1005.17",
+                        "document_path": "reg_e.md",
+                        "start_line": 1,
+                        "end_line": 10,
+                        "body": "Primary text",
+                        "source_type": "regulation",
+                    },
+                    "interpretations": [{
+                        "authority_id": "12cfr:1005.17#supp-i",
+                        "heading": "Supp I",
+                        "document_path": "reg_e.md",
+                        "start_line": 11,
+                        "end_line": 12,
+                        "body": "   ",
+                    }],
+                    "local_definitions": [],
+                    "prerequisite_scopes": [],
+                }
+            }
+            empty_slice = parsers.slice_issue_packet(conn, {"12cfr:1005.17": ["b"]}, empty_bundle, max_chars=25000)
+            self.assertTrue(empty_slice["over_budget"])
+            self.assertIn("12cfr:1005.17#supp-i", empty_slice["omitted"])
+        finally:
+            conn.close()
+
+        # 3. P1 multi-issue H01 preserves BOTH scoped commentary provenance entries without overwriting
+        def mock_multi_issue(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [
+                        {"title": "Opt-in", "question": "Opt-in consent", "sections": {"12cfr:1005.17": ["b"]}},
+                        {"title": "Notice", "question": "Notice content", "sections": {"12cfr:1005.17": ["d"]}},
+                    ]
+                }), meta
+            if stage == "draft_issue_1":
+                return "Under 12 CFR § 1005.17(b)(1), opt-in consent is required.", meta
+            if stage == "draft_issue_2":
+                return "Under 12 CFR § 1005.17(d)(1), the notice must describe the overdraft service.", meta
+            return "VERDICT: CLEAN", meta
+
+        res_multi = lp.run_local_pipeline(
+            "Overdraft opt-in and notice content",
+            lp.ResilientEndpointPool(chat_fn=mock_multi_issue),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+        )
+        self.assertEqual(res_multi["disposition"], "ready_for_counsel")
+        ev_ids = {e["authority_id"] for e in res_multi["evidence"]}
+        self.assertIn("12cfr:1005.17#supp-i:b", ev_ids)
+        self.assertIn("12cfr:1005.17#supp-i:d", ev_ids)
+
+        # 4. P1 eval_harness resume guard rejects whitespace-only cached draft and cached incomplete .pipeline.json
+        fake_args = types.SimpleNamespace(backend="direct", engine="local", grader="sol")
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td)
+            (out_dir / "ws_case_draft.md").write_text("   \n\t\n", encoding="utf-8")
+            row_ws, ans_ws = eval_harness.draft_and_lint("ws_case", "core", "Q", out_dir, fake_args, resume=True)
+            self.assertIsNone(ans_ws)
+            self.assertEqual(row_ws.lint, "INCOMPLETE")
+
+            (out_dir / "inc_case_draft.md").write_text("Partial draft text.\n", encoding="utf-8")
+            (out_dir / "inc_case.pipeline.json").write_text(json.dumps({"disposition": "incomplete"}), encoding="utf-8")
+            row_inc, ans_inc = eval_harness.draft_and_lint("inc_case", "core", "Q", out_dir, fake_args, resume=True)
+            self.assertIsNone(ans_inc)
+            self.assertEqual(row_inc.lint, "INCOMPLETE")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

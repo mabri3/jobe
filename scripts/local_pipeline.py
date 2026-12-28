@@ -1,0 +1,1335 @@
+#!/usr/bin/env python3
+"""Production 100% local FinTech regulatory compliance engine (LOCAL_PIPELINE_SPEC.md v2.0).
+
+Zero cloud/frontier API calls inside the drafting, review, or repair loop.
+All inference runs locally against OpenAI-compatible endpoints (`NEUTRINO_POOL`).
+Zero hardcoded regulation numbers or case-specific aliases.
+
+Stages:
+  1.   Candidate Discovery (BM25 / Hybrid RRF) -> Controlling-Authority Selector -> Multi-Section 1-Hop Expansion
+  1.5  Mandatory Evidence-Sufficiency Gate (enforces primary, commentary, missing-authority, and budget gates)
+  2.   Intake Decomposition (SPLIT-18) & Deterministic Subsection Slicing (<= 25k chars/slice, zero silent truncation)
+  3.   Parallel Sub-Issue Drafting (DRAFT-17) & Provenance-Preserving Assembly
+  4.   Fail-Closed Grounded Sub-Issue Review (REVIEW-21) & Authorized, Hash-Bound, Grounded-Verified Reversible Repair
+  5.   Contradiction Spotter (CONTRADICTION-23) -> Isolated Grounded Verifier (VERIFY-24) [advisory by default]
+  6.   Deterministic Citation Lint (legal_lint + commentary-hyphen rule) & Versioned schema_version "2.0" Output
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import itertools
+import json
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+import urllib.request
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Callable
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+
+import authority_index as ai
+import legal_lint
+import local_pipeline_parsers as parsers
+import search_corpus as sc
+
+PROMPTS_DIR = ROOT / "prompts"
+PROMPT_VERSIONS = {
+    "select": "v1",
+    "split": "v18",
+    "draft": "v17",
+    "review": "v21",
+    "spotter": "v23",
+    "verify": "v24",
+}
+DEFAULT_LOCAL_HOST = "127.0.0.1"
+DEFAULT_LOCAL_PORT = 8080
+DEFAULT_MAX_PACKET_CHARS = 60000
+DEFAULT_MAX_SLICE_CHARS = 25000
+DEFAULT_MAX_VERIFIER_CHARS = 45000
+MIN_SUBSTANTIVE_PRIMARY_CHARS = 80
+MIN_SUBSTANTIVE_COMMENTARY_CHARS = 120
+
+REPAIR_SYSTEM = """You are a surgical compliance memo editor.
+Apply ONLY the verified fixes listed below to the authorized numbered draft lines.
+Rules:
+- Output ONLY replacement lines in the exact format: `LINE <N>: <full replacement text for line N>`
+- Edit ONLY the authorized line numbers listed below. Do NOT edit any other line and do NOT repeat unchanged lines.
+- Preserve all valid CFR, U.S.C., and official commentary pinpoints verbatim (keeping commentary hyphens intact).
+- Return no preamble, no explanation, and no markdown fences."""
+
+
+def default_local_base_url() -> str:
+    return "http://" + DEFAULT_LOCAL_HOST + ":" + str(DEFAULT_LOCAL_PORT) + "/v1"
+
+
+def parse_neutrino_pool(pool_spec: str) -> list[dict[str, Any]]:
+    """Parse `NEUTRINO_POOL="url|slots|api_key,..."`.
+
+    The optional 3rd pipe-delimited field is the Bearer API key (NOT model name).
+    """
+    endpoints: list[dict[str, Any]] = []
+    for idx, raw in enumerate(pool_spec.split(",")):
+        entry = raw.strip()
+        if not entry:
+            continue
+        parts = [p.strip() for p in entry.split("|")]
+        base_url = parts[0].rstrip("/")
+        slots = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 1
+        api_key = parts[2] if len(parts) >= 3 and parts[2] else None
+        endpoints.append({
+            "name": f"local_{idx + 1}",
+            "base_url": base_url,
+            "slots": max(1, slots),
+            "api_key": api_key,
+            "timeout": 900,
+        })
+    return endpoints
+
+
+class ResilientEndpointPool:
+    """Thread-safe OpenAI-compatible local pool with Bearer API key support,
+    per-endpoint slot semaphores, and retry/failover across pool members.
+    """
+
+    def __init__(
+        self,
+        endpoints: list[dict[str, Any]] | None = None,
+        *,
+        chat_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
+        model_override: str | None = None,
+    ):
+        self._chat_fn = chat_fn
+        self._model_override = model_override or os.environ.get("LOCAL_MODEL")
+        self.endpoints = endpoints or []
+        self.sems: dict[str, threading.Semaphore] = {
+            ep["name"]: threading.Semaphore(max(1, int(ep.get("slots", 1))))
+            for ep in self.endpoints
+        }
+        self._models: dict[str, str] = {}
+        self._lock = threading.Lock()
+        self._slot_cond = threading.Condition(self._lock)
+        self._cycle = itertools.cycle(self.endpoints) if self.endpoints else None
+
+    @classmethod
+    def from_models_yaml(
+        cls,
+        models_yaml: Path,
+        *,
+        api_key_env: str = "FERMION_API_KEY",
+    ) -> "ResilientEndpointPool":
+        """Load endpoints from evals/models.yaml in priority order (speedy -> m -> q)."""
+        ep_map: dict[str, dict[str, Any]] = {}
+        section = None
+        cur_ep = None
+        for raw in models_yaml.read_text(encoding="utf-8").splitlines():
+            line = raw.split("#", 1)[0].rstrip()
+            if not line.strip():
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            key, sep, val = line.strip().partition(":")
+            if not sep:
+                continue
+            key, val = key.strip(), val.strip()
+            if indent == 0:
+                section = key
+                cur_ep = None
+            elif indent == 2 and section == "endpoints":
+                cur_ep = key
+                ep_map[cur_ep] = {}
+            elif indent == 4 and section == "endpoints" and cur_ep:
+                ep_map[cur_ep][key] = int(val) if val.isdigit() else val.strip("'\"")
+
+        api_key = os.environ.get(api_key_env) if api_key_env else None
+        ordered_names = [n for n in ("speedy", "m", "q") if n in ep_map] or list(ep_map)
+        eps: list[dict[str, Any]] = []
+        for name in ordered_names:
+            cfg = ep_map[name]
+            base_url = str(cfg.get("base_url") or "").rstrip("/")
+            if not base_url:
+                continue
+            slots = max(1, int(cfg.get("slots", 4)))
+            timeout = int(cfg.get("timeout", 900))
+            key = api_key if name in ("q", "m") and api_key else None
+            eps.append({
+                "name": name,
+                "base_url": base_url,
+                "slots": slots,
+                "api_key": key,
+                "timeout": timeout,
+            })
+        if not eps:
+            return cls.from_env("")
+        return cls(eps)
+
+    @classmethod
+    def from_env(
+        cls,
+        pool_spec: str | None = None,
+        *,
+        models_yaml: Path | None = None,
+        api_key_env: str = "FERMION_API_KEY",
+    ) -> "ResilientEndpointPool":
+        spec = pool_spec if pool_spec is not None else os.environ.get("NEUTRINO_POOL", "")
+        eps = parse_neutrino_pool(spec)
+        if not eps and models_yaml is not None and models_yaml.exists():
+            return cls.from_models_yaml(models_yaml, api_key_env=api_key_env)
+        if not eps:
+            eps = [{
+                "name": "local_1",
+                "base_url": default_local_base_url(),
+                "slots": 4,
+                "api_key": None,
+                "timeout": 900,
+            }]
+        return cls(eps)
+
+    @property
+    def max_workers(self) -> int:
+        if self._chat_fn is not None:
+            return 4
+        return max(1, sum(int(ep.get("slots", 1)) for ep in self.endpoints))
+
+    def _headers(self, ep: dict[str, Any]) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if ep.get("api_key"):
+            headers["Authorization"] = f"Bearer {ep['api_key']}"
+        return headers
+
+    def _resolve_model(self, ep: dict[str, Any]) -> str:
+        name = ep["name"]
+        with self._lock:
+            if name in self._models:
+                return self._models[name]
+        if self._model_override:
+            model_id = self._model_override
+        else:
+            model_id = "local-model"
+            try:
+                req = urllib.request.Request(
+                    f"{ep['base_url']}/models", headers=self._headers(ep)
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    items = payload.get("data") or []
+                    if items and items[0].get("id"):
+                        model_id = str(items[0]["id"])
+            except Exception:
+                pass
+        with self._lock:
+            self._models[name] = model_id
+        return model_id
+
+    def chat(
+        self,
+        stage: str,
+        system: str,
+        user: str,
+        *,
+        temperature: float = 0.2,
+        max_tokens: int = 32768,
+        reasoning_effort: str | None = None,
+        retries: int = 1,
+    ) -> tuple[str, dict[str, Any]]:
+        if self._chat_fn is not None:
+            return self._chat_fn(
+                stage=stage,
+                system=system,
+                user=user,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                reasoning_effort=reasoning_effort,
+            )
+
+        if not self.endpoints:
+            raise RuntimeError("No local endpoints configured in NEUTRINO_POOL")
+
+        last_err: Exception | None = None
+        failed_eps: set[str] = set()
+        for attempt in range(retries + len(self.endpoints)):
+            # Priority-ordered fastest-free-slot acquire (never queue behind slow/busy endpoint when faster slot is free)
+            ep: dict[str, Any] | None = None
+            with self._slot_cond:
+                while ep is None:
+                    candidates = [e for e in self.endpoints if e["name"] not in failed_eps] or list(self.endpoints)
+                    for cand in candidates:
+                        if self.sems[cand["name"]].acquire(blocking=False):
+                            ep = cand
+                            break
+                    if ep is None:
+                        self._slot_cond.wait(timeout=0.5)
+            try:
+                model_id = self._resolve_model(ep)
+                url = f"{ep['base_url']}/chat/completions"
+                payload: dict[str, Any] = {
+                    "model": model_id,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                }
+                if reasoning_effort:
+                    payload["reasoning_effort"] = reasoning_effort
+                body = json.dumps(payload).encode("utf-8")
+                t0 = time.monotonic()
+                req = urllib.request.Request(url, data=body, headers=self._headers(ep))
+                with urllib.request.urlopen(req, timeout=ep.get("timeout", 300)) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                choice = raw["choices"][0]
+                msg = choice["message"]
+                # Fail closed on empty final content (NEVER fall back to reasoning_content)
+                content = parsers.strip_think(str(msg.get("content") or ""))
+                meta = {
+                    "endpoint": ep["name"],
+                    "model": model_id,
+                    "elapsed_s": round(time.monotonic() - t0, 2),
+                    "finish_reason": choice.get("finish_reason"),
+                    "usage": raw.get("usage") or {},
+                }
+                return content, meta
+            except Exception as exc:
+                last_err = exc
+                failed_eps.add(ep["name"])
+                if attempt + 1 < retries + len(self.endpoints):
+                    time.sleep(1.0)
+            finally:
+                self.sems[ep["name"]].release()
+                with self._slot_cond:
+                    self._slot_cond.notify()
+        raise RuntimeError(f"All local endpoints failed for stage {stage!r}: {last_err}")
+
+
+def _load_prompt(filename: str) -> str:
+    return (PROMPTS_DIR / filename).read_text(encoding="utf-8").strip()
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _discover_candidate_authorities(
+    conn: sqlite3.Connection,
+    question: str,
+    *,
+    top_k: int = 8,
+    embed_url: str | None = None,
+    query_vector: list[float] | None = None,
+) -> tuple[list[dict[str, Any]], str]:
+    """Stage 1a: Candidate Discovery (raw BM25 / Hybrid RRF) mapped to canonical authority_ids."""
+    res = sc.hybrid_search(
+        conn,
+        question,
+        bucket="primary",
+        top=max(top_k * 3, 24),
+        embed_url=embed_url,
+        query_vector=query_vector,
+        no_expand=True,
+    )
+    mode = "hybrid" if res["mode"] == "hybrid-rrf" else "bm25"
+
+    seen: set[str] = set()
+    candidates: list[dict[str, Any]] = []
+    for hit in res["hits"]:
+        path = str(hit["path"])
+        row = conn.execute(
+            """
+            SELECT authority_id, source_type, title, part, section, heading, body
+            FROM authorities
+            WHERE source_type IN ('statute', 'regulation')
+              AND paragraph_path = ''
+              AND document_path = ?
+              AND start_line <= ? AND end_line >= ?
+            LIMIT 1
+            """,
+            (path, int(hit["start_line"]), int(hit["start_line"])),
+        ).fetchone()
+        if not row:
+            row = conn.execute(
+                """
+                SELECT p.authority_id, p.source_type, p.title, p.part, p.section, p.heading, p.body
+                FROM authorities c
+                JOIN authorities p ON p.authority_id = c.interpretation_of_id
+                WHERE c.source_type = 'official_interpretation'
+                  AND c.document_path = ?
+                  AND c.start_line <= ? AND c.end_line >= ?
+                LIMIT 1
+                """,
+                (path, int(hit["start_line"]), int(hit["start_line"])),
+            ).fetchone()
+        if not row:
+            continue
+        aid = str(row[0])
+        if aid in seen:
+            continue
+        seen.add(aid)
+        preview = re.sub(r"\s+", " ", str(row[6]))[:180].strip()
+        candidates.append({
+            "authority_id": aid,
+            "source_type": row[1],
+            "title": row[2],
+            "part": row[3],
+            "section": row[4],
+            "heading": row[5],
+            "preview": preview,
+        })
+        if len(candidates) >= top_k:
+            break
+    return candidates, mode
+
+
+def run_evidence_sufficiency_gate(
+    bundles: dict[str, dict[str, Any]],
+    missing_from_selector: list[str],
+    unresolved_from_hops: list[dict[str, str]],
+    *,
+    max_packet_chars: int = DEFAULT_MAX_PACKET_CHARS,
+) -> dict[str, Any]:
+    """Stage 1.5 Mandatory Evidence-Sufficiency Gate.
+
+    Enforces:
+      - Full primary text on every selected controlling authority
+      - Non-heading-only commentary whenever expected (`commentary_expected` or `has_commentary`)
+        and rejects `has_commentary=True` with an empty interpretations list
+      - Missing controlling authorities flagged by selector block drafting
+      - Total packet size (primary + commentary + attached definitions + prerequisite scopes)
+        counted accurately against `max_packet_chars`
+    """
+    issues: list[str] = []
+    unresolved: list[dict[str, str]] = [
+        {"from": "selector", "reference": ref} for ref in missing_from_selector
+    ] + list(unresolved_from_hops)
+
+    if missing_from_selector:
+        issues.append(f"missing controlling authorities from corpus: {missing_from_selector}")
+
+    total_chars = 0
+    counted_ids: set[str] = set()
+    valid_bundle_ids: list[str] = []
+
+    for aid, bundle in bundles.items():
+        primary_body = str(bundle["primary"]["body"])
+        if len(primary_body) < MIN_SUBSTANTIVE_PRIMARY_CHARS:
+            issues.append(f"{aid}: primary body too short ({len(primary_body)} chars)")
+            continue
+        p_id = str(bundle["primary"].get("authority_id") or aid)
+        if p_id not in counted_ids:
+            counted_ids.add(p_id)
+            total_chars += len(primary_body)
+
+        interps = bundle.get("interpretations") or []
+        expects_commentary = bool(bundle.get("commentary_expected") or bundle.get("has_commentary"))
+        if expects_commentary:
+            if not interps:
+                issues.append(f"{aid}: expected official commentary missing (empty list)")
+                continue
+            bad_interps = [
+                i["authority_id"]
+                for i in interps
+                if len(str(i["body"])) < MIN_SUBSTANTIVE_COMMENTARY_CHARS
+            ]
+            if bad_interps:
+                issues.append(f"{aid}: heading-only/incomplete commentary {bad_interps}")
+                continue
+            for interp in interps:
+                iid = str(interp["authority_id"])
+                if iid not in counted_ids:
+                    counted_ids.add(iid)
+                    total_chars += len(str(interp["body"]))
+
+        # Deduplicate shared definitions & prerequisite scopes by canonical authority_id
+        for coll_key in ("local_definitions", "prerequisite_scopes"):
+            for comp in bundle.get(coll_key) or []:
+                cid = str(comp["authority_id"])
+                if cid not in counted_ids:
+                    counted_ids.add(cid)
+                    total_chars += len(str(comp["body"]))
+        valid_bundle_ids.append(aid)
+
+    over_budget = total_chars > max_packet_chars
+    if over_budget:
+        issues.append(
+            f"total packet ({total_chars:,} chars) exceeds {max_packet_chars:,}-char pre-slice budget"
+        )
+
+    blocked = len(valid_bundle_ids) == 0 or bool(missing_from_selector) or over_budget or bool(issues)
+    return {
+        "passed": not blocked,
+        "blocked": blocked,
+        "valid_authority_ids": valid_bundle_ids,
+        "total_chars": total_chars,
+        "over_budget": over_budget,
+        "gate_issues": issues,
+        "unresolved_dependencies": unresolved,
+    }
+
+
+def _extract_subsection_title(body: str) -> str:
+    """Extract a concise run-in title from the first line of a subsection body."""
+    if not body:
+        return ""
+    first = body.splitlines()[0].strip()
+    m = re.match(r"^\([a-z]{1,2}\)\s*(?:\*([^*\n]{2,80})\*|([^.\n]{2,80})\.)", first)
+    if m:
+        title = (m.group(1) or m.group(2) or "").strip(" .—–-:")
+        return title[:70]
+    return ""
+
+
+def _build_available_outline(
+    conn: sqlite3.Connection, authority_ids: list[str]
+) -> tuple[dict[str, list[str]], str]:
+    outline: dict[str, list[str]] = {}
+    lines: list[str] = []
+    for aid in authority_ids:
+        p = conn.execute(
+            "SELECT heading FROM authorities WHERE authority_id = ?", (aid,)
+        ).fetchone()
+        if not p:
+            continue
+        subs = conn.execute(
+            """
+            SELECT paragraph_path, heading, body
+            FROM authorities
+            WHERE parent_id = ?
+            ORDER BY start_line
+            """,
+            (aid,),
+        ).fetchall()
+        letters = [r[0].strip("()") for r in subs if r[0]]
+        outline[aid] = letters
+        if letters:
+            labeled = []
+            for r in subs:
+                if not r[0]:
+                    continue
+                ltr = r[0].strip("()")
+                stitle = _extract_subsection_title(str(r[2] or ""))
+                labeled.append(f"{ltr} ({stitle})" if stitle else ltr)
+            lines.append(f"- {aid} ({p[0]}): subsections [{'; '.join(labeled)}]")
+        else:
+            lines.append(f"- {aid} ({p[0]}): [full section]")
+    return outline, "\n".join(lines)
+
+
+def _norm_cite_space(s: str) -> str:
+    return re.sub(r"\s+", " ", s.replace("§", " ")).strip().lower()
+
+
+def _lint_error_keys(
+    text: str,
+    corpus_dir: Path,
+    *,
+    known_corpus_text: str | None = None,
+) -> tuple[set[tuple[int, str, str]], list[dict[str, Any]]]:
+    report = legal_lint.lint_text(text, "<local-pipeline>", corpus_dir, "general")
+    hyphen_errs = parsers.check_commentary_hyphens(text, known_corpus_text=known_corpus_text)
+    known_norm = _norm_cite_space(known_corpus_text) if known_corpus_text else ""
+    all_errs: list[dict[str, Any]] = []
+    for u in report["unverified_citations"]:
+        cite_str = str(u["citation"])
+        reason = str(u.get("reason") or "unverified citation")
+        # If a controlling primary authority verbatim quotes an external statute/reg
+        # outside our 23-collection corpus, do not false-positive on that verbatim quote.
+        # Never suppress subsection/pin-cite errors on any in-corpus authority.
+        if known_norm and (
+            reason == "citation not found in corpus"
+            or reason.endswith("not found in primary corpus")
+        ):
+            c_norm = _norm_cite_space(cite_str)
+            if c_norm and c_norm in known_norm:
+                continue
+        all_errs.append({
+            "line": int(u["line"]),
+            "citation": cite_str,
+            "reason": reason,
+        })
+    for ph in report["placeholders"]:
+        all_errs.append({
+            "line": int(ph["line"]),
+            "citation": str(ph["token"]),
+            "reason": "banned placeholder token",
+        })
+    all_errs.extend(hyphen_errs)
+    keys = {(int(e["line"]), str(e["citation"]), str(e["reason"])) for e in all_errs}
+    return keys, all_errs
+
+
+def _assemble_memo(issue_drafts: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """Assemble sub-issue drafts while preserving full per-issue provenance."""
+    assembled_lines: list[str] = []
+    provenance: list[dict[str, Any]] = []
+    for item in issue_drafts:
+        start_line = len(assembled_lines) + 1
+        header = f"## {item['title']}"
+        body_lines = item["draft"].strip().splitlines()
+        block = [header, ""] + body_lines
+        assembled_lines.extend(block)
+        end_line = len(assembled_lines)
+        assembled_lines.append("")
+        provenance.append({
+            "issue_id": item["issue_id"],
+            "title": item["title"],
+            "start_line": start_line,
+            "end_line": end_line,
+            "authority_ids": item["authority_ids"],
+            "slice_chars": item["slice_chars"],
+            "truncated": item["truncated"],
+            "omitted": item["omitted"],
+        })
+    memo = "\n".join(assembled_lines).strip() + "\n"
+    return memo, provenance
+
+
+def _number_lines(text: str) -> str:
+    return "\n".join(f"LINE {i}: {l}" for i, l in enumerate(text.splitlines(), start=1))
+
+
+def run_local_pipeline(
+    question: str,
+    pool: ResilientEndpointPool,
+    *,
+    corpus_dir: Path = ROOT / "corpus",
+    stage5_auto_patch: bool = False,
+    embed_url: str | None = None,
+    query_vector: list[float] | None = None,
+    max_packet_chars: int = DEFAULT_MAX_PACKET_CHARS,
+    max_slice_chars: int = DEFAULT_MAX_SLICE_CHARS,
+) -> dict[str, Any]:
+    """Execute the full 6-stage local compliance pipeline and return schema_version '2.0' JSON."""
+    run_id = str(uuid.uuid4())
+    db_path = corpus_dir / ".corpus_index.sqlite"
+    if not db_path.exists():
+        raise FileNotFoundError(f"Missing SQLite corpus index: {db_path}")
+
+    corpus_version = _file_sha256(db_path)
+    timings: dict[str, float] = {}
+    review_coverage: list[dict[str, Any]] = []
+    repairs_log: list[dict[str, Any]] = []
+    advisory_notes: list[dict[str, Any]] = []
+    missing_facts: list[str] = []
+
+    t_all = time.monotonic()
+    conn = sqlite3.connect(db_path)
+
+    try:
+        # ── Stage 1: Candidate Discovery -> Controlling-Authority Selector -> Multi-Section 1-Hop ──
+        t0 = time.monotonic()
+        candidates, retrieval_mode = _discover_candidate_authorities(
+            conn, question, top_k=8, embed_url=embed_url, query_vector=query_vector
+        )
+        valid_ids = {c["authority_id"] for c in candidates}
+        cand_lines = "\n".join(
+            f"- {c['authority_id']} | {c['heading']} | {c['preview']}"
+            for c in candidates
+        )
+        sel_text, _sel_meta = pool.chat(
+            "select_authorities",
+            _load_prompt("SELECT-AUTHORITIES-1.md"),
+            f"Client Question:\n{question}\n\nCandidate Authorities:\n{cand_lines}",
+            temperature=0.0,
+            max_tokens=2048,
+            reasoning_effort="low",
+        )
+        sel_parsed = parsers.parse_selector_output(sel_text, valid_ids, max_selected=4)
+        selected_ids = sel_parsed["selected"]
+        selector_fallback = bool(sel_parsed["fallback"])
+        if selector_fallback and candidates:
+            selected_ids = [c["authority_id"] for c in candidates[:2]]
+
+        # Reconcile rejected selector IDs and explicit question citations against SQLite
+        missing_from_selector: list[str] = list(sel_parsed.get("missing_authorities") or [])
+        for rej in sel_parsed.get("rejected") or []:
+            if not conn.execute("SELECT 1 FROM authorities WHERE authority_id = ?", (rej,)).fetchone():
+                if rej not in missing_from_selector:
+                    missing_from_selector.append(rej)
+        for qmiss in ai.find_missing_question_citations(conn, question):
+            if qmiss not in missing_from_selector:
+                missing_from_selector.append(qmiss)
+
+        hop_res = ai.expand_one_hop_multi(
+            conn, selected_ids, max_per_source=2, max_packet_chars=max_packet_chars
+        )
+        all_auth_ids = hop_res["all_authorities"]
+
+        bundles: dict[str, dict[str, Any]] = {}
+        for aid in all_auth_ids:
+            b = ai.load_authority_bundle(conn, aid)
+            if b is not None:
+                bundles[aid] = b
+        timings["stage1_retrieval_s"] = round(time.monotonic() - t0, 3)
+
+        retrieval_diagnostics = {
+            "mode": retrieval_mode,
+            "candidates": [c["authority_id"] for c in candidates],
+            "selected": selected_ids,
+            "hop_added": hop_res["hop_added"],
+            "budget_deferred": hop_res.get("budget_deferred") or [],
+            "fallback": selector_fallback,
+        }
+
+        # ── Stage 1.5: Mandatory Evidence-Sufficiency Gate (Strictly Enforced) ──
+        gate = run_evidence_sufficiency_gate(
+            bundles,
+            missing_from_selector,
+            hop_res["unresolved_dependencies"],
+            max_packet_chars=max_packet_chars,
+        )
+        unresolved_deps = gate["unresolved_dependencies"]
+        if not gate["passed"]:
+            timings["total_s"] = round(time.monotonic() - t_all, 3)
+            return {
+                "schema_version": "2.0",
+                "run_id": run_id,
+                "corpus_version": corpus_version,
+                "prompt_versions": PROMPT_VERSIONS,
+                "disposition": "evidence_blocked",
+                "memo_markdown": "",
+                "evidence": [],
+                "issue_provenance": [],
+                "unresolved_dependencies": unresolved_deps,
+                "missing_facts": missing_facts,
+                "review_coverage": [{
+                    "stage": "stage1_5_evidence_gate",
+                    "status": "failed",
+                    "total_chars": gate["total_chars"],
+                    "over_budget": gate["over_budget"],
+                    "issues": gate["gate_issues"],
+                }],
+                "repairs": [],
+                "advisory_notes": [],
+                "lint_errors": [],
+                "retrieval_diagnostics": retrieval_diagnostics,
+                "timings_s": timings,
+            }
+
+        # ── Stage 2: Intake Decomposition (SPLIT-18) & Deterministic Slicing ──
+        t0 = time.monotonic()
+        whole_sections = {aid: [] for aid in gate["valid_authority_ids"] if aid in bundles}
+        whole_slice = parsers.slice_issue_packet(conn, whole_sections, bundles, max_chars=max_slice_chars)
+        if whole_sections and not whole_slice["over_budget"] and not whole_slice["truncated"]:
+            # Entire authority bundle fits cleanly in one slice — draft cohesively without artificial sub-issue blind spots
+            primary_title = bundles[selected_ids[0]]["primary"]["heading"] if selected_ids and selected_ids[0] in bundles else "Regulatory Compliance Analysis"
+            split_res = {"issues": [], "plan_fallback": False, "reason": None}
+            issues = [{
+                "issue_id": "issue_1",
+                "title": primary_title,
+                "question": question,
+                "sections": whole_sections,
+            }]
+            review_coverage.append({
+                "stage": "stage2_split",
+                "status": "completed",
+                "plan_fallback": False,
+                "bypassed_fits_single_slice": True,
+            })
+        else:
+            available_outline, outline_text = _build_available_outline(conn, gate["valid_authority_ids"])
+            split_text, split_meta = pool.chat(
+                "split",
+                _load_prompt("SPLIT-18.md"),
+                f"Client Question:\n{question}\n\nAvailable Authority Outline:\n{outline_text}",
+                temperature=0.0,
+                max_tokens=4096,
+                reasoning_effort="low",
+            )
+            split_res = parsers.parse_split_plan(split_text, available_outline, max_issues=6)
+            issues = split_res["issues"]
+            if split_res["plan_fallback"]:
+                review_coverage.append({
+                    "stage": "stage2_split",
+                    "status": "indeterminate",
+                    "plan_fallback": True,
+                    "reason": split_res["reason"],
+                })
+                issues = [
+                    {
+                        "issue_id": f"issue_{idx + 1}",
+                        "title": bundles[aid]["primary"]["heading"],
+                        "question": question,
+                        "sections": {aid: []},
+                    }
+                    for idx, aid in enumerate(selected_ids)
+                    if aid in bundles
+                ]
+            else:
+                review_coverage.append({
+                    "stage": "stage2_split",
+                    "status": "completed",
+                    "plan_fallback": False,
+                    "finish_reason": split_meta.get("finish_reason"),
+                })
+
+        # Pre-slice each issue deterministically; if a multi-subsection or multi-section
+        # issue exceeds max_slice_chars, deterministically expand it into focused
+        # single-subsection issues (still failing closed if any single unit overflows).
+        expanded_issues: list[dict[str, Any]] = []
+        for iss in issues:
+            initial_slice = parsers.slice_issue_packet(conn, iss["sections"], bundles, max_chars=max_slice_chars)
+            unit_pairs = [
+                (aid, [ltr]) if ltr else (aid, [])
+                for aid, ltrs in iss["sections"].items()
+                for ltr in (ltrs if ltrs else [None])
+            ]
+            if (initial_slice["over_budget"] or initial_slice["truncated"]) and len(unit_pairs) > 1:
+                for aid, sub_list in unit_pairs:
+                    if len(expanded_issues) >= 8:
+                        break
+                    label = f"{aid}({sub_list[0]})" if sub_list else aid
+                    expanded_issues.append({
+                        "issue_id": f"issue_{len(expanded_issues) + 1}",
+                        "title": f"{iss['title']} ({label})",
+                        "question": iss["question"],
+                        "sections": {aid: sub_list},
+                    })
+            else:
+                expanded_issues.append({**iss, "issue_id": f"issue_{len(expanded_issues) + 1}"})
+
+        issue_slices: list[dict[str, Any]] = []
+        blocked_slices: list[dict[str, Any]] = []
+        evidence_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+        for iss in expanded_issues:
+            sliced = parsers.slice_issue_packet(conn, iss["sections"], bundles, max_chars=max_slice_chars)
+            for rec in sliced["evidence_records"]:
+                ev_key = (str(rec["authority_id"]), str(rec.get("content_sha256") or ""))
+                evidence_by_key[ev_key] = rec
+            if sliced["over_budget"] or sliced["truncated"]:
+                blocked_slices.append({
+                    "issue_id": iss["issue_id"],
+                    "chars": sliced["chars"],
+                    "truncated": sliced["truncated"],
+                    "omitted": sliced["omitted"],
+                })
+            issue_slices.append({**iss, "slice": sliced})
+        timings["stage2_split_s"] = round(time.monotonic() - t0, 3)
+
+        if blocked_slices:
+            timings["total_s"] = round(time.monotonic() - t_all, 3)
+            review_coverage.append({
+                "stage": "stage2_slice_budget",
+                "status": "failed",
+                "blocked_slices": blocked_slices,
+            })
+            return {
+                "schema_version": "2.0",
+                "run_id": run_id,
+                "corpus_version": corpus_version,
+                "prompt_versions": PROMPT_VERSIONS,
+                "disposition": "evidence_blocked",
+                "memo_markdown": "",
+                "evidence": list(evidence_by_key.values()),
+                "issue_provenance": [],
+                "unresolved_dependencies": unresolved_deps,
+                "missing_facts": missing_facts,
+                "review_coverage": review_coverage,
+                "repairs": [],
+                "advisory_notes": [],
+                "lint_errors": [],
+                "retrieval_diagnostics": retrieval_diagnostics,
+                "timings_s": timings,
+            }
+
+        # ── Stage 3: Parallel Sub-Issue Drafting (DRAFT-17) ──
+        t0 = time.monotonic()
+        draft_prompt = _load_prompt("DRAFT-17.md")
+
+        def _draft_one(item: dict[str, Any]) -> dict[str, Any]:
+            user_msg = (
+                f"Client Facts / Question:\n{question}\n\n"
+                f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
+                f"Supplied Authority Excerpt:\n{item['slice']['text']}"
+            )
+            text, meta = pool.chat(
+                f"draft_{item['issue_id']}",
+                draft_prompt,
+                user_msg,
+                temperature=0.2,
+                max_tokens=16384,
+                reasoning_effort="high",
+            )
+            return {
+                "issue_id": item["issue_id"],
+                "title": item["title"],
+                "question": item["question"],
+                "slice_text": item["slice"]["text"],
+                "slice_chars": item["slice"]["chars"],
+                "truncated": item["slice"]["truncated"],
+                "omitted": item["slice"]["omitted"],
+                "authority_ids": item["slice"]["authority_ids"],
+                "draft": text.strip(),
+                "finish_reason": meta.get("finish_reason"),
+            }
+
+        with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_slices)))) as ex:
+            issue_drafts = list(ex.map(_draft_one, issue_slices))
+        timings["stage3_draft_s"] = round(time.monotonic() - t0, 3)
+
+        has_indeterminate = False
+        has_unrepaired_unsafe = False
+        for item in issue_drafts:
+            if item["finish_reason"] == "length" or not item["draft"]:
+                has_indeterminate = True
+                review_coverage.append({
+                    "stage": f"draft_{item['issue_id']}",
+                    "status": "truncated" if item["finish_reason"] == "length" else "failed",
+                    "finish_reason": item["finish_reason"],
+                })
+
+        # ── Stage 4: Parallel Fail-Closed Sub-Issue Review & Authorized, Grounded-Verified Repair ──
+        t0 = time.monotonic()
+        review_prompt = _load_prompt("REVIEW-21.md")
+
+        def _review_one(item: dict[str, Any]) -> dict[str, Any]:
+            reviewed_hash = hashlib.sha256(item["draft"].encode("utf-8")).hexdigest()
+            numbered_draft = _number_lines(item["draft"])
+            user_msg = (
+                f"Client Facts:\n{question}\n\n"
+                f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
+                f"Numbered Sub-Issue Draft:\n{numbered_draft}\n\n"
+                f"Supplied Authority Excerpt:\n{item['slice_text']}"
+            )
+            text, meta = pool.chat(
+                f"review_{item['issue_id']}",
+                review_prompt,
+                user_msg,
+                temperature=0.2,
+                max_tokens=16384,
+                reasoning_effort="medium",
+            )
+            if meta.get("finish_reason") == "length":
+                text, meta = pool.chat(
+                    f"review_{item['issue_id']}_retry",
+                    review_prompt,
+                    user_msg,
+                    temperature=0.2,
+                    max_tokens=16384,
+                    reasoning_effort="low",
+                )
+            parsed = parsers.parse_review_findings(text, finish_reason=meta.get("finish_reason"))
+            return {"issue": item, "reviewed_hash": reviewed_hash, "parsed": parsed, "meta": meta}
+
+        with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_drafts)))) as ex:
+            review_results = list(ex.map(_review_one, issue_drafts))
+
+        for r in review_results:
+            iss = r["issue"]
+            reviewed_hash = r["reviewed_hash"]
+            parsed = r["parsed"]
+            verdict = parsed["verdict"]
+            if verdict == "indeterminate":
+                has_indeterminate = True
+                review_coverage.append({
+                    "stage": f"review_{iss['issue_id']}",
+                    "status": "indeterminate",
+                    "reason": parsed.get("reason"),
+                })
+                continue
+
+            unsafe_findings = (
+                [f for f in parsed["findings"] if f["severity"] == "unsafe"]
+                if verdict == "needs_fix"
+                else []
+            )
+            _, issue_lint_errs = _lint_error_keys(
+                iss["draft"], corpus_dir, known_corpus_text=iss["slice_text"]
+            )
+            lint_findings = [
+                {
+                    "severity": "unsafe",
+                    "lines": [int(e["line"])],
+                    "rule": "Citation format / verification lint",
+                    "problem": f"{e['citation']}: {e['reason']}",
+                    "fix": (
+                        f"Correct citation `{e['citation']}` on line {e['line']} so it matches "
+                        f"the supplied excerpt verbatim ({e['reason']})."
+                    ),
+                }
+                for e in issue_lint_errs
+            ]
+            repair_targets = unsafe_findings + lint_findings
+            if not repair_targets:
+                review_coverage.append({
+                    "stage": f"review_{iss['issue_id']}",
+                    "status": "completed",
+                    "verdict": "clean" if verdict == "clean" else "minor_only",
+                })
+                continue
+
+            # Strictly authorize ONLY the line numbers explicitly flagged by the reviewer or linter
+            authorized_lines = {ln for f in repair_targets for ln in (f.get("lines") or [])}
+            if not authorized_lines:
+                has_unrepaired_unsafe = True
+                repairs_log.append({
+                    "issue_id": iss["issue_id"],
+                    "reason": "unsafe finding lacked explicit authorized LINES binding",
+                    "accepted": False,
+                    "verified": False,
+                    "rolled_back": False,
+                })
+                review_coverage.append({
+                    "stage": f"review_{iss['issue_id']}",
+                    "status": "indeterminate",
+                    "verdict": "missing_authorized_lines",
+                })
+                continue
+
+            pre_repair_draft = iss["draft"]
+            numbered = _number_lines(pre_repair_draft)
+            findings_txt = "\n\n".join(
+                f"LINES: {', '.join(map(str, f['lines']))}\nRULE: {f['rule']}\nPROBLEM: {f['problem']}\nFIX: {f['fix']}"
+                for f in repair_targets
+            )
+            patch_text, pmeta = pool.chat(
+                f"repair_{iss['issue_id']}",
+                REPAIR_SYSTEM,
+                f"Authorized Lines: {sorted(authorized_lines)}\n\n"
+                f"Findings to Fix:\n{findings_txt}\n\n"
+                f"Numbered Draft:\n{numbered}\n\n"
+                f"Supplied Excerpt:\n{iss['slice_text']}",
+                temperature=0.0,
+                max_tokens=8192,
+                reasoning_effort="low",
+            )
+            patch_res = parsers.apply_guarded_line_patch(
+                pre_repair_draft,
+                reviewed_hash,
+                authorized_lines,
+                patch_text,
+                lambda txt: _lint_error_keys(txt, corpus_dir, known_corpus_text=iss["slice_text"])[0],
+                finish_reason=pmeta.get("finish_reason"),
+            )
+            if not patch_res["accepted"]:
+                has_unrepaired_unsafe = True
+                repairs_log.append({
+                    "issue_id": iss["issue_id"],
+                    "reason": patch_res["reason"],
+                    "accepted": False,
+                    "verified": False,
+                    "rolled_back": False,
+                })
+                review_coverage.append({
+                    "stage": f"review_{iss['issue_id']}",
+                    "status": "indeterminate",
+                    "verdict": "repair_rejected",
+                    "reason": patch_res["reason"],
+                })
+                continue
+
+            # Mandatory grounded post-repair verification against the original authority slice
+            repaired_candidate = patch_res["draft"]
+            verify_user_msg = (
+                f"Client Facts:\n{question}\n\n"
+                f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}\n\n"
+                f"Numbered Repaired Sub-Issue Draft:\n{_number_lines(repaired_candidate)}\n\n"
+                f"Supplied Authority Excerpt:\n{iss['slice_text']}"
+            )
+            verify_text, vmeta = pool.chat(
+                f"verify_repair_{iss['issue_id']}",
+                review_prompt,
+                verify_user_msg,
+                temperature=0.2,
+                max_tokens=16384,
+                reasoning_effort="medium",
+            )
+            if vmeta.get("finish_reason") == "length":
+                verify_text, vmeta = pool.chat(
+                    f"verify_repair_{iss['issue_id']}_retry",
+                    review_prompt,
+                    verify_user_msg,
+                    temperature=0.2,
+                    max_tokens=16384,
+                    reasoning_effort="low",
+                )
+            verify_parsed = parsers.parse_review_findings(
+                verify_text, finish_reason=vmeta.get("finish_reason")
+            )
+            verify_remaining_unsafe = [
+                f for f in (verify_parsed.get("findings") or []) if f.get("severity") == "unsafe"
+            ]
+            verify_passed = verify_parsed["verdict"] == "clean" or (
+                verify_parsed["verdict"] == "needs_fix" and not verify_remaining_unsafe
+            )
+            if verify_passed:
+                iss["draft"] = repaired_candidate
+                for ed in patch_res["edits"]:
+                    repairs_log.append({
+                        **ed,
+                        "issue_id": iss["issue_id"],
+                        "reason": repair_targets[0]["problem"],
+                        "accepted": True,
+                        "verified": True,
+                        "rolled_back": False,
+                    })
+                review_coverage.append({
+                    "stage": f"review_{iss['issue_id']}",
+                    "status": "completed",
+                    "verdict": "repaired_and_verified",
+                })
+            else:
+                # Roll back cleanly on failed or indeterminate post-repair verification
+                has_unrepaired_unsafe = True
+                if verify_parsed["verdict"] == "indeterminate":
+                    has_indeterminate = True
+                repairs_log.append({
+                    "issue_id": iss["issue_id"],
+                    "edits_attempted": patch_res["edits"],
+                    "reason": f"post-repair verification returned {verify_parsed['verdict']}",
+                    "accepted": False,
+                    "verified": False,
+                    "rolled_back": True,
+                })
+                review_coverage.append({
+                    "stage": f"review_{iss['issue_id']}",
+                    "status": "indeterminate",
+                    "verdict": "repair_rolled_back",
+                    "reason": verify_parsed.get("reason") or verify_parsed["verdict"],
+                })
+        timings["stage4_review_repair_s"] = round(time.monotonic() - t0, 3)
+
+        memo_md, issue_provenance = _assemble_memo(issue_drafts)
+
+        # ── Stage 5: Contradiction Spotter -> Isolated Grounded Verifier (Advisory by Default) ──
+        t0 = time.monotonic()
+        non_empty_paras = [l for l in memo_md.splitlines() if l.strip()]
+        numbered_memo = "\n".join(f"¶{i}: {l}" for i, l in enumerate(non_empty_paras, start=1))
+        spot_text, spot_meta = pool.chat(
+            "stage5_spotter",
+            _load_prompt("CONTRADICTION-23.md"),
+            f"Draft Memorandum:\n{numbered_memo}",
+            temperature=0.2,
+            max_tokens=8192,
+            reasoning_effort="medium",
+        )
+        spot_res = parsers.parse_contradiction_candidates(
+            spot_text, finish_reason=spot_meta.get("finish_reason")
+        )
+        if spot_res["verdict"] == "indeterminate":
+            has_indeterminate = True
+            review_coverage.append({
+                "stage": "stage5_spotter",
+                "status": "indeterminate",
+                "reason": spot_res.get("reason"),
+            })
+        elif spot_res["verdict"] == "clean":
+            review_coverage.append({"stage": "stage5_spotter", "status": "completed", "verdict": "clean"})
+        else:
+            verify_prompt = _load_prompt("VERIFY-24.md")
+            issue_slices_by_id = {item["issue_id"]: item["slice_text"] for item in issue_drafts}
+            ready_items: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
+            pre_rejected_count = 0
+            for idx, cand in enumerate(spot_res["candidates"], start=1):
+                vslice = parsers.build_verifier_slice(
+                    memo_md,
+                    cand,
+                    bundles,
+                    max_chars=DEFAULT_MAX_VERIFIER_CHARS,
+                    issue_provenance=issue_provenance,
+                    issue_slices_by_id=issue_slices_by_id,
+                )
+                if vslice["status"] != "ready":
+                    pre_rejected_count += 1
+                    advisory_notes.append({
+                        "candidate": idx,
+                        "verdict": "indeterminate",
+                        "problem": cand["problem"],
+                        "reason": vslice["reason"],
+                        "auto_patched": False,
+                    })
+                else:
+                    ready_items.append((idx, cand, vslice))
+
+            def _verify_one_cand(item: tuple[int, dict[str, Any], dict[str, Any]]) -> tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]:
+                idx, cand, vslice = item
+                v_text, v_meta = pool.chat(
+                    f"stage5_verify_{idx}",
+                    verify_prompt,
+                    f"Client Facts:\n{question}\n\n"
+                    f"Flagged Memo Excerpt(s):\n{vslice['memo_excerpt']}\n\n"
+                    f"Candidate Conflict:\n{cand['problem']}\n\n"
+                    f"Supplied Rule Excerpt:\n{vslice['rule_excerpt']}",
+                    temperature=0.2,
+                    max_tokens=8192,
+                    reasoning_effort="medium",
+                )
+                v_parsed = parsers.parse_verification(v_text, finish_reason=v_meta.get("finish_reason"))
+                return idx, cand, vslice, v_parsed
+
+            verified_count = len(ready_items)
+            genuine_for_patch: list[tuple[dict[str, Any], str]] = []
+            if ready_items:
+                with ThreadPoolExecutor(max_workers=min(pool.max_workers, len(ready_items))) as ex:
+                    verified_results = list(ex.map(_verify_one_cand, ready_items))
+                for idx, cand, vslice, v_parsed in verified_results:
+                    if v_parsed["verdict"] == "false_alarm":
+                        continue
+                    note_entry = {
+                        "candidate": idx,
+                        "verdict": v_parsed["verdict"],
+                        "paragraphs": v_parsed.get("paragraphs") or cand.get("paragraphs", []),
+                        "rule": v_parsed.get("rule", ""),
+                        "problem": v_parsed.get("problem", cand["problem"]),
+                        "fix": v_parsed.get("fix", ""),
+                        "reason": v_parsed.get("reason"),
+                        "auto_patched": False,
+                    }
+                    advisory_notes.append(note_entry)
+                    if v_parsed["verdict"] == "genuine":
+                        genuine_for_patch.append((note_entry, vslice["rule_excerpt"]))
+
+            # Optional guarded Stage 5 patching (strictly for verified GENUINE contradictions)
+            if stage5_auto_patch and genuine_for_patch:
+                non_empty_linenos = [
+                    lineno for lineno, ln in enumerate(memo_md.splitlines(), start=1) if ln.strip()
+                ]
+                s5_auth_lines: set[int] = set()
+                s5_finding_blocks: list[str] = []
+                s5_rules: list[str] = []
+                for note_entry, rexcerpt in genuine_for_patch:
+                    mapped = [
+                        non_empty_linenos[p - 1]
+                        for p in (note_entry.get("paragraphs") or [])
+                        if 1 <= p <= len(non_empty_linenos)
+                    ]
+                    if not mapped:
+                        continue
+                    s5_auth_lines.update(mapped)
+                    s5_finding_blocks.append(
+                        f"LINES: {', '.join(map(str, sorted(set(mapped))))}\n"
+                        f"RULE: {note_entry['rule']}\n"
+                        f"PROBLEM: {note_entry['problem']}\n"
+                        f"FIX: {note_entry['fix']}"
+                    )
+                    if rexcerpt not in s5_rules:
+                        s5_rules.append(rexcerpt)
+                if s5_auth_lines:
+                    s5_hash = hashlib.sha256(memo_md.encode("utf-8")).hexdigest()
+                    all_slice_for_s5 = "\n".join(item["slice_text"] for item in issue_drafts)
+                    s5_patch_text, s5_pmeta = pool.chat(
+                        "stage5_patch",
+                        REPAIR_SYSTEM,
+                        f"Authorized Lines: {sorted(s5_auth_lines)}\n\n"
+                        f"Verified Contradictions to Fix:\n" + "\n\n".join(s5_finding_blocks) + "\n\n"
+                        f"Numbered Memo:\n{_number_lines(memo_md)}\n\n"
+                        f"Supplied Excerpt:\n" + "\n\n".join(s5_rules)[:DEFAULT_MAX_VERIFIER_CHARS],
+                        temperature=0.0,
+                        max_tokens=8192,
+                        reasoning_effort="low",
+                    )
+                    s5_patch_res = parsers.apply_guarded_line_patch(
+                        memo_md,
+                        s5_hash,
+                        s5_auth_lines,
+                        s5_patch_text,
+                        lambda txt: _lint_error_keys(txt, corpus_dir, known_corpus_text=all_slice_for_s5)[0],
+                        finish_reason=s5_pmeta.get("finish_reason"),
+                    )
+                    if s5_patch_res["accepted"]:
+                        memo_md = s5_patch_res["draft"]
+                        for note_entry, _ in genuine_for_patch:
+                            note_entry["auto_patched"] = True
+                        for ed in s5_patch_res["edits"]:
+                            repairs_log.append({
+                                **ed,
+                                "issue_id": "stage5_contradiction",
+                                "reason": genuine_for_patch[0][0]["problem"],
+                                "accepted": True,
+                                "verified": True,
+                                "rolled_back": False,
+                            })
+            review_coverage.append({
+                "stage": "stage5_verifier",
+                "status": "completed",
+                "candidates_checked": verified_count,
+                "candidates_rejected_pre_verify": pre_rejected_count,
+                "advisory_only": not stage5_auto_patch,
+            })
+        timings["stage5_verify_s"] = round(time.monotonic() - t0, 3)
+
+        # ── Stage 6: Deterministic Citation Lint & Counsel Disposition ──
+        t0 = time.monotonic()
+        memo_md = parsers.normalize_commentary_hyphens(memo_md)
+        all_slice_text = "\n".join(item["slice_text"] for item in issue_drafts)
+        _, lint_errors = _lint_error_keys(memo_md, corpus_dir, known_corpus_text=all_slice_text)
+        timings["stage6_lint_s"] = round(time.monotonic() - t0, 3)
+        timings["total_s"] = round(time.monotonic() - t_all, 3)
+
+        if has_indeterminate or split_res["plan_fallback"]:
+            disposition = "incomplete"
+        elif lint_errors or has_unrepaired_unsafe or unresolved_deps or any(
+            n["verdict"] in ("genuine", "indeterminate") for n in advisory_notes
+        ):
+            disposition = "needs_review"
+        else:
+            disposition = "ready_for_counsel"
+
+        return {
+            "schema_version": "2.0",
+            "run_id": run_id,
+            "corpus_version": corpus_version,
+            "prompt_versions": PROMPT_VERSIONS,
+            "disposition": disposition,
+            "memo_markdown": memo_md,
+            "evidence": list(evidence_by_key.values()),
+            "issue_provenance": issue_provenance,
+            "unresolved_dependencies": unresolved_deps,
+            "missing_facts": missing_facts,
+            "review_coverage": review_coverage,
+            "repairs": repairs_log,
+            "advisory_notes": advisory_notes,
+            "lint_errors": lint_errors,
+            "retrieval_diagnostics": retrieval_diagnostics,
+            "timings_s": timings,
+        }
+    finally:
+        conn.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="RegTest 100% local compliance pipeline (schema_version 2.0)."
+    )
+    parser.add_argument("question", nargs="?", help="Client legal/compliance question")
+    parser.add_argument("--question-file", type=Path, help="Read question from file")
+    parser.add_argument("--corpus", type=Path, default=ROOT / "corpus", help="Path to corpus directory")
+    parser.add_argument("--pool", default=None, help="Override NEUTRINO_POOL (url|slots|api_key,...)")
+    parser.add_argument("--stage5-auto-patch", action="store_true", help="Enable Stage 5 auto-patching (default: advisory only)")
+    parser.add_argument("--json-out", type=Path, help="Write full schema_version 2.0 JSON output to file")
+    args = parser.parse_args()
+
+    q = (
+        args.question_file.read_text(encoding="utf-8").strip()
+        if args.question_file
+        else (args.question or "").strip()
+    )
+    if not q:
+        parser.error("Provide a question argument or --question-file")
+
+    pool = ResilientEndpointPool.from_env(args.pool)
+    result = run_local_pipeline(
+        q,
+        pool,
+        corpus_dir=args.corpus.resolve(),
+        stage5_auto_patch=args.stage5_auto_patch,
+    )
+    if args.json_out:
+        args.json_out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    sys.stdout.write(result["memo_markdown"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -18,3 +18,4 @@ __pycache__/
 /evals/models.yaml
 /evals/runs/**/*.sol.jsonl
 /corpus/.lint_trace.jsonl
+/drafts/ui_runs/

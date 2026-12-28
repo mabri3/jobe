@@ -264,26 +264,31 @@ def write_pdf_markdown(pdf_bytes: bytes, manuals_dir: Path, name: str, url: str,
     return write_pages(pages, manuals_dir, name, header, chunk_pages)
 
 
-def parse_spec(spec: str) -> tuple[int, str, str]:
-    if ":" not in spec:
-        raise ValueError(f"Expected TITLE:PART (e.g. 12:1005), got {spec!r}")
-    t_str, p_str = spec.split(":", 1)
-    return int(t_str.strip()), p_str.strip(), f"title_{t_str.strip()}_part_{p_str.strip()}"
+def parse_spec(spec: str) -> tuple[int, str, str, str | None]:
+    parts = [p.strip() for p in spec.split(":")]
+    if len(parts) == 2:
+        t_str, p_str = parts
+        return int(t_str), p_str, f"title_{t_str}_part_{p_str}", None
+    if len(parts) == 3:
+        t_str, p_str, s_str = parts
+        sec_slug = slugify(s_str)
+        return int(t_str), p_str, f"title_{t_str}_sec_{sec_slug}", s_str
+    raise ValueError(f"Expected TITLE:PART or TITLE:PART:SECTION (e.g. 12:1005 or 17:230:230.482), got {spec!r}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch eCFR parts and federal exam manuals into corpus/.")
-    parser.add_argument("specs", nargs="*", help="Parts as TITLE:PART (e.g. 12:1005 31:1020)")
-    parser.add_argument("--preset", choices=["fintech"], help="Fetch the 13-part FinTech eCFR preset")
+    parser.add_argument("specs", nargs="*", help="Parts as TITLE:PART or TITLE:PART:SECTION (e.g. 12:1005 17:230:230.482)")
+    parser.add_argument("--preset", choices=["fintech"], help="Fetch the 14-part FinTech eCFR preset")
     parser.add_argument("--manuals", action="store_true", help="Fetch FTC/CFPB/FFIEC/Interagency exam manuals")
     parser.add_argument("--date", help="Pin eCFR date (YYYY-MM-DD); defaults to latest")
     parser.add_argument("--skip-existing", action="store_true", help="Skip parts/manuals already present")
     parser.add_argument("--out", type=Path, default=Path("corpus"), help="Root corpus directory")
     args = parser.parse_args()
 
-    targets: list[tuple[int, str, str]] = []
+    targets: list[tuple[int, str, str, str | None]] = []
     if args.preset == "fintech":
-        targets.extend(FINTECH_PRESET)
+        targets.extend((t, p, lbl, None) for t, p, lbl in FINTECH_PRESET)
     for spec in args.specs:
         targets.append(parse_spec(spec))
 
@@ -293,22 +298,24 @@ def main() -> int:
     if targets:
         primary_dir = args.out / "primary"
         title_dates = {} if args.date else get_title_dates()
-        for title, part, label in targets:
-            part_dir = primary_dir / f"{title}_cfr_{part}_{label}"
+        for title, part, label, section in targets:
+            part_dir = primary_dir / (f"{title}_cfr_{slugify(section)}" if section else f"{title}_cfr_{part}_{label}")
             if args.skip_existing and part_dir.exists() and any(part_dir.glob("*.md")):
-                print(f"[primary] Skipping existing {title} CFR {part} ({label})", file=sys.stderr)
+                print(f"[primary] Skipping existing {title} CFR {section or part} ({label})", file=sys.stderr)
                 continue
             date = args.date or title_dates.get(title)
             if not date:
-                print(f"SKIP {title} CFR {part}: no date found", file=sys.stderr)
+                print(f"SKIP {title} CFR {section or part}: no date found", file=sys.stderr)
                 continue
             url = FULL_URL.format(date=date, title=title, part=part)
-            print(f"[primary] Fetching {title} CFR {part} ({label}, {date})...", file=sys.stderr)
+            if section:
+                url += f"&section={section}"
+            print(f"[primary] Fetching {title} CFR {section or part} ({label}, {date})...", file=sys.stderr)
             try:
-                files = write_part_markdown(http_get(url), part_dir, title, part, date, label)
+                files = write_part_markdown(http_get(url), part_dir, title, section or part, date, label)
                 print(f"  -> {len(files)} file(s)", file=sys.stderr)
             except Exception as exc:
-                print(f"  ERROR {title} CFR {part}: {exc}", file=sys.stderr)
+                print(f"  ERROR {title} CFR {section or part}: {exc}", file=sys.stderr)
 
     if args.manuals:
         manuals_dir = args.out / "exam_manuals"
