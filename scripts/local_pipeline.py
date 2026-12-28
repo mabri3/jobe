@@ -780,6 +780,7 @@ def run_local_pipeline(
     max_slice_chars: int = DEFAULT_MAX_SLICE_CHARS,
     expanded_slice_chars: int = DEFAULT_EXPANDED_SLICE_CHARS,
     preflight_only: bool = False,
+    save_stages_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Execute the full 6-stage local compliance pipeline and return schema_version '2.0' JSON."""
     run_id = str(uuid.uuid4())
@@ -1326,6 +1327,23 @@ def run_local_pipeline(
                 "timings_s": timings,
             }
 
+        if save_stages_dir is not None:
+            save_stages_dir.mkdir(parents=True, exist_ok=True)
+            (save_stages_dir / "stage2_slices.json").write_text(
+                json.dumps(
+                    {
+                        "question": question,
+                        "retrieval_diagnostics": retrieval_diagnostics,
+                        "authority_status_warnings": authority_status_warnings,
+                        "unreviewed_sections": unreviewed_sections,
+                        "issue_slices": issue_slices,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
         if preflight_only:
             timings["total_s"] = round(time.monotonic() - t_all, 3)
             pf_disp = (
@@ -1427,6 +1445,20 @@ def run_local_pipeline(
         with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_slices)))) as ex:
             issue_drafts = list(ex.map(_draft_one, issue_slices))
         timings["stage3_draft_s"] = round(time.monotonic() - t0, 3)
+
+        if save_stages_dir is not None:
+            save_stages_dir.mkdir(parents=True, exist_ok=True)
+            (save_stages_dir / "stage3_drafts.json").write_text(
+                json.dumps(
+                    {
+                        "question": question,
+                        "issue_drafts": issue_drafts,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
 
         has_indeterminate = False
         has_unrepaired_unsafe = False
@@ -2108,17 +2140,59 @@ def run_local_pipeline(
             str(w.get("status") or "").lower() in ("vacated", "stayed")
             for w in authority_status_warnings
         )
-        if has_indeterminate or split_res["plan_fallback"]:
+        incomplete_blockers: list[str] = []
+        review_blockers: list[str] = []
+        for item in issue_drafts:
+            if item.get("draft_issue_reason"):
+                incomplete_blockers.append(f"incomplete_draft:{item['issue_id']}:{item['draft_issue_reason']}")
+        if split_res["plan_fallback"]:
+            incomplete_blockers.append("stage2_split_fallback")
+        for cov in review_coverage:
+            st = str(cov.get("status") or "").lower()
+            stage_name = str(cov.get("stage") or "unknown")
+            cov_verdict = str(cov.get("verdict") or "").lower()
+            if st in ("failed", "truncated") or (
+                st == "indeterminate"
+                and cov_verdict not in ("repair_rejected", "repair_rolled_back", "missing_authorized_lines")
+            ):
+                incomplete_blockers.append(f"coverage_{st}:{stage_name}")
+            elif st == "partial":
+                review_blockers.append(f"coverage_partial:{stage_name}")
+            if int(cov.get("candidates_rejected_pre_verify") or 0) > 0:
+                review_blockers.append(
+                    f"stage5_pre_rejected_candidates:{int(cov['candidates_rejected_pre_verify'])}"
+                )
+        if has_indeterminate and not incomplete_blockers:
+            incomplete_blockers.append("indeterminate_stage")
+
+        if lint_errors:
+            review_blockers.append(f"lint_errors:{len(lint_errors)}")
+        if has_unrepaired_unsafe:
+            review_blockers.append("unrepaired_unsafe_finding")
+        for rep in repairs_log:
+            if not rep.get("accepted") or not rep.get("verified") or rep.get("rolled_back"):
+                review_blockers.append(f"unverified_or_failed_repair:{rep.get('issue_id', 'unknown')}")
+        if unresolved_deps:
+            review_blockers.append(f"unresolved_dependencies:{len(unresolved_deps)}")
+        if unreviewed_sections:
+            review_blockers.append(f"unreviewed_sections:{len(unreviewed_sections)}")
+        if has_vacated_or_stayed:
+            review_blockers.append("vacated_or_stayed_authority")
+        if authority_status_error:
+            review_blockers.append("authority_status_error")
+        for note in advisory_notes:
+            nv = str(note.get("verdict") or "").lower()
+            if nv == "indeterminate":
+                review_blockers.append(f"stage5_indeterminate_candidate:{note.get('candidate', 0)}")
+            elif nv == "genuine" and not note.get("auto_patched"):
+                review_blockers.append(f"stage5_unpatched_genuine_contradiction:{note.get('candidate', 0)}")
+
+        incomplete_blockers = list(dict.fromkeys(incomplete_blockers))
+        review_blockers = list(dict.fromkeys(review_blockers))
+        readiness_blockers = incomplete_blockers + review_blockers
+        if incomplete_blockers:
             disposition = "incomplete"
-        elif (
-            lint_errors
-            or has_unrepaired_unsafe
-            or unresolved_deps
-            or unreviewed_sections
-            or has_vacated_or_stayed
-            or bool(authority_status_error)
-            or any(n["verdict"] in ("genuine", "indeterminate") for n in advisory_notes)
-        ):
+        elif review_blockers:
             disposition = "needs_review"
         else:
             disposition = "ready_for_counsel"
@@ -2129,6 +2203,7 @@ def run_local_pipeline(
             "corpus_version": corpus_version,
             "prompt_versions": PROMPT_VERSIONS,
             "disposition": disposition,
+            "readiness_blockers": readiness_blockers,
             "memo_markdown": memo_md,
             "evidence": list(evidence_by_key.values()),
             "issue_provenance": issue_provenance,
@@ -2192,6 +2267,7 @@ def main() -> int:
     parser.add_argument("--pool", default=None, help="Override NEUTRINO_POOL (url|slots|api_key,...)")
     parser.add_argument("--stage5-auto-patch", action="store_true", help="Enable Stage 5 auto-patching (default: advisory only)")
     parser.add_argument("--json-out", type=Path, help="Write full schema_version 2.0 JSON output to file")
+    parser.add_argument("--save-stages-dir", type=Path, default=None, help="Optional directory to save stage2_slices.json and stage3_drafts.json checkpoints")
     parser.add_argument("--export-header", action="store_true", help="Include disposition/open-items header on stdout when not ready_for_counsel")
     args = parser.parse_args()
 
@@ -2209,6 +2285,7 @@ def main() -> int:
         pool,
         corpus_dir=args.corpus.resolve(),
         stage5_auto_patch=args.stage5_auto_patch,
+        save_stages_dir=args.save_stages_dir,
     )
     if args.json_out:
         args.json_out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
