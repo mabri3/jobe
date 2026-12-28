@@ -459,20 +459,88 @@ def parse_verification(text: str, finish_reason: str | None = None) -> dict[str,
     }
 
 
+COMMENT_PINPOINT_RE = re.compile(
+    r"\bcomments?\s+(?:\d+\.)?(\d+\([a-z]{1,2}\)(?:\([a-z0-9]+\))*)-(\d+)\b",
+    re.IGNORECASE,
+)
+COMMENT_HEADING_PATH_RE = re.compile(
+    r"^(?:[A-Z0-9IVXLC]+\.\s+)?(?:Paragraph\s+|Section\s+|§\s*)?(?:\d+\.)?(\d+\([a-z]{1,2}\)(?:\([a-z0-9]+\))*)(?=$|[\s.,;:—–-])",
+    re.IGNORECASE,
+)
+
+
+def _index_commentary_pinpoints(known_corpus_text: str) -> tuple[dict[str, set[str]], set[str]]:
+    """Index Supplement I commentary headings and their direct numbered comment items.
+
+    Returns `(heading_to_nums, indexed_short_sections)`, where `heading_to_nums`
+    maps normalized paths like `'11(a)'` or `'11(a)(3)'` to sets of direct
+    numbered comment strings like `{'1', '2'}`.
+    """
+    heading_to_nums: dict[str, set[str]] = {}
+    indexed_sections: set[str] = set()
+    cur_path: str | None = None
+    in_commentary = False
+
+    for raw_line in known_corpus_text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("### "):
+            in_commentary = ("#supp-i" in stripped.lower() or "#appendix-e" in stripped.lower())
+            cur_path = None
+            continue
+        if not in_commentary:
+            continue
+
+        htext: str | None = None
+        m_md = re.match(r"^#{2,5}\s+(.+?)\s*$", stripped)
+        if m_md:
+            htext = m_md.group(1).strip()
+        else:
+            m_it = re.match(r"^\*([^*\n]{2,180})\*\s*$", stripped)
+            if m_it:
+                htext = m_it.group(1).strip()
+        if htext:
+            hm = COMMENT_HEADING_PATH_RE.match(htext)
+            if hm:
+                cur_path = hm.group(1).lower()
+                heading_to_nums.setdefault(cur_path, set())
+                sec_prefix = cur_path.split("(", 1)[0]
+                indexed_sections.add(sec_prefix)
+            else:
+                cur_path = None
+            continue
+
+        if cur_path is not None:
+            nm = re.match(r"^(\d+)\.\s+", stripped)
+            if nm:
+                heading_to_nums[cur_path].add(nm.group(1))
+    return heading_to_nums, indexed_sections
+
+
 def check_commentary_hyphens(
     text: str,
     *,
     known_corpus_text: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Deterministic Supplement I commentary-hyphen lint.
+    """Deterministic Supplement I commentary-hyphen and pinpoint-hierarchy lint.
 
-    Flags trailing-parenthesis commentary citations without a hyphen before
-    the comment number (e.g., `comment 8(a)(3)`, `comment 38(d)(2)`,
-    `comment 17(b)(1)(2)`), while allowing valid hyphenated pinpoints like
-    `comment 13(d)(1)-5` or `comment 11(b)(1)-1`.
+    1. Flags trailing-parenthesis commentary citations without a hyphen before
+       the comment number (e.g., `comment 8(a)(3)`, `comment 38(d)(2)`,
+       `comment 17(b)(1)(2)`), while allowing valid hyphenated pinpoints like
+       `comment 13(d)(1)-5` or `comment 11(b)(1)-1`.
+    2. When `known_corpus_text` includes official commentary for a cited section,
+       verifies that each hyphenated commentary pinpoint (`comment 11(a)-3`)
+       actually exists under that exact commentary heading (catching hierarchy
+       errors such as `comment 11(a)-3` instead of `comment 11(a)(3)-1` or
+       `comment 11(b)-1` instead of `comment 11(b)(1)-1`).
     """
-    _ = known_corpus_text  # retained for signature compatibility
     hits: list[dict[str, Any]] = []
+    heading_to_nums: dict[str, set[str]] = {}
+    indexed_sections: set[str] = set()
+    if known_corpus_text:
+        heading_to_nums, indexed_sections = _index_commentary_pinpoints(known_corpus_text)
+
     for idx, line in enumerate(text.splitlines(), start=1):
         for m in BAD_COMMENT_HYPHEN_RE.finditer(line):
             prefix, num = m.group(1), m.group(2)
@@ -488,6 +556,32 @@ def check_commentary_hyphens(
                 "citation": m.group(0),
                 "reason": f"malformed commentary pinpoint (use {prefix}({num}){tail})",
             })
+        if indexed_sections:
+            for m in COMMENT_PINPOINT_RE.finditer(line):
+                path_raw, num = m.group(1), m.group(2)
+                path = path_raw.lower()
+                sec_prefix = path.split("(", 1)[0]
+                if sec_prefix not in indexed_sections:
+                    continue
+                valid_nums = heading_to_nums.get(path)
+                if valid_nums is not None and num in valid_nums:
+                    continue
+                if path in heading_to_nums:
+                    child_path = f"{path}({num})"
+                    if child_path in heading_to_nums and heading_to_nums[child_path]:
+                        first_child_num = sorted(heading_to_nums[child_path], key=int)[0]
+                        suggestion = f"check {child_path}-{first_child_num}"
+                    else:
+                        suggestion = (
+                            f"heading {path_raw} has no direct comment -{num}"
+                            if not valid_nums
+                            else f"heading {path_raw} only has comments {sorted(valid_nums, key=int)}"
+                        )
+                    hits.append({
+                        "line": idx,
+                        "citation": m.group(0),
+                        "reason": f"commentary pinpoint not found in supplied commentary ({suggestion})",
+                    })
     return hits
 
 

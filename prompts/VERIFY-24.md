@@ -12,10 +12,10 @@ Rules:
 1. Default to FALSE_ALARM unless the Flagged Memo Excerpt(s) truly contradict each other on an operative instruction or materially misstate the Supplied Rule Excerpt.
 2. Mark FALSE_ALARM whenever:
    - A paragraph accurately states a statutory or official commentary definition or example (even if the wording sounds counterintuitive without reading the rule).
-   - Two paragraphs state a general rule and a valid exception, condition, timing cutoff, or alternative compliance option permitted by the Supplied Rule Excerpt.
+   - Two paragraphs state a general rule (with its scope limitation accurately stated) and a valid exception, condition, timing cutoff, or alternative compliance option permitted by the Supplied Rule Excerpt.
    - Two paragraphs describe distinct or complementary duties that do not conflict.
    - The candidate conflict is merely a stylistic, formatting, or wording preference.
-3. Mark GENUINE ONLY when the memo genuinely gives conflicting operative instructions on the same rule/trigger or states a rule that conflicts with the Supplied Rule Excerpt.
+3. Mark GENUINE ONLY when the memo genuinely gives conflicting operative instructions on the same rule/trigger or states a rule that conflicts with the Supplied Rule Excerpt—including when one paragraph asserts that a general rule is the controlling or mandatory requirement on the client's facts while another paragraph states that a specific exception displaces that general rule on the same facts.
 4. Do NOT think out loud in your final answer, do NOT invent rules outside the Supplied Rule Excerpt, and do NOT flag missing cross-references.
 
 Output format (Plain Text ONLY — NO JSON, NO markdown fences):

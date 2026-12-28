@@ -7,7 +7,7 @@ Rules:
 - Pair each sub-issue with ONLY the minimal top-level subsection letter(s) from the outline strictly needed to answer that specific question (e.g., `["b"]` or `["a", "b"]`). Use ONLY top-level letters from the outline—never nested paths like `"a(1)"` and never invent letters not in the outline.
 - Prefer 1 subsection (or at most 2 short subsections) from a single section per sub-issue so each sub-issue stays well within its focused context budget.
 - Never create two sub-issues with the exact same section and subsection list.
-- Frame each sub-issue `question` to cover all applicable legal requirements, prerequisites, and conditions for that specific issue (not just a bare figure or yes/no).
+- Frame each sub-issue `title` and `question` to reflect ALL applicable client-asked legal obligations, prerequisites, and conditions contained in the assigned subsection(s) (never naming a multi-duty subsection after only one of its sub-paragraphs, and never reducing it to a bare figure or yes/no).
 - Always include subsections that specify required notice content/format or section-level definitions when the client's question implicates those duties or defined terms.
 - Sub-issues do NOT need mutually exclusive subsection lists: whenever a sub-issue covers a notice, confirmation, timing, or compliance workflow governed by a core operative subsection of the same section, include that core subsection in the sub-issue's list so its official commentary is included alongside the dependent subsection.
 - Omit unrelated subsections and omit part-wide definitions unless a specific definition is genuinely required.

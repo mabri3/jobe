@@ -55,9 +55,10 @@ DEFAULT_LOCAL_HOST = "127.0.0.1"
 DEFAULT_LOCAL_PORT = 8080
 DEFAULT_MAX_PACKET_CHARS = 260000
 DEFAULT_MAX_HOP_PACKET_CHARS = 60000
+DEFAULT_MAX_HOP_DELTA_CHARS = 150000
 DEFAULT_MAX_SLICE_CHARS = 36000
 DEFAULT_EXPANDED_SLICE_CHARS = 110000
-DEFAULT_MAX_VERIFIER_CHARS = 45000
+DEFAULT_MAX_VERIFIER_CHARS = 140000
 MIN_SUBSTANTIVE_PRIMARY_CHARS = 40
 MIN_SUBSTANTIVE_COMMENTARY_CHARS = 120
 
@@ -360,6 +361,30 @@ def _matching_status_warnings(
                     matched.append(entry)
                 break
     return matched
+
+
+def _format_status_note(item_status_warns: list[dict[str, Any]]) -> str:
+    if not item_status_warns:
+        return ""
+    lines = [
+        f"LEGAL CURRENCY WARNING ({str(w.get('status', '')).upper()} as of {w.get('order_date', 'unknown')} — {w.get('citation', '')}): {w.get('summary', '')}"
+        for w in item_status_warns
+    ]
+    has_vacated_or_stayed = any(
+        str(w.get("status") or "").lower() in ("vacated", "stayed")
+        for w in item_status_warns
+    )
+    if has_vacated_or_stayed:
+        lines.append(
+            "MANDATORY CURRENCY RULE: Because this provision is VACATED or STAYED, do NOT state its "
+            "dollar amounts, safe-harbor thresholds, carve-outs, or compliance requirements as present-tense "
+            "operative instructions or actionable rules for the client. State explicitly that the vacated/stayed "
+            "amendment in the snapshot is NOT in effect and withhold any operative fee/compliance schedule "
+            "pending verification of the restored prior rule; if summarizing the vacated snapshot text at all, "
+            "confine it strictly to a clearly labeled 'Superseded / Vacated Snapshot Text (Not In Effect)' note. "
+            "(In review, flag any present-tense operative instruction relying on a vacated/stayed rule as SEVERITY: unsafe.)"
+        )
+    return "\n\n" + "\n".join(lines)
 
 
 def _discover_candidate_authorities(
@@ -746,7 +771,13 @@ def run_local_pipeline(
                 missing_from_selector.append(qmiss)
 
         hop_res = ai.expand_one_hop_multi(
-            conn, selected_ids, max_per_source=2, max_packet_chars=min(max_packet_chars, max_hop_packet_chars)
+            conn,
+            selected_ids,
+            max_per_source=3,
+            max_packet_chars=min(max_packet_chars, max_hop_packet_chars),
+            question=question,
+            max_hop_delta_chars=DEFAULT_MAX_HOP_DELTA_CHARS if max_hop_packet_chars == DEFAULT_MAX_HOP_PACKET_CHARS else None,
+            max_total_packet_chars=max_packet_chars + 60000 * max(1, len(selected_ids) + 3),
         )
         all_auth_ids = hop_res["all_authorities"]
 
@@ -1107,12 +1138,7 @@ def run_local_pipeline(
                     "Do not guess or summarize their contents; note explicitly that they were not reviewed and may be pertinent."
                 )
             item_status_warns = _matching_status_warnings(item["slice"]["authority_ids"], status_entries)
-            status_note = ""
-            if item_status_warns:
-                status_note = "\n\n" + "\n".join(
-                    f"LEGAL CURRENCY WARNING ({str(w.get('status', '')).upper()} as of {w.get('order_date', 'unknown')} — {w.get('citation', '')}): {w.get('summary', '')}"
-                    for w in item_status_warns
-                )
+            status_note = _format_status_note(item_status_warns)
             user_msg = (
                 f"Client Facts / Question:\n{question}\n\n"
                 f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
@@ -1161,11 +1187,13 @@ def run_local_pipeline(
         def _review_one(item: dict[str, Any]) -> dict[str, Any]:
             reviewed_hash = hashlib.sha256(item["draft"].encode("utf-8")).hexdigest()
             numbered_draft = _number_lines(item["draft"])
+            item_status_warns = _matching_status_warnings(item["authority_ids"], status_entries)
+            status_note = _format_status_note(item_status_warns)
             user_msg = (
                 f"Client Facts:\n{question}\n\n"
                 f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
                 f"Numbered Sub-Issue Draft:\n{numbered_draft}\n\n"
-                f"Supplied Authority Excerpt:\n{item['slice_text']}"
+                f"Supplied Authority Excerpt:\n{item['slice_text']}{status_note}"
             )
             text, meta = pool.chat(
                 f"review_{item['issue_id']}",
@@ -1296,11 +1324,14 @@ def run_local_pipeline(
 
             # Mandatory grounded post-repair verification against the original authority slice
             repaired_candidate = patch_res["draft"]
+            iss_status_note = _format_status_note(
+                _matching_status_warnings(iss["authority_ids"], status_entries)
+            )
             verify_user_msg = (
                 f"Client Facts:\n{question}\n\n"
                 f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}\n\n"
                 f"Numbered Repaired Sub-Issue Draft:\n{_number_lines(repaired_candidate)}\n\n"
-                f"Supplied Authority Excerpt:\n{iss['slice_text']}"
+                f"Supplied Authority Excerpt:\n{iss['slice_text']}{iss_status_note}"
             )
             verify_text, vmeta = pool.chat(
                 f"verify_repair_{iss['issue_id']}",
@@ -1408,6 +1439,7 @@ def run_local_pipeline(
         else:
             verify_prompt = _load_prompt("VERIFY-24.md")
             issue_slices_by_id = {item["issue_id"]: item["slice_text"] for item in issue_drafts}
+            effective_verifier_chars = max(DEFAULT_MAX_VERIFIER_CHARS, expanded_slice_chars + 30000)
             ready_items: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
             pre_rejected_count = 0
             for idx, cand in enumerate(spot_res["candidates"], start=1):
@@ -1415,7 +1447,7 @@ def run_local_pipeline(
                     memo_md,
                     cand,
                     bundles,
-                    max_chars=DEFAULT_MAX_VERIFIER_CHARS,
+                    max_chars=effective_verifier_chars,
                     issue_provenance=issue_provenance,
                     issue_slices_by_id=issue_slices_by_id,
                 )
@@ -1503,7 +1535,7 @@ def run_local_pipeline(
                         f"Authorized Lines: {sorted(s5_auth_lines)}\n\n"
                         f"Verified Contradictions to Fix:\n" + "\n\n".join(s5_finding_blocks) + "\n\n"
                         f"Numbered Memo:\n{_number_lines(memo_md)}\n\n"
-                        f"Supplied Excerpt:\n" + "\n\n".join(s5_rules)[:DEFAULT_MAX_VERIFIER_CHARS],
+                        f"Supplied Excerpt:\n" + "\n\n".join(s5_rules)[:effective_verifier_chars],
                         temperature=0.0,
                         max_tokens=8192,
                         reasoning_effort="low",

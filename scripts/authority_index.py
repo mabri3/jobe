@@ -802,18 +802,55 @@ def find_missing_question_citations(conn: sqlite3.Connection, question: str) -> 
     return missing
 
 
+HOP_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for",
+    "from", "has", "have", "how", "if", "in", "into", "is", "it", "its", "may",
+    "must", "not", "of", "on", "or", "our", "per", "re", "shall", "should",
+    "that", "the", "their", "this", "to", "under", "we", "what", "when", "where",
+    "which", "who", "will", "with", "within", "would", "section", "general",
+    "rule", "rules", "requirements", "requirement", "consumer", "consumers",
+    "financial", "institution", "institutions", "account", "accounts", "credit",
+    "card", "issuer", "provider", "transfer", "transfers", "disclosure",
+    "disclosures", "notice", "notices", "terms", "initial", "change", "changes",
+})
+
+
+def _hop_relevance_score(question_tokens: set[str], heading: str) -> int:
+    if not question_tokens or not heading:
+        return 0
+    h_tokens = {
+        tok for tok in re.findall(r"[a-z]{3,}", heading.lower())
+        if tok not in HOP_STOPWORDS
+    }
+    if not h_tokens:
+        return 0
+    score = 0
+    for ht in h_tokens:
+        if ht in question_tokens:
+            score += 2
+        elif any(qt.startswith(ht[:5]) or ht.startswith(qt[:5]) for qt in question_tokens if len(qt) >= 5 and len(ht) >= 5):
+            score += 1
+    return score
+
+
 def expand_one_hop_multi(
     conn: sqlite3.Connection,
     authority_ids: list[str],
     max_per_source: int = 2,
     *,
     max_packet_chars: int | None = None,
+    question: str = "",
+    max_hop_delta_chars: int | None = None,
+    max_total_packet_chars: int | None = None,
 ) -> dict[str, Any]:
     """Run bounded, budget-aware 1-hop cross-reference expansion across EVERY selected authority.
 
     When `max_packet_chars` is set, computes deduplicated unique character cost of
     selected authorities first and only attaches 1-hop companions that fit within
     `max_packet_chars` (deferring oversized companions into `budget_deferred`).
+    When `question` is supplied, ranks candidate cross-references by lexical overlap
+    with the client's question; if `max_hop_delta_chars` is also set, question-relevant
+    companions may use the incremental delta budget up to `max_total_packet_chars`.
     """
     visited: set[str] = set(authority_ids)
     added: list[str] = []
@@ -822,8 +859,14 @@ def expand_one_hop_multi(
     unresolved: list[dict[str, str]] = []
     seen_unresolved: set[tuple[str, str]] = set()
 
+    question_tokens = {
+        tok for tok in re.findall(r"[a-z]{3,}", (question or "").lower())
+        if tok not in HOP_STOPWORDS
+    }
+
     counted_ids: set[str] = set()
     used_chars = 0
+    hop_delta_used = 0
 
     def _bundle_unique_delta(bundle: dict[str, Any]) -> tuple[int, set[str]]:
         delta = 0
@@ -840,7 +883,7 @@ def expand_one_hop_multi(
                     new_ids.add(iid)
         return delta, new_ids
 
-    if max_packet_chars is not None:
+    if max_packet_chars is not None or max_hop_delta_chars is not None:
         for aid in authority_ids:
             b = load_authority_bundle(conn, aid)
             if b is not None:
@@ -848,8 +891,8 @@ def expand_one_hop_multi(
                 used_chars += delta
                 counted_ids.update(new_ids)
 
-    def _try_add_hop(src_id: str, target_id: str, source_type: str) -> bool:
-        nonlocal used_chars
+    def _try_add_hop(src_id: str, target_id: str, source_type: str, rel_score: int = 0) -> bool:
+        nonlocal used_chars, hop_delta_used
         hit = conn.execute(
             "SELECT authority_id FROM authorities WHERE authority_id = ? AND source_type = ?",
             (target_id, source_type),
@@ -861,12 +904,19 @@ def expand_one_hop_multi(
                 unresolved.append({"from": src_id, "reference": target_id})
             return False
 
-        if max_packet_chars is not None:
+        if max_packet_chars is not None or max_hop_delta_chars is not None:
             cand_bundle = load_authority_bundle(conn, target_id)
             if cand_bundle is None:
                 return False
             delta, new_ids = _bundle_unique_delta(cand_bundle)
-            if used_chars + delta > max_packet_chars:
+            fits_standard = max_packet_chars is None or (used_chars + delta <= max_packet_chars)
+            fits_relevant_delta = (
+                rel_score > 0
+                and max_hop_delta_chars is not None
+                and (hop_delta_used + delta <= max_hop_delta_chars)
+                and (max_total_packet_chars is None or used_chars + delta <= max_total_packet_chars)
+            )
+            if not (fits_standard or fits_relevant_delta):
                 if target_id not in seen_deferred:
                     seen_deferred.add(target_id)
                     budget_deferred.append({
@@ -877,6 +927,7 @@ def expand_one_hop_multi(
                     })
                 return False
             used_chars += delta
+            hop_delta_used += delta
             counted_ids.update(new_ids)
 
         visited.add(target_id)
@@ -891,30 +942,55 @@ def expand_one_hop_multi(
         if not row:
             continue
         src_title, _src_part, src_sec, body = row
-        added_for_src = 0
 
+        # Collect unique cross-reference candidates in appearance order
+        raw_cands: list[tuple[int, str, str]] = []  # (order, target_id, source_type)
+        seen_raw: set[str] = set()
+        order_idx = 0
         for m in CFR_XREF_RE.finditer(body):
-            if added_for_src >= max_per_source:
-                break
             ref_title = m.group(1) or src_title
             ref_sec = _norm_sec(m.group(2))
             if ref_sec == src_sec and ref_title == src_title:
                 continue
             target_id = f"{ref_title}cfr:{ref_sec}"
-            if target_id in visited:
+            if target_id in visited or target_id in seen_raw:
                 continue
-            if _try_add_hop(src_id, target_id, "regulation"):
-                added_for_src += 1
+            seen_raw.add(target_id)
+            raw_cands.append((order_idx, target_id, "regulation"))
+            order_idx += 1
 
         for m in USC_XREF_RE.finditer(body):
-            if added_for_src >= max_per_source:
-                break
             ref_title = m.group(1)
             ref_sec = _norm_sec(m.group(2))
             target_id = f"{ref_title}usc:{ref_sec}"
+            if target_id in visited or target_id in seen_raw:
+                continue
+            seen_raw.add(target_id)
+            raw_cands.append((order_idx, target_id, "statute"))
+            order_idx += 1
+
+        # When question is provided, prioritize cross-references whose heading overlaps the question
+        scored_cands: list[tuple[int, int, str, str]] = []
+        for idx_o, tid, stype in raw_cands:
+            rel = 0
+            if question_tokens:
+                hrow = conn.execute(
+                    "SELECT heading FROM authorities WHERE authority_id = ? AND source_type = ?",
+                    (tid, stype),
+                ).fetchone()
+                if hrow:
+                    rel = _hop_relevance_score(question_tokens, str(hrow[0] or ""))
+            scored_cands.append((-rel, idx_o, tid, stype))
+        if question_tokens:
+            scored_cands.sort(key=lambda x: (x[0], x[1]))
+
+        added_for_src = 0
+        for neg_rel, _idx_o, target_id, stype in scored_cands:
+            if added_for_src >= max_per_source:
+                break
             if target_id in visited:
                 continue
-            if _try_add_hop(src_id, target_id, "statute"):
+            if _try_add_hop(src_id, target_id, stype, rel_score=-neg_rel):
                 added_for_src += 1
 
     return {

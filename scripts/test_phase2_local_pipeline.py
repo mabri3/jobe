@@ -739,6 +739,69 @@ class TestPhase2LocalPipeline(unittest.TestCase):
             self.assertIsNone(ans_inc)
             self.assertEqual(row_inc.lint, "INCOMPLETE")
 
+    def test_17_fixes_a_b_c_d_verifier_budget_currency_hops_and_commentary_pinpoints(self) -> None:
+        import authority_index as ai
+
+        # Fix A: DEFAULT_MAX_VERIFIER_CHARS exceeds expanded slice cap so large slices verify cleanly
+        self.assertGreaterEqual(lp.DEFAULT_MAX_VERIFIER_CHARS, lp.DEFAULT_EXPANDED_SLICE_CHARS)
+
+        # Fix B: _format_status_note emits strict operative prohibition for vacated/stayed authorities
+        vac_note = lp._format_status_note([{
+            "status": "vacated",
+            "order_date": "2025-04-15",
+            "citation": "Test Order",
+            "summary": "Rule vacated.",
+        }])
+        self.assertIn("MANDATORY CURRENCY RULE", vac_note)
+        self.assertIn("NOT in effect", vac_note)
+        self.assertIn("SEVERITY: unsafe", vac_note)
+
+        # Fix C: question-aware 1-hop expansion attaches relevant companions on large sections
+        conn = sqlite3.connect(CORPUS_DIR / ".corpus_index.sqlite")
+        try:
+            r_prepaid = ai.expand_one_hop_multi(
+                conn,
+                ["12cfr:1005.18"],
+                max_per_source=3,
+                max_packet_chars=60000,
+                question="Prepaid account fee disclosures, error resolution procedures, and limited liability rules",
+                max_hop_delta_chars=150000,
+                max_total_packet_chars=440000,
+            )
+            self.assertIn("12cfr:1005.11", r_prepaid["hop_added"])
+            self.assertIn("12cfr:1005.6", r_prepaid["hop_added"])
+
+            r_reprice = ai.expand_one_hop_multi(
+                conn,
+                ["12cfr:1026.9"],
+                max_per_source=3,
+                max_packet_chars=60000,
+                question="Credit card APR increase advance notice and repricing limitations",
+                max_hop_delta_chars=150000,
+                max_total_packet_chars=440000,
+            )
+            self.assertIn("12cfr:1026.55", r_reprice["hop_added"])
+
+            # Fix D: commentary pinpoint hierarchy lint catches Comment 11(a)-3 and Comment 11(b)-1
+            row = conn.execute(
+                "SELECT authority_id, heading, body FROM authorities WHERE authority_id = '12cfr:1026.11#supp-i'"
+            ).fetchone()
+            corpus_txt = f"### {row[0]} | {row[1]}\n{row[2]}"
+            bad = parsers.check_commentary_hyphens(
+                "See Comment 11(a)-3 and Comment 11(b)-1.", known_corpus_text=corpus_txt
+            )
+            self.assertEqual(len(bad), 2)
+            self.assertIn("11(a)(3)-1", bad[0]["reason"])
+            self.assertIn("11(b)(1)-1", bad[1]["reason"])
+
+            good = parsers.check_commentary_hyphens(
+                "See Comment 11(a)-1, Comment 11(a)(3)-1, and Comment 11(b)(1)-1.",
+                known_corpus_text=corpus_txt,
+            )
+            self.assertEqual(good, [])
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
