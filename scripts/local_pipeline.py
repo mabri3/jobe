@@ -1834,8 +1834,9 @@ def run_local_pipeline(
             verify_prompt = _load_prompt("VERIFY-24.md")
             issue_slices_by_id = {item["issue_id"]: item["slice_text"] for item in issue_drafts}
             effective_verifier_chars = max(DEFAULT_MAX_VERIFIER_CHARS, expanded_slice_chars + 30000)
-            ready_items: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
+            ready_items: list[tuple[int, int, dict[str, Any], dict[str, Any]]] = []
             pre_rejected_count = 0
+            checked_cand_ids: set[int] = set()
             for idx, cand in enumerate(spot_res["candidates"], start=1):
                 vslice = parsers.build_verifier_slice(
                     memo_md,
@@ -1845,7 +1846,7 @@ def run_local_pipeline(
                     issue_provenance=issue_provenance,
                     issue_slices_by_id=issue_slices_by_id,
                 )
-                if vslice["status"] != "ready":
+                if vslice["status"] not in ("ready", "split"):
                     pre_rejected_count += 1
                     advisory_notes.append({
                         "candidate": idx,
@@ -1854,46 +1855,56 @@ def run_local_pipeline(
                         "reason": vslice["reason"],
                         "auto_patched": False,
                     })
-                else:
-                    # On-demand SQLite lookup for any in-corpus primary section cited in the flagged
-                    # paragraphs or conflict description that was not loaded in `bundles`.
-                    bundle_titles = {str(b["primary"].get("title") or "") for b in bundles.values() if b["primary"].get("title")}
-                    default_title = next(iter(bundle_titles)) if len(bundle_titles) == 1 else None
-                    scan_text = vslice["memo_excerpt"] + "\n" + str(cand.get("problem") or "")
-                    extra_added = 0
-                    for m_ref in parsers.TITLED_SEC_REF_RE.finditer(scan_text):
-                        if extra_added >= 2:
-                            break
-                        if m_ref.group("cfr_sec"):
-                            r_title, r_kind, r_sec = m_ref.group("cfr_title"), "regulation", m_ref.group("cfr_sec").replace("–", "-")
-                        elif m_ref.group("usc_sec"):
-                            r_title, r_kind, r_sec = m_ref.group("usc_title"), "statute", m_ref.group("usc_sec").replace("–", "-")
-                        else:
-                            r_title, r_kind, r_sec = default_title, "regulation", m_ref.group("bare_sec").replace("–", "-")
-                        hits = ai.resolve_authority(conn, r_sec, title=r_title, source_type=r_kind)
-                        if len(hits) != 1:
-                            continue
-                        extra_aid = str(hits[0]["authority_id"])
-                        if extra_aid in vslice["authority_ids"] or f"### {extra_aid} " in vslice["rule_excerpt"]:
-                            continue
-                        row = conn.execute(
-                            "SELECT heading, body FROM authorities WHERE authority_id = ?",
-                            (extra_aid,),
-                        ).fetchone()
-                        if not row or not str(row[1] or "").strip():
-                            continue
-                        extra_block = f"### {extra_aid} | {row[0]}\n{row[1]}"
-                        if vslice["chars"] + len(extra_block) + 2 <= effective_verifier_chars:
-                            vslice["rule_excerpt"] = vslice["rule_excerpt"] + "\n\n" + extra_block
-                            vslice["chars"] += len(extra_block) + 2
-                            vslice["authority_ids"].append(extra_aid)
-                            extra_added += 1
-                    ready_items.append((idx, cand, vslice))
+                    continue
 
-            def _verify_one_cand(item: tuple[int, dict[str, Any], dict[str, Any]]) -> tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]:
-                idx, cand, vslice = item
+                sub_vslices = (
+                    list(vslice["slices"])
+                    if vslice["status"] == "split"
+                    else [vslice]
+                )
+                # On-demand SQLite lookup for any in-corpus primary section cited in the flagged
+                # paragraphs or conflict description that was not loaded in `bundles`.
+                bundle_titles = {str(b["primary"].get("title") or "") for b in bundles.values() if b["primary"].get("title")}
+                default_title = next(iter(bundle_titles)) if len(bundle_titles) == 1 else None
+                scan_text = vslice["memo_excerpt"] + "\n" + str(cand.get("problem") or "")
+                extra_blocks: list[tuple[str, str]] = []
+                for m_ref in parsers.TITLED_SEC_REF_RE.finditer(scan_text):
+                    if len(extra_blocks) >= 2:
+                        break
+                    if m_ref.group("cfr_sec"):
+                        r_title, r_kind, r_sec = m_ref.group("cfr_title"), "regulation", m_ref.group("cfr_sec").replace("–", "-")
+                    elif m_ref.group("usc_sec"):
+                        r_title, r_kind, r_sec = m_ref.group("usc_title"), "statute", m_ref.group("usc_sec").replace("–", "-")
+                    else:
+                        r_title, r_kind, r_sec = default_title, "regulation", m_ref.group("bare_sec").replace("–", "-")
+                    hits = ai.resolve_authority(conn, r_sec, title=r_title, source_type=r_kind)
+                    if len(hits) != 1:
+                        continue
+                    extra_aid = str(hits[0]["authority_id"])
+                    if extra_aid in vslice["authority_ids"] or any(f"### {extra_aid} " in sv["rule_excerpt"] for sv in sub_vslices):
+                        continue
+                    row = conn.execute(
+                        "SELECT heading, body FROM authorities WHERE authority_id = ?",
+                        (extra_aid,),
+                    ).fetchone()
+                    if not row or not str(row[1] or "").strip():
+                        continue
+                    extra_blocks.append((extra_aid, f"### {extra_aid} | {row[0]}\n{row[1]}"))
+
+                checked_cand_ids.add(idx)
+                for part_idx, sv in enumerate(sub_vslices, start=1):
+                    for extra_aid, extra_block in extra_blocks:
+                        if sv["chars"] + len(extra_block) + 2 <= effective_verifier_chars:
+                            sv["rule_excerpt"] = sv["rule_excerpt"] + "\n\n" + extra_block
+                            sv["chars"] += len(extra_block) + 2
+                            sv["authority_ids"].append(extra_aid)
+                    ready_items.append((idx, part_idx if len(sub_vslices) > 1 else 0, cand, sv))
+
+            def _verify_one_cand(item: tuple[int, int, dict[str, Any], dict[str, Any]]) -> tuple[int, int, dict[str, Any], dict[str, Any], dict[str, Any]]:
+                idx, part_idx, cand, vslice = item
+                stage_name = f"stage5_verify_{idx}_part{part_idx}" if part_idx else f"stage5_verify_{idx}"
                 v_text, v_meta = pool.chat(
-                    f"stage5_verify_{idx}",
+                    stage_name,
                     verify_prompt,
                     f"Client Facts:\n{question}\n\n"
                     f"Flagged Memo Excerpt(s):\n{vslice['memo_excerpt']}\n\n"
@@ -1904,29 +1915,46 @@ def run_local_pipeline(
                     reasoning_effort="medium",
                 )
                 v_parsed = parsers.parse_verification(v_text, finish_reason=v_meta.get("finish_reason"))
-                return idx, cand, vslice, v_parsed
+                return idx, part_idx, cand, vslice, v_parsed
 
-            verified_count = len(ready_items)
+            verified_count = len(checked_cand_ids)
             genuine_for_patch: list[tuple[dict[str, Any], str]] = []
             if ready_items:
                 with ThreadPoolExecutor(max_workers=min(pool.max_workers, len(ready_items))) as ex:
                     verified_results = list(ex.map(_verify_one_cand, ready_items))
-                for idx, cand, vslice, v_parsed in verified_results:
-                    if v_parsed["verdict"] == "false_alarm":
-                        continue
-                    note_entry = {
-                        "candidate": idx,
-                        "verdict": v_parsed["verdict"],
-                        "paragraphs": v_parsed.get("paragraphs") or cand.get("paragraphs", []),
-                        "rule": v_parsed.get("rule", ""),
-                        "problem": v_parsed.get("problem", cand["problem"]),
-                        "fix": v_parsed.get("fix", ""),
-                        "reason": v_parsed.get("reason"),
-                        "auto_patched": False,
-                    }
-                    advisory_notes.append(note_entry)
-                    if v_parsed["verdict"] == "genuine":
+                by_cand: dict[int, list[tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]]] = {}
+                for idx, part_idx, cand, vslice, v_parsed in verified_results:
+                    by_cand.setdefault(idx, []).append((part_idx, cand, vslice, v_parsed))
+                for idx in sorted(by_cand):
+                    parts_res = by_cand[idx]
+                    genuine_parts = [p for p in parts_res if p[3]["verdict"] == "genuine"]
+                    indet_parts = [p for p in parts_res if p[3]["verdict"] == "indeterminate"]
+                    if genuine_parts:
+                        _pidx, cand, vslice, v_parsed = genuine_parts[0]
+                        note_entry = {
+                            "candidate": idx,
+                            "verdict": "genuine",
+                            "paragraphs": v_parsed.get("paragraphs") or cand.get("paragraphs", []),
+                            "rule": v_parsed.get("rule", ""),
+                            "problem": v_parsed.get("problem", cand["problem"]),
+                            "fix": v_parsed.get("fix", ""),
+                            "reason": v_parsed.get("reason"),
+                            "auto_patched": False,
+                        }
+                        advisory_notes.append(note_entry)
                         genuine_for_patch.append((note_entry, vslice["rule_excerpt"]))
+                    elif indet_parts:
+                        _pidx, cand, _vslice, v_parsed = indet_parts[0]
+                        advisory_notes.append({
+                            "candidate": idx,
+                            "verdict": "indeterminate",
+                            "paragraphs": v_parsed.get("paragraphs") or cand.get("paragraphs", []),
+                            "rule": v_parsed.get("rule", ""),
+                            "problem": v_parsed.get("problem", cand["problem"]),
+                            "fix": v_parsed.get("fix", ""),
+                            "reason": v_parsed.get("reason"),
+                            "auto_patched": False,
+                        })
 
             # Optional guarded Stage 5 patching (strictly for verified GENUINE contradictions)
             if stage5_auto_patch and genuine_for_patch:

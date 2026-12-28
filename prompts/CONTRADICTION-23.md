@@ -15,7 +15,7 @@ Strict rules:
 - Compare the opening conclusion, governing rule, yes/no operational decision, deadlines, and disclosure instructions across EVERY `##` section of the memorandum.
 - Perform ALL checking silently in your reasoning — NEVER think out loud in the final output.
 - NEVER emit a FINDING block for paragraphs that are consistent or need no correction.
-- Report at most the 3 clearest, most serious direct internal contradictions.
+- Report only genuine direct internal contradictions (at most 6; output `VERDICT: CLEAN` if none exist — do not invent findings to fill the limit).
 - Emit EXACTLY ONE `VERDICT:` line at the very top (`VERDICT: CLEAN` or `VERDICT: NEEDS_FIX`) — NEVER output both verdicts in the same reply.
 - If there are NO direct internal contradictions, output ONLY the single line: VERDICT: CLEAN
 

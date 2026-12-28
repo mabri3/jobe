@@ -1363,13 +1363,30 @@ def build_verifier_slice(
     flagged_line_nums = [non_empty_map[p - 1][0] for p in unique_paras]
     memo_excerpt = "\n".join(flagged_excerpts)
 
+    def _split_slice_blocks(stext: str) -> list[tuple[str, str]]:
+        """Split a rendered slice into (header_line, full_block) pairs."""
+        blocks: list[tuple[str, str]] = []
+        cur_header = ""
+        cur_lines: list[str] = []
+        for ln in stext.splitlines():
+            if ln.startswith("### "):
+                if cur_lines:
+                    blocks.append((cur_header, "\n".join(cur_lines).strip()))
+                cur_header = ln.strip()
+                cur_lines = [ln]
+            else:
+                cur_lines.append(ln)
+        if cur_lines:
+            blocks.append((cur_header, "\n".join(cur_lines).strip()))
+        return [(h, b) for h, b in blocks if b]
+
     def _provenance_fallback(reason: str) -> dict[str, Any]:
         if not issue_provenance or not issue_slices_by_id:
             return {"status": "indeterminate", "reason": reason}
-        matched_slice_texts: list[str] = []
+        dedup_blocks: list[tuple[str, str]] = []
+        seen_headers: set[str] = set()
         matched_aids: list[str] = []
         seen_iids: set[str] = set()
-        total_c = len(memo_excerpt)
         for ln in flagged_line_nums:
             for prov in issue_provenance:
                 if int(prov["start_line"]) <= ln <= int(prov["end_line"]):
@@ -1379,25 +1396,116 @@ def build_verifier_slice(
                     stext = issue_slices_by_id.get(iid, "")
                     if not stext:
                         continue
-                    if total_c + len(stext) > max_chars:
-                        return {
-                            "status": "indeterminate",
-                            "reason": f"provenance verifier slice for {iid} exceeds {max_chars:,}-char budget",
-                        }
                     seen_iids.add(iid)
-                    matched_slice_texts.append(stext)
+                    for hdr, blk in _split_slice_blocks(stext):
+                        key = hdr or blk[:120]
+                        if key not in seen_headers:
+                            seen_headers.add(key)
+                            dedup_blocks.append((hdr, blk))
                     for a in prov.get("authority_ids") or []:
                         if a not in matched_aids:
                             matched_aids.append(a)
-                    total_c += len(stext)
-        if not matched_slice_texts:
+        if not dedup_blocks:
             return {"status": "indeterminate", "reason": reason}
+
+        combined = "\n\n".join(blk for _, blk in dedup_blocks)
+        if len(memo_excerpt) + len(combined) <= max_chars:
+            return {
+                "status": "ready",
+                "memo_excerpt": memo_excerpt,
+                "rule_excerpt": combined,
+                "authority_ids": matched_aids,
+                "chars": len(memo_excerpt) + len(combined),
+            }
+
+        # Commentary-preserving split: keep controlling primary blocks + non-overlapping
+        # commentary chunks across sub-slices so neither primary text nor commentary is dropped.
+        primary_blocks = [
+            blk for hdr, blk in dedup_blocks
+            if "#supp-i" not in hdr.lower() and "#appendix-e" not in hdr.lower() and "#appendix-f" not in hdr.lower()
+        ]
+        comm_blocks = [
+            blk for hdr, blk in dedup_blocks
+            if "#supp-i" in hdr.lower() or "#appendix-e" in hdr.lower() or "#appendix-f" in hdr.lower()
+        ]
+        primary_prefix = "\n\n".join(primary_blocks)
+        base_cost = len(memo_excerpt) + (len(primary_prefix) + 2 if primary_prefix else 0)
+        if not comm_blocks or base_cost >= max_chars:
+            # Split all deduplicated blocks sequentially if primary alone fills the budget
+            all_blocks = [blk for _, blk in dedup_blocks]
+            if any(len(memo_excerpt) + len(blk) > max_chars for blk in all_blocks):
+                return {
+                    "status": "indeterminate",
+                    "reason": f"provenance verifier slice block exceeds {max_chars:,}-char budget",
+                }
+            sub_slices: list[dict[str, Any]] = []
+            cur_blks: list[str] = []
+            cur_len = len(memo_excerpt)
+            for blk in all_blocks:
+                add = len(blk) + (2 if cur_blks else 0)
+                if cur_blks and cur_len + add > max_chars:
+                    rex = "\n\n".join(cur_blks)
+                    sub_slices.append({
+                        "memo_excerpt": memo_excerpt,
+                        "rule_excerpt": rex,
+                        "authority_ids": list(matched_aids),
+                        "chars": len(memo_excerpt) + len(rex),
+                    })
+                    cur_blks = [blk]
+                    cur_len = len(memo_excerpt) + len(blk)
+                else:
+                    cur_blks.append(blk)
+                    cur_len += add
+            if cur_blks:
+                rex = "\n\n".join(cur_blks)
+                sub_slices.append({
+                    "memo_excerpt": memo_excerpt,
+                    "rule_excerpt": rex,
+                    "authority_ids": list(matched_aids),
+                    "chars": len(memo_excerpt) + len(rex),
+                })
+        else:
+            # Each sub-slice carries primary_prefix + a subset of commentary blocks within max_chars
+            if any(base_cost + len(cb) > max_chars for cb in comm_blocks):
+                return {
+                    "status": "indeterminate",
+                    "reason": f"provenance verifier commentary block exceeds {max_chars:,}-char budget",
+                }
+            sub_slices = []
+            cur_comms: list[str] = []
+            cur_len = base_cost
+            for cb in comm_blocks:
+                add = len(cb) + (2 if cur_comms else 0)
+                if cur_comms and cur_len + add > max_chars:
+                    rex = (primary_prefix + "\n\n" + "\n\n".join(cur_comms)) if primary_prefix else "\n\n".join(cur_comms)
+                    sub_slices.append({
+                        "memo_excerpt": memo_excerpt,
+                        "rule_excerpt": rex,
+                        "authority_ids": list(matched_aids),
+                        "chars": len(memo_excerpt) + len(rex),
+                    })
+                    cur_comms = [cb]
+                    cur_len = base_cost + len(cb)
+                else:
+                    cur_comms.append(cb)
+                    cur_len += add
+            if cur_comms:
+                rex = (primary_prefix + "\n\n" + "\n\n".join(cur_comms)) if primary_prefix else "\n\n".join(cur_comms)
+                sub_slices.append({
+                    "memo_excerpt": memo_excerpt,
+                    "rule_excerpt": rex,
+                    "authority_ids": list(matched_aids),
+                    "chars": len(memo_excerpt) + len(rex),
+                })
+
+        if len(sub_slices) == 1:
+            return {"status": "ready", **sub_slices[0]}
         return {
-            "status": "ready",
+            "status": "split",
             "memo_excerpt": memo_excerpt,
-            "rule_excerpt": "\n\n".join(matched_slice_texts),
+            "slices": sub_slices,
             "authority_ids": matched_aids,
-            "chars": total_c,
+            "chars": max(s["chars"] for s in sub_slices),
         }
 
     # Extract citations ONLY from flagged memo excerpts (NOT candidate["problem"])
