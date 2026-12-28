@@ -1,6 +1,6 @@
 # Corpus Knowledge Index
 
-Indexed **199 Markdown files** into **9,740 chunks** and **2,449 hierarchical authorities** (`corpus/.corpus_index.sqlite`, mode: Hybrid (BM25 + Dense Vectors)).
+Indexed **202 Markdown files** into **9,769 chunks** and **2,466 hierarchical authorities** (`corpus/.corpus_index.sqlite`, mode: Hybrid (BM25 + Dense Vectors)).
 
 ## Agent Retrieval Protocol (Do Not Bulk-Read Regulations)
 1. Search first: `python3 scripts/search_corpus.py "<keywords or plain-English question>" --top 6`
@@ -23,10 +23,11 @@ Indexed **199 Markdown files** into **9,740 chunks** and **2,449 hierarchical au
 - `12_cfr_337_title_12_part_337` — 1 file(s), 38 KB (`corpus/primary/12_cfr_337_title_12_part_337/part_337.md`)
 - `12_cfr_353_title_12_part_353` — 1 file(s), 10 KB (`corpus/primary/12_cfr_353_title_12_part_353/part_353.md`)
 - `12_cfr_360_title_12_part_360` — 9 file(s), 152 KB (`corpus/primary/12_cfr_360_title_12_part_360`)
-- `15_usc_esign` — 1 file(s), 11 KB (`corpus/primary/15_usc_esign/15_usc_7001.md`)
+- `15_usc_esign` — 2 file(s), 13 KB (`corpus/primary/15_usc_esign`)
 - `15_usc_fcra` — 6 file(s), 98 KB (`corpus/primary/15_usc_fcra`)
 - `16_cfr_314_ftc_safeguards` — 1 file(s), 35 KB (`corpus/primary/16_cfr_314_ftc_safeguards/part_314.md`)
 - `16_cfr_444_title_16_part_444` — 1 file(s), 8 KB (`corpus/primary/16_cfr_444_title_16_part_444/part_444.md`)
+- `16_cfr_681_title_16_part_681` — 2 file(s), 23 KB (`corpus/primary/16_cfr_681_title_16_part_681`)
 - `17_cfr_230_482` — 1 file(s), 21 KB (`corpus/primary/17_cfr_230_482/part_230.482.md`)
 - `31_cfr_1010_bsa_general` — 11 file(s), 309 KB (`corpus/primary/31_cfr_1010_bsa_general`)
 - `31_cfr_1020_bsa_banks_cip` — 7 file(s), 61 KB (`corpus/primary/31_cfr_1020_bsa_banks_cip`)
