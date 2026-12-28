@@ -102,6 +102,7 @@
   .memo-body p { margin: 0 0 10px; }
   .memo-body ul, .memo-body ol { margin: 0 0 12px; padding-left: 22px; }
   .memo-body li { margin-bottom: 5px; }
+  .memo-body blockquote { margin: 0 0 14px; padding: 10px 14px; border-left: 3px solid var(--warn); background: var(--warn-bg); border-radius: 0 6px 6px 0; color: #78350f; font-size: 13px; }
   .memo-body code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
   .empty-state { text-align: center; color: var(--muted); padding: 72px 24px; }
   .empty-state h2 { font-size: 17px; color: var(--text); margin-bottom: 8px; }
@@ -226,6 +227,7 @@ function renderMarkdown(md) {
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) { closeLists(); continue; }
+    if (line.startsWith("> ")) { closeLists(); html += `<blockquote>${inline(line.slice(2))}</blockquote>`; continue; }
     if (line.startsWith("### ")) { closeLists(); html += `<h3>${inline(line.slice(4))}</h3>`; continue; }
     if (line.startsWith("## ")) { closeLists(); html += `<h2>${inline(line.slice(3))}</h2>`; continue; }
     if (line.startsWith("# ")) { closeLists(); html += `<h1>${inline(line.slice(2))}</h1>`; continue; }

@@ -354,13 +354,18 @@ def _verify(cite: Citation, section_index: dict[str, str]) -> tuple[bool, str | 
     title = cite.title or (titles[0] if titles else "")
     block = section_index.get(f"{title} {cite.kind} {number}")
     if block is not None:
+        if not cite.pins:
+            return True, None
+        paths = [path for _, _, path in paragraph_paths(block, cite.kind)]
+        if paths:
+            for depth in range(1, len(cite.pins) + 1):
+                if not any(path[:depth] == cite.pins[:depth] for path in paths):
+                    label = f"§ {cite.section}" if cite.kind == "CFR" else f"{title} U.S.C. § {cite.section}"
+                    return False, f"subsection ({cite.pins[depth - 1]}) not found in {label}"
+            return True, None
         if cite.kind == "CFR":
             return verify_subsection_chain(cite.section, list(cite.pins), block)
-        paths = [path for _, _, path in paragraph_paths(block, cite.kind)]
-        for depth in range(1, len(cite.pins) + 1):
-            if not any(path[:depth] == cite.pins[:depth] for path in paths):
-                return False, f"subsection ({cite.pins[depth - 1]}) not found in {title} U.S.C. § {cite.section}"
-        return True, None
+        return False, f"subsection ({cite.pins[0]}) not found in {title} U.S.C. § {cite.section}"
     if titles:
         return False, f"§ {cite.section} is in {' and '.join(titles)} {cite.kind}, not {cite.title} {cite.kind}"
     if cite.kind == "CFR":
@@ -415,11 +420,15 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
     unverified_citations: list[dict] = []
     verified_citations: list[str] = []
     placeholders: list[dict] = []
+    unverified_tagged_count = 0
 
     for idx, line in enumerate(lines, start=1):
         for ph in PLACEHOLDER_RE.finditer(line):
             placeholders.append({"line": idx, "token": ph.group(0)})
-        for found in reversed(untagged_citations(line, find_citations(line))):
+        all_cites = find_citations(line)
+        untagged = untagged_citations(line, all_cites)
+        unverified_tagged_count += max(0, len(all_cites) - len(untagged))
+        for found in reversed(untagged):
             cite = found.text
             ok, reason = _verify(found, section_index) if corpus_text else (False, "corpus is empty")
             if ok:
@@ -448,6 +457,7 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
         "verified_citations_count": len(verified_citations),
         "verified_citations": verified_citations,
         "unverified_citations": unverified_citations,
+        "unverified_tagged_count": unverified_tagged_count,
         "placeholders": placeholders,
         "missing_sections": missing_sections,
         "status": "PASS" if passed else "FAIL",

@@ -944,6 +944,135 @@ class TestPhase2LocalPipeline(unittest.TestCase):
         }])
         self.assertIn("pre-existing statutory or regulatory mechanisms", note)
 
+    def test_19_hardening_batch_parsers_lint_repairs_currency_and_export(self) -> None:
+        import tempfile
+
+        # P0-1: render_export prepends counsel-review header when not ready_for_counsel, leaves ready clean
+        exp_ready = lp.render_export({"disposition": "ready_for_counsel", "memo_markdown": "## Clean\nBody."})
+        self.assertEqual(exp_ready, "## Clean\nBody.\n")
+        exp_warn = lp.render_export({
+            "disposition": "needs_review",
+            "memo_markdown": "## Draft\nBody.",
+            "repairs": [{"accepted": False}],
+            "lint_errors": [{"line": 1, "citation": "x", "reason": "y"}],
+        })
+        self.assertIn("**Disposition:** `needs_review`", exp_warn)
+        self.assertIn("Open Review Repairs", exp_warn)
+        self.assertIn("Citation Lint Flags", exp_warn)
+
+        # P0-3: strip_think handles unclosed trailing <think>; **FINDING 1:** parses; mixed valid+malformed fails closed
+        self.assertEqual(parsers.strip_think("VERDICT: CLEAN\n<think>unclosed reasoning"), "VERDICT: CLEAN")
+        colon_inside = parsers.parse_review_findings(
+            "VERDICT: NEEDS_FIX\n\n**FINDING 1:**\nSEVERITY: unsafe\nLINES: 2\nRULE: 12 CFR § 1005.17(b)\nPROBLEM: p\nFIX: f"
+        )
+        self.assertEqual(colon_inside["verdict"], "needs_fix")
+        self.assertEqual(len(colon_inside["findings"]), 1)
+        mixed_malformed = parsers.parse_review_findings(
+            "VERDICT: NEEDS_FIX\n\n"
+            "FINDING 1\nSEVERITY: minor\nLINES: 1\nRULE: r\nPROBLEM: p\nFIX: f\n\n"
+            "FINDING 2\nSEVERITY: unsafe\nLINES: 2\nRULE: r\nPROBLEM: missing fix line"
+        )
+        self.assertEqual(mixed_malformed["verdict"], "indeterminate")
+
+        # P0-4: apply_guarded_line_patch preserves indentation, rejects blank & duplicate lines
+        indented_draft = "  - Original bullet under 12 CFR § 1005.17(b).\nLine 2."
+        dh = hashlib.sha256(indented_draft.encode("utf-8")).hexdigest()
+        ok_indent = parsers.apply_guarded_line_patch(
+            indented_draft, dh, {1}, "LINE 1: - Fixed bullet under 12 CFR § 1005.17(b).", lambda _t: set()
+        )
+        self.assertTrue(ok_indent["accepted"])
+        self.assertTrue(ok_indent["draft"].splitlines()[0].startswith("  - Fixed bullet"))
+        bad_blank = parsers.apply_guarded_line_patch(
+            indented_draft, dh, {1}, "LINE 1:   ", lambda _t: set()
+        )
+        self.assertFalse(bad_blank["accepted"])
+        bad_dup = parsers.apply_guarded_line_patch(
+            indented_draft, dh, {1}, "LINE 1: A\nLINE 1: B", lambda _t: set()
+        )
+        self.assertFalse(bad_dup["accepted"])
+
+        # P0-5: Strict CFR paragraph_paths catches C38's nonexistent § 1026.55(c)(3) and § 1026.55(d)(2)(i)
+        _, c38_lint = lp._lint_error_keys(
+            "Under 12 CFR § 1026.55(c)(3) and 12 CFR § 1026.55(d)(2)(i), credit card rates apply.",
+            CORPUS_DIR,
+        )
+        c38_cites = {e["citation"] for e in c38_lint}
+        self.assertIn("12 CFR § 1026.55(c)(3)", c38_cites)
+        self.assertIn("12 CFR § 1026.55(d)(2)(i)", c38_cites)
+
+        # P0-5: Part-scoped commentary lint isolates Part 1005 vs Part 1026 section 11
+        dual_corpus = (
+            "### 12cfr:1005.11#supp-i | Supp I\n#### 11(a) Heading\n1. First.\n2. Second.\n3. Third.\n\n"
+            "### 12cfr:1026.11#supp-i | Supp I\n#### 11(a) Heading\n1. Only one.\n"
+        )
+        part_hits = parsers.check_commentary_hyphens(
+            "Under 12 CFR § 1026.11(a), see Comment 11(a)-3.", known_corpus_text=dual_corpus
+        )
+        self.assertEqual(len(part_hits), 1)
+
+        # P0-5: Parsed-citation suppression does NOT suppress § 160 because § 1601 appears in corpus text
+        _, short_sec_errs = lp._lint_error_keys(
+            "See 15 U.S.C. § 160.", CORPUS_DIR, known_corpus_text="Reference to 15 U.S.C. § 1601(a)."
+        )
+        self.assertTrue(any("160" in e["citation"] for e in short_sec_errs))
+
+        # P1-8: _matching_status_warnings respects subsection scoping + corrupt JSON returns error
+        entries = [{"authority_id": "12cfr:1026.52", "subsection": "(b)", "status": "vacated", "summary": "x"}]
+        self.assertEqual(len(lp._matching_status_warnings(["12cfr:1026.52(b)"], entries)), 1)
+        self.assertEqual(len(lp._matching_status_warnings(["12cfr:1026.52#supp-i:b#part1"], entries)), 1)
+        self.assertEqual(len(lp._matching_status_warnings(["12cfr:1026.52(a)"], entries)), 0)
+        self.assertEqual(len(lp._matching_status_warnings(["12cfr:1026.52#supp-i:a"], entries)), 0)
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "authority_status.json").write_text("{broken json", encoding="utf-8")
+            _, err = lp._load_authority_status(Path(td))
+            self.assertIsNotNone(err)
+
+        # P0-2 + P1-10: Unbound unsafe finding paired with bound finding still blocks ready_for_counsel,
+        # repair prompt receives Client Facts, and Stage 6 banner shifts issue_provenance line offsets.
+        repair_prompts: list[str] = []
+
+        def mock_unbound_and_banner(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1026.52"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Penalty Fees",
+                        "question": "Late fee safe harbors",
+                        "sections": {"12cfr:1026.52": ["b"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return "Under 12 CFR § 1026.52(b), pre-existing rules apply.\nLine two discusses fees.", meta
+            if stage == "review_issue_1":
+                return (
+                    "VERDICT: NEEDS_FIX\n\n"
+                    "FINDING 1\nSEVERITY: unsafe\nLINES: 1\nRULE: 12 CFR § 1026.52(b)\nPROBLEM: Clarify vacatur.\nFIX: Note vacatur.\n\n"
+                    "FINDING 2\nSEVERITY: unsafe\nRULE: 12 CFR § 1026.52(b)\nPROBLEM: Unbound issue.\nFIX: Add discussion."
+                ), meta
+            if stage == "repair_issue_1":
+                repair_prompts.append(user)
+                return "LINE 1: Under 12 CFR § 1026.52(b), the 2024 rule was vacated and pre-existing rules apply.", meta
+            return "VERDICT: CLEAN", meta
+
+        res_ub = lp.run_local_pipeline(
+            "Credit card late fee safe harbor under 12 CFR 1026.52(b)",
+            lp.ResilientEndpointPool(chat_fn=mock_unbound_and_banner),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+        )
+        self.assertEqual(res_ub["disposition"], "needs_review")
+        self.assertTrue(repair_prompts and "Client Facts:" in repair_prompts[0])
+        self.assertTrue(repair_prompts and "MANDATORY CURRENCY RULE" in repair_prompts[0])
+        # Provenance start_line must match the actual `## Penalty Fees` line after the currency banner
+        memo_lines = res_ub["memo_markdown"].splitlines()
+        prov0 = res_ub["issue_provenance"][0]
+        self.assertEqual(memo_lines[prov0["start_line"] - 1], "## Penalty Fees")
+        # Both the unbound rejection record and the accepted bound repair must be recorded
+        self.assertTrue(any(not r["accepted"] and "LINES" in r["reason"] for r in res_ub["repairs"]))
+        self.assertTrue(any(r["accepted"] and r["verified"] for r in res_ub["repairs"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

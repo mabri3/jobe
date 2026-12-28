@@ -333,16 +333,44 @@ def _format_scope_label(document_path: str) -> str:
     return cleaned.title() if cleaned else stem
 
 
-def _load_authority_status(corpus_dir: Path) -> list[dict[str, Any]]:
+def _load_authority_status(corpus_dir: Path) -> tuple[list[dict[str, Any]], str | None]:
     status_path = corpus_dir / "authority_status.json"
     if not status_path.exists():
-        return []
+        return [], None
     try:
         data = json.loads(status_path.read_text(encoding="utf-8"))
-        entries = data.get("entries") if isinstance(data, dict) else []
-        return [e for e in entries if isinstance(e, dict) and e.get("authority_id")]
-    except Exception:
-        return []
+        if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+            return [], "authority_status.json malformed (expected object with 'entries' list)"
+        entries = [e for e in data["entries"] if isinstance(e, dict) and e.get("authority_id")]
+        return entries, None
+    except Exception as exc:
+        return [], f"failed to load authority_status.json: {exc}"
+
+
+def _aid_matches_status_entry(aid: str, base: str, subsec: str) -> bool:
+    low = str(aid or "").strip().lower()
+    if not low:
+        return False
+    if low == base:
+        return True
+    sub_clean = re.sub(r"[()]", "", str(subsec or "").strip().lower())
+    if low.startswith(base + "("):
+        if not sub_clean:
+            return True
+        rest = low[len(base):]
+        return rest.startswith(f"({sub_clean})")
+    if low.startswith(base + "#"):
+        if not sub_clean:
+            return True
+        tail = low[len(base) + 1:].split("#", 1)[0]
+        if ":" not in tail:
+            return True
+        scoped = tail.split(":", 1)[1]
+        if scoped.startswith("ref:"):
+            scoped = scoped[4:]
+        letters = [p.strip() for p in scoped.split(",") if p.strip()]
+        return (not letters) or (sub_clean in letters)
+    return False
 
 
 def _matching_status_warnings(
@@ -354,10 +382,10 @@ def _matching_status_warnings(
         base = str(entry.get("authority_id") or "").strip().lower()
         if not base:
             continue
+        subsec = str(entry.get("subsection") or "").strip()
         for aid in authority_ids:
-            low = str(aid or "").strip().lower()
-            if low == base or low.startswith(base + "(") or low.startswith(base + "#"):
-                key = (base, str(entry.get("subsection") or ""))
+            if _aid_matches_status_entry(aid, base, subsec):
+                key = (base, subsec)
                 if key not in seen:
                     seen.add(key)
                     matched.append(entry)
@@ -400,12 +428,16 @@ def _discover_candidate_authorities(
     embed_url: str | None = None,
     query_vector: list[float] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Stage 1a: Candidate Discovery (raw BM25 / Hybrid RRF) mapped to canonical authority_ids."""
+    """Stage 1a: Candidate Discovery (raw BM25 / Hybrid RRF) mapped to canonical authority_ids.
+
+    Over-fetches chunks (up to max(top_k * 5, 60)) so long multi-chunk sections
+    cannot crowd out distinct candidate authorities in the shortlist.
+    """
     res = sc.hybrid_search(
         conn,
         question,
         bucket="primary",
-        top=max(top_k * 3, 24),
+        top=max(top_k * 5, 60),
         embed_url=embed_url,
         query_vector=query_vector,
         no_expand=True,
@@ -601,6 +633,18 @@ def _norm_cite_space(s: str) -> str:
     return re.sub(r"\s+", " ", s.replace("§", " ")).strip().lower()
 
 
+def _known_citation_keys(known_corpus_text: str | None) -> set[tuple[str, str, str]]:
+    if not known_corpus_text:
+        return set()
+    keys: set[tuple[str, str, str]] = set()
+    for c in legal_lint.find_citations(known_corpus_text):
+        sec = c.section.lower()
+        keys.add((c.kind, c.title, sec))
+        if c.title:
+            keys.add((c.kind, "", sec))
+    return keys
+
+
 def _lint_error_keys(
     text: str,
     corpus_dir: Path,
@@ -609,20 +653,20 @@ def _lint_error_keys(
 ) -> tuple[set[tuple[int, str, str]], list[dict[str, Any]]]:
     report = legal_lint.lint_text(text, "<local-pipeline>", corpus_dir, "general")
     hyphen_errs = parsers.check_commentary_hyphens(text, known_corpus_text=known_corpus_text)
-    known_norm = _norm_cite_space(known_corpus_text) if known_corpus_text else ""
+    known_cite_keys = _known_citation_keys(known_corpus_text)
     all_errs: list[dict[str, Any]] = []
     for u in report["unverified_citations"]:
         cite_str = str(u["citation"])
         reason = str(u.get("reason") or "unverified citation")
         # If a controlling primary authority verbatim quotes an external statute/reg
         # outside our 23-collection corpus, do not false-positive on that verbatim quote.
-        # Never suppress subsection/pin-cite errors on any in-corpus authority.
-        if known_norm and (
+        # Match by parsed (kind, title, section) rather than substring so § 160 cannot match § 1601.
+        if known_cite_keys and (
             reason == "citation not found in corpus"
             or reason.endswith("not found in primary corpus")
         ):
-            c_norm = _norm_cite_space(cite_str)
-            if c_norm and c_norm in known_norm:
+            parsed_u = legal_lint.find_citations(cite_str)
+            if parsed_u and all((c.kind, c.title, c.section.lower()) in known_cite_keys for c in parsed_u):
                 continue
         all_errs.append({
             "line": int(u["line"]),
@@ -979,8 +1023,14 @@ def run_local_pipeline(
             _append_issue_dedup(bundles[aid]["primary"]["heading"], question, {aid: []})
             covered_aids.add(aid)
 
-        status_entries = _load_authority_status(corpus_dir)
+        status_entries, authority_status_error = _load_authority_status(corpus_dir)
         authority_status_warnings = _matching_status_warnings(list(bundles.keys()), status_entries)
+        if authority_status_error:
+            review_coverage.append({
+                "stage": "authority_status_load",
+                "status": "failed",
+                "reason": authority_status_error,
+            })
 
         issue_slices: list[dict[str, Any]] = []
         unreviewed_sections: list[str] = []
@@ -1010,7 +1060,9 @@ def run_local_pipeline(
 
             # Proactive reg+commentary split: if an expanded slice combines primary regulation text
             # and heavy official commentary (>60K total with >=18K commentary), separate primary text
-            # from commentary into focused companion slices to avoid drafting compression.
+            # from commentary into focused companion slices to avoid drafting compression—while
+            # prepending compact governing parent rule text in each commentary slice so commentary
+            # drafting and review never lose the controlling rule or currency context.
             if was_expanded and sliced["chars"] > COMBINED_REG_COMM_SPLIT_THRESHOLD:
                 comm_recs = [
                     rec for rec in sliced["evidence_records"]
@@ -1051,9 +1103,32 @@ def run_local_pipeline(
                                 body_c, _ = parsers._slice_commentary_for_subsections(
                                     str(matched_interp["body"]), str(b["primary"]["section"]), target_letters
                                 )
+                                parent_blocks: list[str] = []
+                                parent_ctx_ids: list[str] = []
+                                target_req_letters = iss["sections"].get(_aid) or []
+                                if target_req_letters:
+                                    for ltr in target_req_letters:
+                                        sub_row = conn.execute(
+                                            "SELECT authority_id, heading, body FROM authorities WHERE parent_id = ? AND paragraph_path = ?",
+                                            (_aid, f"({ltr})"),
+                                        ).fetchone()
+                                        if sub_row and str(sub_row[2] or "").strip():
+                                            parent_blocks.append(f"### {sub_row[0]} | {sub_row[1]}\n{sub_row[2]}")
+                                            parent_ctx_ids.append(str(sub_row[0]))
+                                if not parent_blocks:
+                                    p_body = str(b["primary"].get("body") or "").strip()
+                                    if p_body:
+                                        parent_blocks.append(f"### {_aid} | {b['primary']['heading']}\n{p_body}")
+                                        parent_ctx_ids.append(_aid)
+                                parent_ctx_text = "\n\n".join(parent_blocks)
+                                if len(parent_ctx_text) > 24000:
+                                    parent_ctx_text = ""
+                                    parent_ctx_ids = []
+                                target_slice_cap = min(expanded_slice_chars, 55000)
+                                max_comm_part = max(22000, target_slice_cap - len(parent_ctx_text) - 1000)
                                 c_parts = (
-                                    parsers.split_commentary_into_parts(body_c, max_part_chars=50000)
-                                    if len(body_c) > 50000
+                                    parsers.split_commentary_into_parts(body_c, max_part_chars=max_comm_part)
+                                    if len(body_c) > max_comm_part
                                     else [body_c]
                                 )
                                 for p_idx, cp in enumerate(c_parts, start=1):
@@ -1061,6 +1136,12 @@ def run_local_pipeline(
                                     part_id = f"{cid}#part{p_idx}" if len(c_parts) > 1 else cid
                                     part_label = f" (Part {p_idx}/{len(c_parts)})" if len(c_parts) > 1 else ""
                                     part_block = f"### {part_id} | {matched_interp['heading']}{part_label}\n{cp}"
+                                    if parent_ctx_text and len(parent_ctx_text) + len(part_block) + 2 <= target_slice_cap:
+                                        comp_text = parent_ctx_text + "\n\n" + part_block
+                                        comp_aids = list(dict.fromkeys(parent_ctx_ids + [part_id]))
+                                    else:
+                                        comp_text = part_block
+                                        comp_aids = [part_id]
                                     part_rec = {
                                         "authority_id": part_id,
                                         "parent_authority_id": base_interp_id,
@@ -1079,9 +1160,9 @@ def run_local_pipeline(
                                         "sections": iss["sections"],
                                         "cap_expanded": True,
                                         "slice": {
-                                            "text": part_block,
-                                            "chars": len(part_block),
-                                            "authority_ids": [part_id],
+                                            "text": comp_text,
+                                            "chars": len(comp_text),
+                                            "authority_ids": comp_aids,
                                             "evidence_records": [part_rec],
                                             "truncated": False,
                                             "omitted": [],
@@ -1325,6 +1406,8 @@ def run_local_pipeline(
                 f"Numbered Sub-Issue Draft:\n{numbered_draft}\n\n"
                 f"Supplied Authority Excerpt:\n{item['slice_text']}{status_note}"
             )
+            length_retry_used = False
+            format_retry_used = False
             text, meta = pool.chat(
                 f"review_{item['issue_id']}",
                 review_prompt,
@@ -1334,6 +1417,7 @@ def run_local_pipeline(
                 reasoning_effort="medium",
             )
             if meta.get("finish_reason") == "length":
+                length_retry_used = True
                 text, meta = pool.chat(
                     f"review_{item['issue_id']}_retry",
                     review_prompt,
@@ -1344,6 +1428,7 @@ def run_local_pipeline(
                 )
             parsed = parsers.parse_review_findings(text, finish_reason=meta.get("finish_reason"))
             if parsed["verdict"] == "indeterminate" and meta.get("finish_reason") != "length":
+                format_retry_used = True
                 retry_reminder = (
                     "\n\nFORMAT REMINDER: Your previous reply could not be parsed ("
                     f"{parsed.get('reason')}). Output EXACTLY ONE `VERDICT: CLEAN` or "
@@ -1359,24 +1444,46 @@ def run_local_pipeline(
                     reasoning_effort="low",
                 )
                 parsed = parsers.parse_review_findings(text, finish_reason=meta.get("finish_reason"))
-            return {"issue": item, "reviewed_hash": reviewed_hash, "parsed": parsed, "meta": meta}
+            return {
+                "issue": item,
+                "reviewed_hash": reviewed_hash,
+                "parsed": parsed,
+                "meta": meta,
+                "length_retry_used": length_retry_used,
+                "format_retry_used": format_retry_used,
+            }
 
         with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_drafts)))) as ex:
             review_results = list(ex.map(_review_one, issue_drafts))
 
-        for r in review_results:
+        def _process_review_result(r: dict[str, Any]) -> dict[str, Any]:
             iss = r["issue"]
             reviewed_hash = r["reviewed_hash"]
             parsed = r["parsed"]
             verdict = parsed["verdict"]
+            local_cov: list[dict[str, Any]] = []
+            local_repairs: list[dict[str, Any]] = []
+            local_indeterminate = False
+            local_unrepaired_unsafe = False
+            retry_meta = {
+                "length_retry_used": bool(r.get("length_retry_used")),
+                "format_retry_used": bool(r.get("format_retry_used")),
+            }
+
             if verdict == "indeterminate":
-                has_indeterminate = True
-                review_coverage.append({
+                local_indeterminate = True
+                local_cov.append({
                     "stage": f"review_{iss['issue_id']}",
                     "status": "indeterminate",
                     "reason": parsed.get("reason"),
+                    **retry_meta,
                 })
-                continue
+                return {
+                    "cov": local_cov,
+                    "repairs": local_repairs,
+                    "indeterminate": local_indeterminate,
+                    "unrepaired_unsafe": local_unrepaired_unsafe,
+                }
 
             unsafe_findings = (
                 [f for f in parsed["findings"] if f["severity"] == "unsafe"]
@@ -1401,44 +1508,65 @@ def run_local_pipeline(
             ]
             repair_targets = unsafe_findings + lint_findings
             if not repair_targets:
-                review_coverage.append({
+                local_cov.append({
                     "stage": f"review_{iss['issue_id']}",
                     "status": "completed",
                     "verdict": "clean" if verdict == "clean" else "minor_only",
+                    **retry_meta,
                 })
-                continue
+                return {
+                    "cov": local_cov,
+                    "repairs": local_repairs,
+                    "indeterminate": local_indeterminate,
+                    "unrepaired_unsafe": local_unrepaired_unsafe,
+                }
 
-            # Strictly authorize ONLY the line numbers explicitly flagged by the reviewer or linter
-            authorized_lines = {ln for f in repair_targets for ln in (f.get("lines") or [])}
-            if not authorized_lines:
-                has_unrepaired_unsafe = True
-                repairs_log.append({
+            # Separate bound vs. unbound unsafe findings so unbound findings are NEVER silently dropped
+            bound_targets = [f for f in repair_targets if f.get("lines")]
+            unbound_targets = [f for f in repair_targets if not f.get("lines")]
+            if unbound_targets:
+                local_unrepaired_unsafe = True
+                local_repairs.append({
                     "issue_id": iss["issue_id"],
                     "reason": "unsafe finding lacked explicit authorized LINES binding",
+                    "findings": unbound_targets,
                     "accepted": False,
                     "verified": False,
                     "rolled_back": False,
                 })
-                review_coverage.append({
+
+            authorized_lines = {ln for f in bound_targets for ln in (f.get("lines") or [])}
+            if not authorized_lines:
+                local_cov.append({
                     "stage": f"review_{iss['issue_id']}",
                     "status": "indeterminate",
                     "verdict": "missing_authorized_lines",
+                    **retry_meta,
                 })
-                continue
+                return {
+                    "cov": local_cov,
+                    "repairs": local_repairs,
+                    "indeterminate": local_indeterminate,
+                    "unrepaired_unsafe": local_unrepaired_unsafe,
+                }
 
             pre_repair_draft = iss["draft"]
             numbered = _number_lines(pre_repair_draft)
+            iss_status_note = _format_status_note(
+                _matching_status_warnings(iss["authority_ids"], status_entries)
+            )
             findings_txt = "\n\n".join(
                 f"LINES: {', '.join(map(str, f['lines']))}\nRULE: {f['rule']}\nPROBLEM: {f['problem']}\nFIX: {f['fix']}"
-                for f in repair_targets
+                for f in bound_targets
             )
             patch_text, pmeta = pool.chat(
                 f"repair_{iss['issue_id']}",
                 REPAIR_SYSTEM,
+                f"Client Facts:\n{question}\n\n"
                 f"Authorized Lines: {sorted(authorized_lines)}\n\n"
                 f"Findings to Fix:\n{findings_txt}\n\n"
                 f"Numbered Draft:\n{numbered}\n\n"
-                f"Supplied Excerpt:\n{iss['slice_text']}",
+                f"Supplied Excerpt:\n{iss['slice_text']}{iss_status_note}",
                 temperature=0.0,
                 max_tokens=8192,
                 reasoning_effort="low",
@@ -1452,33 +1580,39 @@ def run_local_pipeline(
                 finish_reason=pmeta.get("finish_reason"),
             )
             if not patch_res["accepted"]:
-                has_unrepaired_unsafe = True
-                repairs_log.append({
+                local_unrepaired_unsafe = True
+                local_repairs.append({
                     "issue_id": iss["issue_id"],
                     "reason": patch_res["reason"],
+                    "findings": bound_targets,
                     "accepted": False,
                     "verified": False,
                     "rolled_back": False,
                 })
-                review_coverage.append({
+                local_cov.append({
                     "stage": f"review_{iss['issue_id']}",
                     "status": "indeterminate",
                     "verdict": "repair_rejected",
                     "reason": patch_res["reason"],
+                    **retry_meta,
                 })
-                continue
+                return {
+                    "cov": local_cov,
+                    "repairs": local_repairs,
+                    "indeterminate": local_indeterminate,
+                    "unrepaired_unsafe": local_unrepaired_unsafe,
+                }
 
             # Mandatory grounded post-repair verification against the original authority slice
             repaired_candidate = patch_res["draft"]
-            iss_status_note = _format_status_note(
-                _matching_status_warnings(iss["authority_ids"], status_entries)
-            )
             verify_user_msg = (
                 f"Client Facts:\n{question}\n\n"
                 f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}\n\n"
                 f"Numbered Repaired Sub-Issue Draft:\n{_number_lines(repaired_candidate)}\n\n"
                 f"Supplied Authority Excerpt:\n{iss['slice_text']}{iss_status_note}"
             )
+            verify_length_retry = False
+            verify_format_retry = False
             verify_text, vmeta = pool.chat(
                 f"verify_repair_{iss['issue_id']}",
                 review_prompt,
@@ -1488,6 +1622,7 @@ def run_local_pipeline(
                 reasoning_effort="medium",
             )
             if vmeta.get("finish_reason") == "length":
+                verify_length_retry = True
                 verify_text, vmeta = pool.chat(
                     f"verify_repair_{iss['issue_id']}_retry",
                     review_prompt,
@@ -1500,6 +1635,7 @@ def run_local_pipeline(
                 verify_text, finish_reason=vmeta.get("finish_reason")
             )
             if verify_parsed["verdict"] == "indeterminate" and vmeta.get("finish_reason") != "length":
+                verify_format_retry = True
                 v_retry_reminder = (
                     "\n\nFORMAT REMINDER: Your previous reply could not be parsed ("
                     f"{verify_parsed.get('reason')}). Output EXACTLY ONE `VERDICT: CLEAN` or "
@@ -1523,51 +1659,84 @@ def run_local_pipeline(
             verify_passed = verify_parsed["verdict"] == "clean" or (
                 verify_parsed["verdict"] == "needs_fix" and not verify_remaining_unsafe
             )
+            verify_retry_meta = {
+                **retry_meta,
+                "verify_length_retry_used": verify_length_retry,
+                "verify_format_retry_used": verify_format_retry,
+            }
             if verify_passed:
                 iss["draft"] = repaired_candidate
                 for ed in patch_res["edits"]:
-                    repairs_log.append({
+                    ed_line = int(ed["line"])
+                    matched_problems = [
+                        f["problem"] for f in bound_targets if ed_line in (f.get("lines") or [])
+                    ]
+                    local_repairs.append({
                         **ed,
                         "issue_id": iss["issue_id"],
-                        "reason": repair_targets[0]["problem"],
+                        "reason": "; ".join(matched_problems) if matched_problems else bound_targets[0]["problem"],
                         "accepted": True,
                         "verified": True,
                         "rolled_back": False,
                     })
-                review_coverage.append({
+                local_cov.append({
                     "stage": f"review_{iss['issue_id']}",
                     "status": "completed",
                     "verdict": "repaired_and_verified",
+                    **verify_retry_meta,
                 })
             else:
                 # Roll back cleanly on failed or indeterminate post-repair verification
-                has_unrepaired_unsafe = True
+                local_unrepaired_unsafe = True
                 if verify_parsed["verdict"] == "indeterminate":
-                    has_indeterminate = True
-                repairs_log.append({
+                    local_indeterminate = True
+                local_repairs.append({
                     "issue_id": iss["issue_id"],
                     "edits_attempted": patch_res["edits"],
+                    "findings": bound_targets,
                     "reason": f"post-repair verification returned {verify_parsed['verdict']}",
+                    "remaining_unsafe_findings": verify_remaining_unsafe,
                     "accepted": False,
                     "verified": False,
                     "rolled_back": True,
                 })
-                review_coverage.append({
+                local_cov.append({
                     "stage": f"review_{iss['issue_id']}",
                     "status": "indeterminate",
                     "verdict": "repair_rolled_back",
                     "reason": verify_parsed.get("reason") or verify_parsed["verdict"],
+                    **verify_retry_meta,
                 })
+            return {
+                "cov": local_cov,
+                "repairs": local_repairs,
+                "indeterminate": local_indeterminate,
+                "unrepaired_unsafe": local_unrepaired_unsafe,
+            }
+
+        with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(review_results)))) as ex:
+            processed_reviews = list(ex.map(_process_review_result, review_results))
+        for pr in processed_reviews:
+            review_coverage.extend(pr["cov"])
+            repairs_log.extend(pr["repairs"])
+            if pr["indeterminate"]:
+                has_indeterminate = True
+            if pr["unrepaired_unsafe"]:
+                has_unrepaired_unsafe = True
         timings["stage4_review_repair_s"] = round(time.monotonic() - t0, 3)
 
+        # Normalize mechanical commentary-hyphen typos before Stage 5 assembly so Stage 5 & 6 see final text
+        for item in issue_drafts:
+            item["draft"] = parsers.normalize_commentary_hyphens(item["draft"])
         memo_md, issue_provenance = _assemble_memo(issue_drafts)
 
         # ── Stage 5: Contradiction Spotter -> Isolated Grounded Verifier (Advisory by Default) ──
         t0 = time.monotonic()
+        s5_status_note = _format_status_note(authority_status_warnings)
         non_empty_paras = [l for l in memo_md.splitlines() if l.strip()]
         numbered_memo = "\n".join(f"¶{i}: {l}" for i, l in enumerate(non_empty_paras, start=1))
         spot_prompt = _load_prompt("CONTRADICTION-23.md")
-        spot_user = f"Client Question:\n{question}\n\nDraft Memorandum:\n{numbered_memo}"
+        spot_user = f"Client Question:\n{question}{s5_status_note}\n\nDraft Memorandum:\n{numbered_memo}"
         spot_text, spot_meta = pool.chat(
             "stage5_spotter",
             spot_prompt,
@@ -1668,7 +1837,7 @@ def run_local_pipeline(
                     f"Client Facts:\n{question}\n\n"
                     f"Flagged Memo Excerpt(s):\n{vslice['memo_excerpt']}\n\n"
                     f"Candidate Conflict:\n{cand['problem']}\n\n"
-                    f"Supplied Rule Excerpt:\n{vslice['rule_excerpt']}",
+                    f"Supplied Rule Excerpt:\n{vslice['rule_excerpt']}{s5_status_note}",
                     temperature=0.2,
                     max_tokens=8192,
                     reasoning_effort="medium",
@@ -1706,6 +1875,7 @@ def run_local_pipeline(
                 s5_auth_lines: set[int] = set()
                 s5_finding_blocks: list[str] = []
                 s5_rules: list[str] = []
+                mapped_notes: list[tuple[dict[str, Any], set[int]]] = []
                 for note_entry, rexcerpt in genuine_for_patch:
                     mapped = [
                         non_empty_linenos[p - 1]
@@ -1714,9 +1884,11 @@ def run_local_pipeline(
                     ]
                     if not mapped:
                         continue
-                    s5_auth_lines.update(mapped)
+                    mapped_set = set(mapped)
+                    mapped_notes.append((note_entry, mapped_set))
+                    s5_auth_lines.update(mapped_set)
                     s5_finding_blocks.append(
-                        f"LINES: {', '.join(map(str, sorted(set(mapped))))}\n"
+                        f"LINES: {', '.join(map(str, sorted(mapped_set)))}\n"
                         f"RULE: {note_entry['rule']}\n"
                         f"PROBLEM: {note_entry['problem']}\n"
                         f"FIX: {note_entry['fix']}"
@@ -1729,10 +1901,11 @@ def run_local_pipeline(
                     s5_patch_text, s5_pmeta = pool.chat(
                         "stage5_patch",
                         REPAIR_SYSTEM,
+                        f"Client Facts:\n{question}\n\n"
                         f"Authorized Lines: {sorted(s5_auth_lines)}\n\n"
                         f"Verified Contradictions to Fix:\n" + "\n\n".join(s5_finding_blocks) + "\n\n"
                         f"Numbered Memo:\n{_number_lines(memo_md)}\n\n"
-                        f"Supplied Excerpt:\n" + "\n\n".join(s5_rules)[:effective_verifier_chars],
+                        f"Supplied Excerpt:\n" + "\n\n".join(s5_rules)[:effective_verifier_chars] + s5_status_note,
                         temperature=0.0,
                         max_tokens=8192,
                         reasoning_effort="low",
@@ -1747,15 +1920,21 @@ def run_local_pipeline(
                     )
                     if s5_patch_res["accepted"]:
                         memo_md = s5_patch_res["draft"]
-                        for note_entry, _ in genuine_for_patch:
-                            note_entry["auto_patched"] = True
+                        edited_lines = {int(ed["line"]) for ed in s5_patch_res["edits"]}
+                        for note_entry, mapped_set in mapped_notes:
+                            if mapped_set & edited_lines:
+                                note_entry["auto_patched"] = True
                         for ed in s5_patch_res["edits"]:
+                            ed_line = int(ed["line"])
+                            matched_probs = [
+                                ne["problem"] for ne, mset in mapped_notes if ed_line in mset
+                            ]
                             repairs_log.append({
                                 **ed,
                                 "issue_id": "stage5_contradiction",
-                                "reason": genuine_for_patch[0][0]["problem"],
+                                "reason": "; ".join(matched_probs) if matched_probs else genuine_for_patch[0][0]["problem"],
                                 "accepted": True,
-                                "verified": True,
+                                "verified": False,
                                 "rolled_back": False,
                             })
             review_coverage.append({
@@ -1771,6 +1950,8 @@ def run_local_pipeline(
         t0 = time.monotonic()
         memo_md = parsers.normalize_commentary_hyphens(memo_md)
         all_slice_text = "\n".join(item["slice_text"] for item in issue_drafts)
+        lint_report = legal_lint.lint_text(memo_md, "<local-pipeline>", corpus_dir, "general")
+        unverified_tagged_count = int(lint_report.get("unverified_tagged_count") or 0)
         _, lint_errors = _lint_error_keys(memo_md, corpus_dir, known_corpus_text=all_slice_text)
         banner_blocks: list[str] = []
         if authority_status_warnings:
@@ -1788,7 +1969,14 @@ def run_local_pipeline(
                 + "`."
             )
         if banner_blocks:
-            memo_md = "\n\n".join(banner_blocks) + "\n\n" + memo_md
+            prefix = "\n\n".join(banner_blocks) + "\n\n"
+            banner_line_offset = prefix.count("\n")
+            memo_md = prefix + memo_md
+            for prov in issue_provenance:
+                prov["start_line"] = int(prov["start_line"]) + banner_line_offset
+                prov["end_line"] = int(prov["end_line"]) + banner_line_offset
+            for err in lint_errors:
+                err["line"] = int(err["line"]) + banner_line_offset
         timings["stage6_lint_s"] = round(time.monotonic() - t0, 3)
         timings["total_s"] = round(time.monotonic() - t_all, 3)
 
@@ -1798,8 +1986,14 @@ def run_local_pipeline(
         )
         if has_indeterminate or split_res["plan_fallback"]:
             disposition = "incomplete"
-        elif lint_errors or has_unrepaired_unsafe or unresolved_deps or unreviewed_sections or has_vacated_or_stayed or any(
-            n["verdict"] in ("genuine", "indeterminate") for n in advisory_notes
+        elif (
+            lint_errors
+            or has_unrepaired_unsafe
+            or unresolved_deps
+            or unreviewed_sections
+            or has_vacated_or_stayed
+            or bool(authority_status_error)
+            or any(n["verdict"] in ("genuine", "indeterminate") for n in advisory_notes)
         ):
             disposition = "needs_review"
         else:
@@ -1817,16 +2011,51 @@ def run_local_pipeline(
             "unresolved_dependencies": unresolved_deps,
             "unreviewed_sections": unreviewed_sections,
             "authority_status_warnings": authority_status_warnings,
+            "authority_status_error": authority_status_error,
             "missing_facts": missing_facts,
             "review_coverage": review_coverage,
             "repairs": repairs_log,
             "advisory_notes": advisory_notes,
             "lint_errors": lint_errors,
+            "unverified_tagged_count": unverified_tagged_count,
             "retrieval_diagnostics": retrieval_diagnostics,
             "timings_s": timings,
         }
     finally:
         conn.close()
+
+
+def render_export(result: dict[str, Any]) -> str:
+    """Render a counsel-safe Markdown export that surfaces disposition and open review items
+    when `disposition != 'ready_for_counsel'`, while leaving `result['memo_markdown']` untouched.
+    """
+    memo = str(result.get("memo_markdown") or "").strip()
+    disp = str(result.get("disposition") or "unknown")
+    if disp == "ready_for_counsel":
+        return (memo + "\n") if memo else ""
+
+    notes: list[str] = [f"> **Disposition:** `{disp}` — Counsel review required before relying on this draft."]
+    failed_repairs = [r for r in (result.get("repairs") or []) if not r.get("accepted")]
+    if failed_repairs:
+        notes.append(f"> **Open Review Repairs:** {len(failed_repairs)} repair(s) were rejected or rolled back; inspect JSON `repairs` for reviewer findings.")
+    open_adv = [
+        a for a in (result.get("advisory_notes") or [])
+        if a.get("verdict") in ("genuine", "indeterminate") and not a.get("auto_patched")
+    ]
+    if open_adv:
+        notes.append(f"> **Open Stage 5 Advisories:** {len(open_adv)} unpatched contradiction/indeterminate note(s).")
+    lint_errs = result.get("lint_errors") or []
+    if lint_errs:
+        notes.append(f"> **Citation Lint Flags:** {len(lint_errs)} unverified or malformed citation(s).")
+    unres = result.get("unresolved_dependencies") or []
+    if unres:
+        refs = ", ".join(str(u.get("reference") or "") for u in unres[:5])
+        notes.append(f"> **Unresolved Dependencies:** {len(unres)} ({refs}).")
+    if result.get("authority_status_error"):
+        notes.append(f"> **Currency Metadata Error:** {result['authority_status_error']}")
+
+    header = "\n".join(notes)
+    return (header + "\n\n" + memo + "\n") if memo else (header + "\n")
 
 
 def main() -> int:
@@ -1839,6 +2068,7 @@ def main() -> int:
     parser.add_argument("--pool", default=None, help="Override NEUTRINO_POOL (url|slots|api_key,...)")
     parser.add_argument("--stage5-auto-patch", action="store_true", help="Enable Stage 5 auto-patching (default: advisory only)")
     parser.add_argument("--json-out", type=Path, help="Write full schema_version 2.0 JSON output to file")
+    parser.add_argument("--export-header", action="store_true", help="Include disposition/open-items header on stdout when not ready_for_counsel")
     args = parser.parse_args()
 
     q = (
@@ -1858,7 +2088,8 @@ def main() -> int:
     )
     if args.json_out:
         args.json_out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
-    sys.stdout.write(result["memo_markdown"])
+    out_md = render_export(result) if args.export_header else result["memo_markdown"]
+    sys.stdout.write(out_md)
     return 0
 
 

@@ -22,8 +22,9 @@ import sqlite3
 from typing import Any, Callable
 
 THINK_RE = re.compile(r"<think>[\s\S]*?</think>\s*", re.IGNORECASE)
+UNCLOSED_THINK_RE = re.compile(r"<think>[\s\S]*$", re.IGNORECASE)
 JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
-LINE_PATCH_RE = re.compile(r"^LINE\s+(\d+)\s*:\s*(.*)$", re.IGNORECASE)
+LINE_PATCH_RE = re.compile(r"^\s*LINE\s+(\d+)\s*:\s?(.*)$", re.IGNORECASE)
 PARA_REF_RE = re.compile(r"¶\s*(\d+)")
 VERDICT_LINE_RE = re.compile(r"(?m)^\s*VERDICT\s*:\s*(.+?)\s*$")
 STRICT_LINES_RE = re.compile(r"^\s*\d+(?:\s*-\s*\d+)?(?:\s*,\s*\d+(?:\s*-\s*\d+)?)*\s*$")
@@ -47,7 +48,9 @@ TITLED_SEC_REF_RE = re.compile(
 
 
 def strip_think(text: str) -> str:
-    return THINK_RE.sub("", text or "").strip()
+    cleaned = THINK_RE.sub("", text or "")
+    cleaned = UNCLOSED_THINK_RE.sub("", cleaned)
+    return cleaned.strip()
 
 
 def extract_json_object(text: str) -> dict[str, Any] | None:
@@ -248,7 +251,7 @@ def _parse_finding_blocks(text: str) -> list[dict[str, str]]:
     `- LINES:`), while remaining fail-closed on missing required fields.
     """
     blocks = re.split(
-        r"(?m)^\s*(?:#{1,4}\s*)?(?:\*{1,2})?FINDING(?:\s+\d+)?(?:\*{1,2})?\s*:?\s*$",
+        r"(?m)^\s*(?:#{1,4}\s*)?(?:\*{1,2})?FINDING(?:\s+\d+)?\s*:?\s*(?:\*{1,2})?\s*:?\s*$",
         text,
     )
     findings: list[dict[str, str]] = []
@@ -312,9 +315,17 @@ def parse_review_findings(text: str, finish_reason: str | None = None) -> dict[s
     for f in findings:
         sev = f.get("severity", "").lower()
         if sev not in ("unsafe", "minor"):
-            continue
+            return {
+                "verdict": "indeterminate",
+                "findings": [],
+                "reason": f"malformed FINDING block: invalid or missing SEVERITY ({f.get('severity', '')!r})",
+            }
         if not f.get("problem") or not f.get("fix"):
-            continue
+            return {
+                "verdict": "indeterminate",
+                "findings": [],
+                "reason": "malformed FINDING block: missing required PROBLEM or FIX",
+            }
         raw_lines = f.get("lines", "").strip()
         lines_list: list[int] = []
         if raw_lines:
@@ -469,16 +480,22 @@ COMMENT_HEADING_PATH_RE = re.compile(
 )
 
 
-def _index_commentary_pinpoints(known_corpus_text: str) -> tuple[dict[str, set[str]], set[str]]:
+COMMENT_HEADER_PART_RE = re.compile(r"^###\s+\d+cfr:(\d+)\.", re.IGNORECASE)
+
+
+def _index_commentary_pinpoints(
+    known_corpus_text: str,
+) -> tuple[dict[tuple[str, str], set[str]], dict[str, set[str]]]:
     """Index Supplement I commentary headings and their direct numbered comment items.
 
-    Returns `(heading_to_nums, indexed_short_sections)`, where `heading_to_nums`
-    maps normalized paths like `'11(a)'` or `'11(a)(3)'` to sets of direct
-    numbered comment strings like `{'1', '2'}`.
+    Returns `(part_heading_to_nums, section_to_parts)`, where `part_heading_to_nums`
+    maps `(part, path)` (e.g. `('1005', '11(a)')`) to sets of direct numbered
+    comment strings like `{'1', '2'}`, preventing cross-part collisions (e.g. 1005.11 vs 1026.11).
     """
-    heading_to_nums: dict[str, set[str]] = {}
-    indexed_sections: set[str] = set()
+    part_heading_to_nums: dict[tuple[str, str], set[str]] = {}
+    section_to_parts: dict[str, set[str]] = {}
     cur_path: str | None = None
+    cur_part: str = ""
     in_commentary = False
 
     for raw_line in known_corpus_text.splitlines():
@@ -487,6 +504,8 @@ def _index_commentary_pinpoints(known_corpus_text: str) -> tuple[dict[str, set[s
             continue
         if stripped.startswith("### "):
             in_commentary = ("#supp-i" in stripped.lower() or "#appendix-e" in stripped.lower())
+            pm = COMMENT_HEADER_PART_RE.match(stripped)
+            cur_part = pm.group(1) if pm else ""
             cur_path = None
             continue
         if not in_commentary:
@@ -504,9 +523,9 @@ def _index_commentary_pinpoints(known_corpus_text: str) -> tuple[dict[str, set[s
             hm = COMMENT_HEADING_PATH_RE.match(htext)
             if hm:
                 cur_path = hm.group(1).lower()
-                heading_to_nums.setdefault(cur_path, set())
+                part_heading_to_nums.setdefault((cur_part, cur_path), set())
                 sec_prefix = cur_path.split("(", 1)[0]
-                indexed_sections.add(sec_prefix)
+                section_to_parts.setdefault(sec_prefix, set()).add(cur_part)
             else:
                 cur_path = None
             continue
@@ -514,8 +533,8 @@ def _index_commentary_pinpoints(known_corpus_text: str) -> tuple[dict[str, set[s
         if cur_path is not None:
             nm = re.match(r"^(\d+)\.\s+", stripped)
             if nm:
-                heading_to_nums[cur_path].add(nm.group(1))
-    return heading_to_nums, indexed_sections
+                part_heading_to_nums[(cur_part, cur_path)].add(nm.group(1))
+    return part_heading_to_nums, section_to_parts
 
 
 def check_commentary_hyphens(
@@ -531,15 +550,14 @@ def check_commentary_hyphens(
        `comment 13(d)(1)-5` or `comment 11(b)(1)-1`.
     2. When `known_corpus_text` includes official commentary for a cited section,
        verifies that each hyphenated commentary pinpoint (`comment 11(a)-3`)
-       actually exists under that exact commentary heading (catching hierarchy
-       errors such as `comment 11(a)-3` instead of `comment 11(a)(3)-1` or
-       `comment 11(b)-1` instead of `comment 11(b)(1)-1`).
+       actually exists under that exact commentary heading (keyed by CFR part
+       so sections sharing a short number across parts never collide).
     """
     hits: list[dict[str, Any]] = []
-    heading_to_nums: dict[str, set[str]] = {}
-    indexed_sections: set[str] = set()
+    part_heading_to_nums: dict[tuple[str, str], set[str]] = {}
+    section_to_parts: dict[str, set[str]] = {}
     if known_corpus_text:
-        heading_to_nums, indexed_sections = _index_commentary_pinpoints(known_corpus_text)
+        part_heading_to_nums, section_to_parts = _index_commentary_pinpoints(known_corpus_text)
 
     for idx, line in enumerate(text.splitlines(), start=1):
         for m in BAD_COMMENT_HYPHEN_RE.finditer(line):
@@ -556,20 +574,32 @@ def check_commentary_hyphens(
                 "citation": m.group(0),
                 "reason": f"malformed commentary pinpoint (use {prefix}({num}){tail})",
             })
-        if indexed_sections:
+        if section_to_parts:
+            line_parts = set(re.findall(r"\b(\d{3,4})\.\d+", line))
             for m in COMMENT_PINPOINT_RE.finditer(line):
                 path_raw, num = m.group(1), m.group(2)
                 path = path_raw.lower()
                 sec_prefix = path.split("(", 1)[0]
-                if sec_prefix not in indexed_sections:
+                cand_parts = section_to_parts.get(sec_prefix)
+                if not cand_parts:
                     continue
-                valid_nums = heading_to_nums.get(path)
-                if valid_nums is not None and num in valid_nums:
+                # Narrow to explicit part(s) on this line if any match; otherwise check all indexed parts
+                explicit = re.search(r"\b(\d{3,4})\." + re.escape(sec_prefix) + r"\(", m.group(0))
+                if explicit and explicit.group(1) in cand_parts:
+                    target_parts = {explicit.group(1)}
+                elif line_parts & cand_parts:
+                    target_parts = line_parts & cand_parts
+                else:
+                    target_parts = cand_parts
+                if any(num in part_heading_to_nums.get((p, path), set()) for p in target_parts):
                     continue
-                if path in heading_to_nums:
+                matched_parts_with_heading = [p for p in sorted(target_parts) if (p, path) in part_heading_to_nums]
+                if matched_parts_with_heading:
+                    p0 = matched_parts_with_heading[0]
+                    valid_nums = part_heading_to_nums[(p0, path)]
                     child_path = f"{path}({num})"
-                    if child_path in heading_to_nums and heading_to_nums[child_path]:
-                        first_child_num = sorted(heading_to_nums[child_path], key=int)[0]
+                    if (p0, child_path) in part_heading_to_nums and part_heading_to_nums[(p0, child_path)]:
+                        first_child_num = sorted(part_heading_to_nums[(p0, child_path)], key=int)[0]
                         suggestion = f"check {child_path}-{first_child_num}"
                     else:
                         suggestion = (
@@ -648,12 +678,28 @@ def apply_guarded_line_patch(
 
     lines = draft.splitlines()
     edits: list[tuple[int, str]] = []
+    seen_edit_lines: set[int] = set()
     for raw_line in strip_think(patch_text).splitlines():
-        m = LINE_PATCH_RE.match(raw_line.strip())
+        m = LINE_PATCH_RE.match(raw_line)
         if not m:
             continue
         lineno = int(m.group(1))
         replacement = m.group(2)
+        if not replacement.strip():
+            return {
+                "draft": draft,
+                "accepted": False,
+                "reason": f"blank replacement for line {lineno} rejected (fail-closed)",
+                "edits": [],
+            }
+        if lineno in seen_edit_lines:
+            return {
+                "draft": draft,
+                "accepted": False,
+                "reason": f"duplicate edit for line {lineno} rejected (fail-closed)",
+                "edits": [],
+            }
+        seen_edit_lines.add(lineno)
         edits.append((lineno, replacement))
 
     if not edits:
@@ -685,6 +731,9 @@ def apply_guarded_line_patch(
     applied: list[dict[str, Any]] = []
     for lineno, replacement in edits:
         orig = candidate_lines[lineno - 1]
+        orig_indent = orig[: len(orig) - len(orig.lstrip(" \t"))]
+        if orig_indent and not replacement.startswith((" ", "\t")):
+            replacement = orig_indent + replacement
         candidate_lines[lineno - 1] = replacement
         applied.append({"line": lineno, "original": orig, "replacement": replacement})
 

@@ -188,7 +188,7 @@ class RegTestAppState:
                 (self.runs_dir / f"{job_id}.json").write_text(
                     json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8"
                 )
-                memo = (res.get("memo_markdown") or "").strip()
+                memo = lp.render_export(record).strip()
                 if memo:
                     (self.runs_dir / f"{job_id}.md").write_text(memo + "\n", encoding="utf-8")
                 with self._lock:
