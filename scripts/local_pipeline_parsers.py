@@ -923,12 +923,35 @@ DEF_ITEM_START_RE = re.compile(
 )
 
 
-def _narrow_definitions_body(def_body: str, reference_text_low: str) -> tuple[str, bool]:
+def _norm_defined_term(raw_term: str) -> str:
+    return re.sub(r"\s+means\b.*", "", raw_term, flags=re.IGNORECASE).strip(" .,:;").lower()
+
+
+def _extract_defined_terms(def_body: str) -> set[str]:
+    terms: set[str] = set()
+    if not def_body or not def_body.strip():
+        return terms
+    for m in DEF_ITEM_START_RE.finditer(def_body):
+        raw_term = next((g for g in m.groups() if g), "")
+        if raw_term:
+            norm = _norm_defined_term(raw_term)
+            if len(norm) >= 3:
+                terms.add(norm)
+    return terms
+
+
+def _narrow_definitions_body(
+    def_body: str,
+    reference_text_low: str,
+    *,
+    exclude_terms: set[str] | None = None,
+) -> tuple[str, bool]:
     """Narrow a multi-item definitions section/subsection to only the defined terms
-    that actually appear in `reference_text_low`.
+    that actually appear in `reference_text_low` (and are not superseded by
+    `exclude_terms` from a specialized subpart definitions section).
 
     Returns `(narrowed_body, was_narrowed)`. For single-item definitions, returns
-    `("", True)` if the defined term does not appear in `reference_text_low`.
+    `("", True)` if the defined term does not appear or is superseded.
     """
     if not def_body or not def_body.strip():
         return def_body, False
@@ -936,8 +959,20 @@ def _narrow_definitions_body(def_body: str, reference_text_low: str) -> tuple[st
     if not matches:
         return def_body, False
 
+    def _term_excluded(raw_term: str) -> bool:
+        if not exclude_terms:
+            return False
+        term = _norm_defined_term(raw_term)
+        if term in exclude_terms:
+            return True
+        if term.endswith("s") and len(term) >= 4 and term[:-1] in exclude_terms:
+            return True
+        if (term + "s") in exclude_terms:
+            return True
+        return False
+
     def _term_appears(raw_term: str) -> bool:
-        term = re.sub(r"\s+means\b.*", "", raw_term, flags=re.IGNORECASE).strip(" .,:;").lower()
+        term = _norm_defined_term(raw_term)
         if len(term) < 3:
             return True
         if term in reference_text_low:
@@ -948,7 +983,7 @@ def _narrow_definitions_body(def_body: str, reference_text_low: str) -> tuple[st
 
     if len(matches) == 1:
         raw_term = next((g for g in matches[0].groups() if g), "")
-        if raw_term and not _term_appears(raw_term):
+        if raw_term and (_term_excluded(raw_term) or not _term_appears(raw_term)):
             return "", True
         return def_body, False
 
@@ -957,7 +992,7 @@ def _narrow_definitions_body(def_body: str, reference_text_low: str) -> tuple[st
         start = m.start()
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(def_body)
         raw_term = next((g for g in m.groups() if g), "")
-        if not raw_term or _term_appears(raw_term):
+        if not raw_term or (not _term_excluded(raw_term) and _term_appears(raw_term)):
             kept.append(def_body[start:end].strip())
 
     if not kept:
@@ -1116,9 +1151,21 @@ def slice_issue_packet(
             )
 
         # Auto-attach applicable local definitions (REQUIRED — empty body blocks).
-        # Narrow single- or multi-item definitions sections to terms appearing in the sliced text.
+        # Prioritize specialized same-subpart definitions first and demote/exclude
+        # colliding general part-wide definitions of the exact same term while
+        # preserving non-colliding general definitions (avoiding blanket suppression).
         sliced_primary_low = "\n".join(parts).lower()
-        for def_row in bundle.get("local_definitions") or []:
+        primary_doc = str(primary.get("document_path") or "")
+        raw_local_defs = list(bundle.get("local_definitions") or [])
+        same_doc_defs = [d for d in raw_local_defs if str(d.get("document_path") or "") == primary_doc]
+        part_general_defs = [d for d in raw_local_defs if str(d.get("document_path") or "") != primary_doc]
+
+        general_terms_all: set[str] = set()
+        for gd in part_general_defs:
+            general_terms_all.update(_extract_defined_terms(str(gd.get("body") or "")))
+
+        specialized_terms: set[str] = set()
+        for def_row in same_doc_defs:
             raw_def_body = str(def_row["body"])
             if not raw_def_body.strip():
                 _try_append(
@@ -1132,6 +1179,44 @@ def slice_issue_packet(
                 )
                 continue
             def_body, was_narrowed = _narrow_definitions_body(raw_def_body, sliced_primary_low)
+            if was_narrowed and not def_body.strip():
+                continue
+            def_terms = _extract_defined_terms(def_body)
+            specialized_terms.update(def_terms)
+            if part_general_defs and (def_terms & general_terms_all):
+                def_body = (
+                    "[Specialized subpart definition — governs over general part-wide definitions for this term.]\n"
+                    + def_body
+                )
+            def_id = str(def_row["authority_id"])
+            scoped_def_id = f"{def_id}:narrowed" if was_narrowed else def_id
+            _try_append(
+                scoped_def_id,
+                "regulation",
+                str(def_row["heading"]),
+                str(def_row["document_path"]),
+                int(def_row["start_line"]),
+                int(def_row["end_line"]),
+                def_body,
+                parent_authority_id=def_id if was_narrowed else None,
+            )
+
+        for def_row in part_general_defs:
+            raw_def_body = str(def_row["body"])
+            if not raw_def_body.strip():
+                _try_append(
+                    str(def_row["authority_id"]),
+                    "regulation",
+                    str(def_row["heading"]),
+                    str(def_row["document_path"]),
+                    int(def_row["start_line"]),
+                    int(def_row["end_line"]),
+                    raw_def_body,
+                )
+                continue
+            def_body, was_narrowed = _narrow_definitions_body(
+                raw_def_body, sliced_primary_low, exclude_terms=specialized_terms or None
+            )
             if was_narrowed and not def_body.strip():
                 continue
             def_id = str(def_row["authority_id"])
