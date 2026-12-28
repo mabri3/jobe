@@ -1711,8 +1711,8 @@ def run_local_pipeline(
                 VERIFY_REPAIR_SYSTEM,
                 verify_user_msg,
                 temperature=0.0,
-                max_tokens=2048,
-                reasoning_effort="low",
+                max_tokens=4096,
+                reasoning_effort="medium",
             )
             if vmeta.get("finish_reason") == "length":
                 verify_length_retry = True
@@ -2053,8 +2053,8 @@ def run_local_pipeline(
                             f"Edited Lines (Before -> After):\n{s5_edited_txt}\n\n"
                             f"Supplied Authority Excerpt:\n{s5_rules_excerpt}{s5_status_note}",
                             temperature=0.0,
-                            max_tokens=2048,
-                            reasoning_effort="low",
+                            max_tokens=4096,
+                            reasoning_effort="medium",
                         )
                         s5_vparsed = parsers.parse_review_findings(
                             s5_vtext, finish_reason=s5_vmeta.get("finish_reason")

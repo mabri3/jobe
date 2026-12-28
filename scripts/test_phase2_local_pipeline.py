@@ -1173,8 +1173,8 @@ class TestPhase2LocalPipeline(unittest.TestCase):
         verify_call = next((c for c in captured_calls if c["stage"] == "verify_repair_issue_1"), None)
         self.assertIsNotNone(verify_call, "Expected pointed verify_repair call")
         self.assertEqual(verify_call["system"], lp.VERIFY_REPAIR_SYSTEM)
-        self.assertEqual(verify_call["max_tokens"], 2048)
-        self.assertEqual(verify_call["reasoning_effort"], "low")
+        self.assertEqual(verify_call["max_tokens"], 4096)
+        self.assertEqual(verify_call["reasoning_effort"], "medium")
         self.assertIn("Edited Lines (Before -> After):", verify_call["user"])
         self.assertIn("Targeted Findings:", verify_call["user"])
 
