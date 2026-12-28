@@ -833,12 +833,45 @@ def _hop_relevance_score(question_tokens: set[str], heading: str) -> int:
     return score
 
 
+REG_ABBREV_EXPANSIONS: dict[str, str] = {
+    "apr": "annual percentage rate rates",
+    "aprs": "annual percentage rate rates",
+    "apy": "annual percentage yield yields",
+    "eft": "electronic fund transfer transfers",
+    "efts": "electronic fund transfer transfers",
+    "atm": "automated teller machine",
+    "sar": "suspicious activity report reports",
+    "sars": "suspicious activity report reports",
+    "ctr": "currency transaction report reports",
+    "cip": "customer identification program",
+    "aml": "anti money laundering",
+    "msb": "money services business",
+    "ach": "automated clearing house preauthorized",
+    "cd": "certificate deposit",
+    "fdic": "deposit insurance",
+    "tila": "truth lending",
+    "ecoa": "equal credit opportunity",
+    "fcra": "fair credit reporting",
+    "fdcpa": "debt collection",
+}
+
+
+def _expand_question_tokens(question: str) -> set[str]:
+    raw_tokens = re.findall(r"[a-z]{2,}", (question or "").lower())
+    expanded: set[str] = set()
+    for tok in raw_tokens:
+        if tok in REG_ABBREV_EXPANSIONS:
+            for exp_tok in REG_ABBREV_EXPANSIONS[tok].split():
+                if exp_tok not in HOP_STOPWORDS:
+                    expanded.add(exp_tok)
+        if len(tok) >= 3 and tok not in HOP_STOPWORDS:
+            expanded.add(tok)
+    return expanded
+
+
 def hop_heading_relevance(question: str, heading: str) -> int:
     """Return lexical relevance score between a client question and an authority heading."""
-    q_tokens = {
-        tok for tok in re.findall(r"[a-z]{3,}", (question or "").lower())
-        if tok not in HOP_STOPWORDS
-    }
+    q_tokens = _expand_question_tokens(question)
     return _hop_relevance_score(q_tokens, heading)
 
 
@@ -868,10 +901,7 @@ def expand_one_hop_multi(
     unresolved: list[dict[str, str]] = []
     seen_unresolved: set[tuple[str, str]] = set()
 
-    question_tokens = {
-        tok for tok in re.findall(r"[a-z]{3,}", (question or "").lower())
-        if tok not in HOP_STOPWORDS
-    }
+    question_tokens = _expand_question_tokens(question)
 
     counted_ids: set[str] = set()
     used_chars = 0

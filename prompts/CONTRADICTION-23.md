@@ -4,7 +4,7 @@ Your ONLY job is to find places where two operative instructions in the memorand
 - Cross-section operational conflicts on the same live facts: one section says Rule A governs or staff MUST honor/comply with the client's request, while another section says Rule B governs, the window expired, or staff need NOT honor / may decline the exact same request.
 - One paragraph says staff MAY use an alternative or is NOT required to include an item, while another paragraph says staff MUST include that exact item unconditionally.
 - One paragraph rejects or forbids a notice/action under the facts, while another paragraph offers or instructs staff to use that exact notice/action without preserving the prerequisite.
-- Two sentences in the same paragraph or different paragraphs give conflicting governing rules, deadlines, dollar thresholds, or receipt/disclosure instructions for the same client transaction.
+- Two sentences in the same paragraph or different paragraphs give conflicting governing rules, deadlines, dollar thresholds, or receipt/disclosure instructions for the same client transaction (including a summary or bottom-line sentence that drops a mandatory prerequisite stated in the detailed section, or one sentence saying a rule does NOT govern while another says it DOES govern).
 
 What is NOT a contradiction (DO NOT FLAG):
 - A general rule paired with a clearly labeled exception, fallback, or conditional alternative ("if X, then A; otherwise B").

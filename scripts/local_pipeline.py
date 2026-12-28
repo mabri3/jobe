@@ -72,6 +72,14 @@ Rules:
 - Preserve all valid CFR, U.S.C., and official commentary pinpoints verbatim (keeping commentary hyphens intact).
 - Return no preamble, no explanation, and no markdown fences."""
 
+VERIFY_REPAIR_SYSTEM = """You are a pointed compliance repair verifier.
+Check ONLY whether the edited line(s) below accurately resolve the targeted finding(s) and are strictly supported by the supplied authority excerpt, client facts, and any legal currency warning.
+Rules:
+- Scope your review STRICTLY to the edited line(s) shown under `Edited Lines (Before -> After)`. Do NOT re-review or flag untouched lines or other parts of the memo.
+- Output EXACTLY ONE verdict line: either `VERDICT: CLEAN` or `VERDICT: NEEDS_FIX`.
+- Return `VERDICT: CLEAN` if every edited line fixes its targeted finding without introducing a substantive error, unsupported citation, or vacated/stayed-rule violation.
+- Return `VERDICT: NEEDS_FIX` ONLY if an edited line still fails its targeted finding or introduces an unsafe error. When returning `VERDICT: NEEDS_FIX`, include one or more `FINDING` blocks with `SEVERITY: unsafe`, `LINES:`, `RULE:`, `PROBLEM:`, and `FIX:` limited strictly to the edited line(s)."""
+
 
 def default_local_base_url() -> str:
     return "http://" + DEFAULT_LOCAL_HOST + ":" + str(DEFAULT_LOCAL_PORT) + "/v1"
@@ -997,7 +1005,12 @@ def run_local_pipeline(
             for sid in selected_ids
             if sid in bundles
         ]
-        hop_candidates: list[tuple[int, str]] = []
+        selected_primary_bodies = "\n".join(
+            str(bundles[sid]["primary"].get("body") or "")
+            for sid in selected_ids
+            if sid in bundles
+        )
+        hop_candidates: list[tuple[int, int, str]] = []
         for aid in hop_res["hop_added"]:
             if aid in covered_aids or aid not in bundles or aid not in gate["valid_authority_ids"]:
                 continue
@@ -1007,7 +1020,11 @@ def run_local_pipeline(
                 continue
             heading = str(p.get("heading") or "")
             rel = ai.hop_heading_relevance(question, heading)
-            if rel < 2:
+            sec_num = str(p.get("section") or "")
+            direct_xref = bool(sec_num) and bool(
+                re.search(rf"§\s*{re.escape(sec_num)}\b", selected_primary_bodies)
+            )
+            if rel < 2 and not (rel >= 1 and direct_xref):
                 continue
             h_toks = {w for w in re.findall(r"[a-z]{3,}", heading.lower()) if w not in _heading_stop}
             is_redundant = bool(h_toks) and any(
@@ -1017,11 +1034,12 @@ def run_local_pipeline(
             )
             if is_redundant:
                 continue
-            hop_candidates.append((rel, aid))
-        hop_candidates.sort(key=lambda x: (-x[0], x[1]))
-        for _rel, aid in hop_candidates[:3]:
+            hop_candidates.append((rel, 1 if direct_xref else 0, aid))
+        hop_candidates.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        for _rel, _dx, aid in hop_candidates[:3]:
             _append_issue_dedup(bundles[aid]["primary"]["heading"], question, {aid: []})
             covered_aids.add(aid)
+        deferred_hop_aids = [aid for _rel, _dx, aid in hop_candidates[3:]]
 
         status_entries, authority_status_error = _load_authority_status(corpus_dir)
         authority_status_warnings = _matching_status_warnings(list(bundles.keys()), status_entries)
@@ -1033,7 +1051,7 @@ def run_local_pipeline(
             })
 
         issue_slices: list[dict[str, Any]] = []
-        unreviewed_sections: list[str] = []
+        unreviewed_sections: list[str] = list(deferred_hop_aids)
         expanded_slice_events: list[dict[str, Any]] = []
         evidence_by_key: dict[tuple[str, str], dict[str, Any]] = {}
         for iss in expanded_issues:
@@ -1355,14 +1373,32 @@ def run_local_pipeline(
                 f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
                 f"Supplied Authority Excerpt:\n{item['slice']['text']}{status_note}{omitted_note}"
             )
+            draft_retry_used = False
             text, meta = pool.chat(
                 f"draft_{item['issue_id']}",
                 draft_prompt,
                 user_msg,
                 temperature=0.2,
-                max_tokens=16384,
-                reasoning_effort="high",
+                max_tokens=10240,
+                reasoning_effort="medium",
             )
+            is_broken, draft_issue_reason = parsers.detect_draft_truncation_or_loop(text, meta.get("finish_reason"))
+            if is_broken:
+                draft_retry_used = True
+                retry_note = (
+                    f"\n\nRETRY NOTICE: Your previous draft was incomplete or repetitive ({draft_issue_reason}). "
+                    "Write a complete, concise, non-repetitive analysis of this sub-issue with full sentences "
+                    "and complete citations, ending cleanly before the token limit."
+                )
+                text, meta = pool.chat(
+                    f"draft_{item['issue_id']}_retry",
+                    draft_prompt,
+                    user_msg + retry_note,
+                    temperature=0.1,
+                    max_tokens=10240,
+                    reasoning_effort="low",
+                )
+                is_broken, draft_issue_reason = parsers.detect_draft_truncation_or_loop(text, meta.get("finish_reason"))
             return {
                 "issue_id": item["issue_id"],
                 "title": item["title"],
@@ -1374,6 +1410,8 @@ def run_local_pipeline(
                 "authority_ids": item["slice"]["authority_ids"],
                 "draft": text.strip(),
                 "finish_reason": meta.get("finish_reason"),
+                "draft_retry_used": draft_retry_used,
+                "draft_issue_reason": draft_issue_reason,
             }
 
         with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_slices)))) as ex:
@@ -1383,12 +1421,20 @@ def run_local_pipeline(
         has_indeterminate = False
         has_unrepaired_unsafe = False
         for item in issue_drafts:
-            if item["finish_reason"] == "length" or not item["draft"]:
+            if item.get("draft_issue_reason"):
                 has_indeterminate = True
                 review_coverage.append({
                     "stage": f"draft_{item['issue_id']}",
                     "status": "truncated" if item["finish_reason"] == "length" else "failed",
                     "finish_reason": item["finish_reason"],
+                    "reason": item["draft_issue_reason"],
+                    "draft_retry_used": bool(item.get("draft_retry_used")),
+                })
+            elif item.get("draft_retry_used"):
+                review_coverage.append({
+                    "stage": f"draft_{item['issue_id']}",
+                    "status": "completed",
+                    "draft_retry_used": True,
                 })
 
         # ── Stage 4: Parallel Fail-Closed Sub-Issue Review & Authorized, Grounded-Verified Repair ──
@@ -1413,7 +1459,7 @@ def run_local_pipeline(
                 review_prompt,
                 user_msg,
                 temperature=0.2,
-                max_tokens=16384,
+                max_tokens=8192,
                 reasoning_effort="medium",
             )
             if meta.get("finish_reason") == "length":
@@ -1423,7 +1469,7 @@ def run_local_pipeline(
                     review_prompt,
                     user_msg,
                     temperature=0.2,
-                    max_tokens=16384,
+                    max_tokens=8192,
                     reasoning_effort="low",
                 )
             parsed = parsers.parse_review_findings(text, finish_reason=meta.get("finish_reason"))
@@ -1440,7 +1486,7 @@ def run_local_pipeline(
                     review_prompt,
                     user_msg + retry_reminder,
                     temperature=0.0,
-                    max_tokens=16384,
+                    max_tokens=8192,
                     reasoning_effort="low",
                 )
                 parsed = parsers.parse_review_findings(text, finish_reason=meta.get("finish_reason"))
@@ -1603,32 +1649,37 @@ def run_local_pipeline(
                     "unrepaired_unsafe": local_unrepaired_unsafe,
                 }
 
-            # Mandatory grounded post-repair verification against the original authority slice
+            # Mandatory pointed post-repair verification of ONLY the edited line(s) against the authority slice
             repaired_candidate = patch_res["draft"]
+            edited_lines_txt = "\n\n".join(
+                f"LINE {ed['line']}:\n  BEFORE: {ed['original']}\n  AFTER:  {ed['replacement']}"
+                for ed in patch_res["edits"]
+            )
             verify_user_msg = (
                 f"Client Facts:\n{question}\n\n"
                 f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}\n\n"
-                f"Numbered Repaired Sub-Issue Draft:\n{_number_lines(repaired_candidate)}\n\n"
+                f"Targeted Findings:\n{findings_txt}\n\n"
+                f"Edited Lines (Before -> After):\n{edited_lines_txt}\n\n"
                 f"Supplied Authority Excerpt:\n{iss['slice_text']}{iss_status_note}"
             )
             verify_length_retry = False
             verify_format_retry = False
             verify_text, vmeta = pool.chat(
                 f"verify_repair_{iss['issue_id']}",
-                review_prompt,
+                VERIFY_REPAIR_SYSTEM,
                 verify_user_msg,
-                temperature=0.2,
-                max_tokens=16384,
-                reasoning_effort="medium",
+                temperature=0.0,
+                max_tokens=2048,
+                reasoning_effort="low",
             )
             if vmeta.get("finish_reason") == "length":
                 verify_length_retry = True
                 verify_text, vmeta = pool.chat(
                     f"verify_repair_{iss['issue_id']}_retry",
-                    review_prompt,
+                    VERIFY_REPAIR_SYSTEM,
                     verify_user_msg,
-                    temperature=0.2,
-                    max_tokens=16384,
+                    temperature=0.0,
+                    max_tokens=2048,
                     reasoning_effort="low",
                 )
             verify_parsed = parsers.parse_review_findings(
@@ -1644,10 +1695,10 @@ def run_local_pipeline(
                 )
                 verify_text, vmeta = pool.chat(
                     f"verify_repair_{iss['issue_id']}_format_retry",
-                    review_prompt,
+                    VERIFY_REPAIR_SYSTEM,
                     verify_user_msg + v_retry_reminder,
                     temperature=0.0,
-                    max_tokens=16384,
+                    max_tokens=2048,
                     reasoning_effort="low",
                 )
                 verify_parsed = parsers.parse_review_findings(
@@ -1742,7 +1793,7 @@ def run_local_pipeline(
             spot_prompt,
             spot_user,
             temperature=0.2,
-            max_tokens=8192,
+            max_tokens=4096,
             reasoning_effort="medium",
         )
         spot_res = parsers.parse_contradiction_candidates(
@@ -1839,7 +1890,7 @@ def run_local_pipeline(
                     f"Candidate Conflict:\n{cand['problem']}\n\n"
                     f"Supplied Rule Excerpt:\n{vslice['rule_excerpt']}{s5_status_note}",
                     temperature=0.2,
-                    max_tokens=8192,
+                    max_tokens=4096,
                     reasoning_effort="medium",
                 )
                 v_parsed = parsers.parse_verification(v_text, finish_reason=v_meta.get("finish_reason"))
@@ -1898,6 +1949,7 @@ def run_local_pipeline(
                 if s5_auth_lines:
                     s5_hash = hashlib.sha256(memo_md.encode("utf-8")).hexdigest()
                     all_slice_for_s5 = "\n".join(item["slice_text"] for item in issue_drafts)
+                    s5_rules_excerpt = "\n\n".join(s5_rules)[:effective_verifier_chars]
                     s5_patch_text, s5_pmeta = pool.chat(
                         "stage5_patch",
                         REPAIR_SYSTEM,
@@ -1905,9 +1957,9 @@ def run_local_pipeline(
                         f"Authorized Lines: {sorted(s5_auth_lines)}\n\n"
                         f"Verified Contradictions to Fix:\n" + "\n\n".join(s5_finding_blocks) + "\n\n"
                         f"Numbered Memo:\n{_number_lines(memo_md)}\n\n"
-                        f"Supplied Excerpt:\n" + "\n\n".join(s5_rules)[:effective_verifier_chars] + s5_status_note,
+                        f"Supplied Excerpt:\n{s5_rules_excerpt}{s5_status_note}",
                         temperature=0.0,
-                        max_tokens=8192,
+                        max_tokens=4096,
                         reasoning_effort="low",
                     )
                     s5_patch_res = parsers.apply_guarded_line_patch(
@@ -1919,23 +1971,57 @@ def run_local_pipeline(
                         finish_reason=s5_pmeta.get("finish_reason"),
                     )
                     if s5_patch_res["accepted"]:
-                        memo_md = s5_patch_res["draft"]
-                        edited_lines = {int(ed["line"]) for ed in s5_patch_res["edits"]}
-                        for note_entry, mapped_set in mapped_notes:
-                            if mapped_set & edited_lines:
-                                note_entry["auto_patched"] = True
-                        for ed in s5_patch_res["edits"]:
-                            ed_line = int(ed["line"])
-                            matched_probs = [
-                                ne["problem"] for ne, mset in mapped_notes if ed_line in mset
-                            ]
+                        s5_edited_txt = "\n\n".join(
+                            f"LINE {ed['line']}:\n  BEFORE: {ed['original']}\n  AFTER:  {ed['replacement']}"
+                            for ed in s5_patch_res["edits"]
+                        )
+                        s5_vtext, s5_vmeta = pool.chat(
+                            "stage5_verify_patch",
+                            VERIFY_REPAIR_SYSTEM,
+                            f"Client Facts:\n{question}\n\n"
+                            f"Targeted Findings:\n" + "\n\n".join(s5_finding_blocks) + "\n\n"
+                            f"Edited Lines (Before -> After):\n{s5_edited_txt}\n\n"
+                            f"Supplied Authority Excerpt:\n{s5_rules_excerpt}{s5_status_note}",
+                            temperature=0.0,
+                            max_tokens=2048,
+                            reasoning_effort="low",
+                        )
+                        s5_vparsed = parsers.parse_review_findings(
+                            s5_vtext, finish_reason=s5_vmeta.get("finish_reason")
+                        )
+                        s5_rem_unsafe = [
+                            f for f in (s5_vparsed.get("findings") or []) if f.get("severity") == "unsafe"
+                        ]
+                        s5_vpassed = s5_vparsed["verdict"] == "clean" or (
+                            s5_vparsed["verdict"] == "needs_fix" and not s5_rem_unsafe
+                        )
+                        if s5_vpassed:
+                            memo_md = s5_patch_res["draft"]
+                            edited_lines = {int(ed["line"]) for ed in s5_patch_res["edits"]}
+                            for note_entry, mapped_set in mapped_notes:
+                                if mapped_set & edited_lines:
+                                    note_entry["auto_patched"] = True
+                            for ed in s5_patch_res["edits"]:
+                                ed_line = int(ed["line"])
+                                matched_probs = [
+                                    ne["problem"] for ne, mset in mapped_notes if ed_line in mset
+                                ]
+                                repairs_log.append({
+                                    **ed,
+                                    "issue_id": "stage5_contradiction",
+                                    "reason": "; ".join(matched_probs) if matched_probs else genuine_for_patch[0][0]["problem"],
+                                    "accepted": True,
+                                    "verified": True,
+                                    "rolled_back": False,
+                                })
+                        else:
                             repairs_log.append({
-                                **ed,
                                 "issue_id": "stage5_contradiction",
-                                "reason": "; ".join(matched_probs) if matched_probs else genuine_for_patch[0][0]["problem"],
-                                "accepted": True,
+                                "edits_attempted": s5_patch_res["edits"],
+                                "reason": f"stage5 post-patch verification returned {s5_vparsed['verdict']}",
+                                "accepted": False,
                                 "verified": False,
-                                "rolled_back": False,
+                                "rolled_back": True,
                             })
             review_coverage.append({
                 "stage": "stage5_verifier",

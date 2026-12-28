@@ -1043,7 +1043,7 @@ class TestPhase2LocalPipeline(unittest.TestCase):
                         "sections": {"12cfr:1026.52": ["b"]},
                     }]
                 }), meta
-            if stage == "draft_issue_1":
+            if stage.startswith("draft_"):
                 return "Under 12 CFR § 1026.52(b), pre-existing rules apply.\nLine two discusses fees.", meta
             if stage == "review_issue_1":
                 return (
@@ -1072,6 +1072,132 @@ class TestPhase2LocalPipeline(unittest.TestCase):
         # Both the unbound rejection record and the accepted bound repair must be recorded
         self.assertTrue(any(not r["accepted"] and "LINES" in r["reason"] for r in res_ub["repairs"]))
         self.assertTrue(any(r["accepted"] and r["verified"] for r in res_ub["repairs"]))
+
+    def test_20_pointed_verify_abbrev_hops_loop_retry_and_c38_lint_fixtures(self) -> None:
+        import authority_index as ai
+
+        # 1. Abbreviation expansion hash map lets "APR" match § 1026.55 heading (>= 2) and wires it in C38 preflight
+        rel_apr = ai.hop_heading_relevance(
+            "We want to raise the APR on existing credit card balances.",
+            "§ 1026.55 Limitations on increasing annual percentage rates, fees, and charges.",
+        )
+        self.assertGreaterEqual(rel_apr, 2)
+
+        def mock_c38_apr(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1026.9"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Change-in-Terms Notice",
+                        "question": "45-day notice for credit card APR increases.",
+                        "sections": {"12cfr:1026.9": ["c"]},
+                    }]
+                }), meta
+            return "VERDICT: CLEAN", meta
+
+        res_c38_pf = lp.run_local_pipeline(
+            "Our bank wants to raise the APR on existing credit card balances with 45 days notice.",
+            lp.ResilientEndpointPool(chat_fn=mock_c38_apr),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+            preflight_only=True,
+        )
+        c38_aids = {aid for p in res_c38_pf["issue_provenance"] for aid in p["authority_ids"]}
+        self.assertTrue(
+            any(a.startswith("12cfr:1026.55") for a in c38_aids),
+            f"Expected 12cfr:1026.55 wired via APR abbreviation expansion, got {sorted(c38_aids)}",
+        )
+
+        # 2. detect_draft_truncation_or_loop catches length, 4+ repeated lines, mid-sentence & mid-citation cutoffs
+        self.assertTrue(parsers.detect_draft_truncation_or_loop("Complete sentence.", "length")[0])
+        self.assertTrue(parsers.detect_draft_truncation_or_loop("   ", "stop")[0])
+        loop_txt = "\n".join(["- Repeated compliance bullet about 12 CFR § 1026.9(c)(2)."] * 4)
+        self.assertTrue(parsers.detect_draft_truncation_or_loop(loop_txt, "stop")[0])
+        self.assertTrue(parsers.detect_draft_truncation_or_loop("Under 12 CFR § 1005.18(b), fees apply. Outside the", "stop")[0])
+        self.assertTrue(parsers.detect_draft_truncation_or_loop("See the notice requirements under 12 CFR § 1026.", "stop")[0])
+        self.assertEqual(
+            parsers.detect_draft_truncation_or_loop(
+                "Under 12 CFR § 1005.17(b)(1), opt-in consent is required before charging ATM or one-time debit overdraft fees.",
+                "stop",
+            ),
+            (False, None),
+        )
+
+        # 3. Stage 3 retries ONLY the broken sub-issue AND Stage 4 verify_repair uses pointed VERIFY_REPAIR_SYSTEM (low/2048)
+        captured_calls: list[dict[str, Any]] = []
+
+        def mock_retry_and_pointed_verify(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            captured_calls.append({"stage": stage, "system": system, "user": user, **kwargs})
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Overdraft Opt-In",
+                        "question": "Opt-in rules",
+                        "sections": {"12cfr:1005.17": ["b"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return "Under 12 CFR § 1005.17(b)(1), fees apply. Outside the", meta
+            if stage == "draft_issue_1_retry":
+                return (
+                    "Under 12 CFR § 1005.17(b)(1), affirmative consent is required.\n"
+                    "Confirmation must be provided under 12 CFR § 1005.17(b)(1)(iv)."
+                ), meta
+            if stage == "review_issue_1":
+                return (
+                    "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 2\n"
+                    "RULE: 12 CFR § 1005.17(b)(1)(iv)\nPROBLEM: Specify written/electronic form.\n"
+                    "FIX: State written or electronic confirmation."
+                ), meta
+            if stage == "repair_issue_1":
+                return "LINE 2: Written or electronic confirmation of consent must be provided under 12 CFR § 1005.17(b)(1)(iv).", meta
+            if stage == "verify_repair_issue_1":
+                return "VERDICT: CLEAN", meta
+            return "VERDICT: CLEAN", meta
+
+        res_pv = lp.run_local_pipeline(
+            "Overdraft opt-in consent",
+            lp.ResilientEndpointPool(chat_fn=mock_retry_and_pointed_verify),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+        )
+        self.assertEqual(res_pv["disposition"], "ready_for_counsel")
+        retry_call = next((c for c in captured_calls if c["stage"] == "draft_issue_1_retry"), None)
+        self.assertIsNotNone(retry_call, "Expected Stage 3 retry on truncated draft")
+        self.assertEqual(retry_call["reasoning_effort"], "low")
+        verify_call = next((c for c in captured_calls if c["stage"] == "verify_repair_issue_1"), None)
+        self.assertIsNotNone(verify_call, "Expected pointed verify_repair call")
+        self.assertEqual(verify_call["system"], lp.VERIFY_REPAIR_SYSTEM)
+        self.assertEqual(verify_call["max_tokens"], 2048)
+        self.assertEqual(verify_call["reasoning_effort"], "low")
+        self.assertIn("Edited Lines (Before -> After):", verify_call["user"])
+        self.assertIn("Targeted Findings:", verify_call["user"])
+
+        # 4. Priority 5 offline strict-lint fixtures (valid vs invalid § 1026.55 pinpoints + Reg T corpus gap)
+        _, bad_55 = lp._lint_error_keys(
+            "Under 12 CFR § 1026.55(c)(3), 12 CFR § 1026.55(d)(2)(i), and 12 CFR part 220.",
+            CORPUS_DIR,
+        )
+        bad_55_cites = {e["citation"] for e in bad_55}
+        self.assertIn("12 CFR § 1026.55(c)(3)", bad_55_cites)
+        self.assertIn("12 CFR § 1026.55(d)(2)(i)", bad_55_cites)
+        self.assertTrue(any("220" in c for c in bad_55_cites))
+
+        _, good_55 = lp._lint_error_keys(
+            "Under 12 CFR § 1026.55(b)(1), 12 CFR § 1026.55(c)(1), and 12 CFR § 1026.55(d)(1), rate limits apply.",
+            CORPUS_DIR,
+        )
+        self.assertEqual(good_55, [])
+
+        # 5. authority_status.json threshold wording fix ("fewer than 1 million", not "<=1 million")
+        status_txt = (CORPUS_DIR / "authority_status.json").read_text(encoding="utf-8")
+        self.assertIn("fewer than 1 million", status_txt)
+        self.assertNotIn("<=1 million", status_txt)
 
 
 if __name__ == "__main__":

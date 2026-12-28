@@ -637,6 +637,48 @@ def normalize_commentary_hyphens(text: str) -> str:
     return fixed
 
 
+TRAILING_INCOMPLETE_CITE_RE = re.compile(
+    r"(?:§\s*\d*\.?|C\.?\s?F\.?\s?R\.?\s*§?|U\.?\s?S\.?\s?C\.?\s*§?)$",
+    re.IGNORECASE,
+)
+
+
+def detect_draft_truncation_or_loop(
+    text: str,
+    finish_reason: str | None = None,
+) -> tuple[bool, str | None]:
+    """Deterministically detect truncated or repetition-looped Stage 3 sub-issue drafts."""
+    if finish_reason == "length":
+        return True, "finish_reason=length"
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return True, "empty draft"
+
+    non_empty = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+    counts: dict[str, int] = {}
+    dup_total = 0
+    for ln in non_empty:
+        if len(ln) < 25:
+            continue
+        prev = counts.get(ln, 0)
+        counts[ln] = prev + 1
+        if prev >= 1:
+            dup_total += 1
+        if counts[ln] >= 4:
+            return True, f"repetition loop (line repeated {counts[ln]} times)"
+    if dup_total >= 6:
+        return True, f"repetition loop ({dup_total} duplicate lines)"
+
+    last_line = non_empty[-1]
+    if TRAILING_INCOMPLETE_CITE_RE.search(last_line):
+        return True, f"mid-citation cutoff ({last_line[-30:]!r})"
+    if not last_line.startswith("#") and not last_line.startswith("|"):
+        tail_ch = last_line.rstrip("*_`\"'”’")[-1:] if last_line.rstrip("*_`\"'”’") else ""
+        if tail_ch and tail_ch not in ".!?:)]}":
+            return True, f"mid-sentence cutoff ({last_line[-30:]!r})"
+    return False, None
+
+
 def apply_guarded_line_patch(
     draft: str,
     expected_draft_hash: str,
