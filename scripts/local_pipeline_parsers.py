@@ -27,7 +27,15 @@ JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
 LINE_PATCH_RE = re.compile(r"^\s*LINE\s+(\d+)\s*:\s?(.*)$", re.IGNORECASE)
 PARA_REF_RE = re.compile(r"¶\s*(\d+)")
 VERDICT_LINE_RE = re.compile(r"(?m)^\s*VERDICT\s*:\s*(.+?)\s*$")
-STRICT_LINES_RE = re.compile(r"^\s*\d+(?:\s*-\s*\d+)?(?:\s*,\s*\d+(?:\s*-\s*\d+)?)*\s*$")
+STRICT_LINE_TOKEN_RE = re.compile(
+    r"^(?:LINE\s+)?(\d+)(?:\s*-\s*(?:LINE\s+)?(\d+))?(?:\s*\(\s*AFTER\s*\))?$",
+    re.IGNORECASE,
+)
+STRICT_LINES_RE = re.compile(
+    r"^\s*(?:LINE\s+)?\d+(?:\s*-\s*(?:LINE\s+)?\d+)?(?:\s*\(\s*AFTER\s*\))?"
+    r"(?:\s*,\s*(?:LINE\s+)?\d+(?:\s*-\s*(?:LINE\s+)?\d+)?(?:\s*\(\s*AFTER\s*\))?)*\s*$",
+    re.IGNORECASE,
+)
 BAD_COMMENT_HYPHEN_RE = re.compile(
     r"\bcomments?\s+(\d+\([a-z]\)(?:\([a-z0-9]+\))*)\((\d+)\)(?!(?:\([a-z0-9]+\))*-\d)", re.IGNORECASE
 )
@@ -338,9 +346,16 @@ def parse_review_findings(text: str, finish_reason: str | None = None) -> dict[s
             parsed_nums: set[int] = set()
             for part in raw_lines.split(","):
                 part = part.strip()
-                if "-" in part:
-                    lo_s, hi_s = [x.strip() for x in part.split("-", 1)]
-                    lo, hi = int(lo_s), int(hi_s)
+                m_tok = STRICT_LINE_TOKEN_RE.match(part)
+                if not m_tok:
+                    return {
+                        "verdict": "indeterminate",
+                        "findings": [],
+                        "reason": f"malformed LINES field: {raw_lines!r}",
+                    }
+                lo = int(m_tok.group(1))
+                if m_tok.group(2) is not None:
+                    hi = int(m_tok.group(2))
                     if lo < 1 or hi < lo or (hi - lo) > 200:
                         return {
                             "verdict": "indeterminate",
@@ -349,14 +364,13 @@ def parse_review_findings(text: str, finish_reason: str | None = None) -> dict[s
                         }
                     parsed_nums.update(range(lo, hi + 1))
                 else:
-                    val = int(part)
-                    if val < 1:
+                    if lo < 1:
                         return {
                             "verdict": "indeterminate",
                             "findings": [],
                             "reason": f"invalid LINE number: {part!r}",
                         }
-                    parsed_nums.add(val)
+                    parsed_nums.add(lo)
             lines_list = sorted(parsed_nums)
         valid.append({
             "severity": sev,

@@ -73,12 +73,22 @@ Rules:
 - Return no preamble, no explanation, and no markdown fences."""
 
 VERIFY_REPAIR_SYSTEM = """You are a pointed compliance repair verifier.
-Check ONLY whether the edited line(s) below accurately resolve the targeted finding(s) and are strictly supported by the supplied authority excerpt, client facts, and any legal currency warning.
-Rules:
-- Scope your review STRICTLY to the edited line(s) shown under `Edited Lines (Before -> After)`. Do NOT re-review or flag untouched lines or other parts of the memo.
+Check ONLY whether each edited line (`AFTER`) accurately resolves its targeted finding(s) WITHOUT introducing any new legal error or dropping valid content that was already in `BEFORE`.
+
+Audit every `BEFORE -> AFTER` edit on 7 checks against the supplied excerpt, client facts, and any legal currency warning:
+1. Actor and scope: Did `AFTER` preserve the correct regulated actor/entity and scope (neither narrowing away covered items nor over-broadening)?
+2. Triggers and prerequisites: Did `AFTER` preserve every valid condition, prerequisite, or multi-step sequence (such as a required second notice or prerequisite action) already present in `BEFORE` or required by the excerpt?
+3. Required actions and fields: Did `AFTER` keep all required operational actions, notice contents, and channels?
+4. Deadlines and sequencing: Are all timing rules, durations, and post-trigger sequences accurate?
+5. Exceptions and carve-outs: Are exceptions and limits stated with exact legal force?
+6. Previously correct qualifications: Did `AFTER` delete or weaken any valid qualification or boundary from `BEFORE`?
+7. Legal currency warnings: Never allow a vacated/stayed amendment to be stated as operative, and NEVER allow `AFTER` to misclassify a pre-existing statutory/regulatory mechanism (such as a pre-existing adjustment formula or framework) as vacated.
+
+Output rules:
+- Scope your review STRICTLY to the edited line(s) shown under `Edited Lines (Before -> After)`. Do NOT flag untouched lines.
 - Output EXACTLY ONE verdict line: either `VERDICT: CLEAN` or `VERDICT: NEEDS_FIX`.
-- Return `VERDICT: CLEAN` if every edited line fixes its targeted finding without introducing a substantive error, unsupported citation, or vacated/stayed-rule violation.
-- Return `VERDICT: NEEDS_FIX` ONLY if an edited line still fails its targeted finding or introduces an unsafe error. When returning `VERDICT: NEEDS_FIX`, include one or more `FINDING` blocks with `SEVERITY: unsafe`, `LINES:`, `RULE:`, `PROBLEM:`, and `FIX:` limited strictly to the edited line(s)."""
+- Return `VERDICT: CLEAN` ONLY if every `AFTER` line fixes its targeted finding AND passes all 7 checks.
+- Return `VERDICT: NEEDS_FIX` if any `AFTER` line still fails its targeted finding, drops a valid obligation/qualification from `BEFORE`, or introduces an unsafe legal or currency error. Include one or more `FINDING` blocks with `SEVERITY: unsafe`, `LINES:` (plain integer line numbers ONLY, e.g. `9` or `9, 12` — never include words like `LINE` or `(AFTER)`), `RULE:`, `PROBLEM:`, and `FIX:`."""
 
 
 def default_local_base_url() -> str:
