@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "authority_id": "12cfr:1026.52",
+      "subsection": "(b)",
+      "status": "vacated",
+      "order_date": "2025-04-15",
+      "citation": "Chamber of Commerce of the United States of America et al. v. CFPB et al., No. 4:24-cv-00213-P (N.D. Tex. Apr. 15, 2025)",
+      "summary": "The CFPB's 2024 Credit Card Penalty Fees Final Rule (which set an $8 late-fee safe harbor and created a separate smaller-issuer safe harbor framework in 12 CFR § 1026.52(b)(1)(ii)) was vacated by federal court order on April 15, 2025. Although the eCFR snapshot may still print the 2024 amended text, do NOT advise relying on the vacated $8 safe harbor or smaller-issuer carve-out as operative law; verify the operative pre-amendment safe harbor amounts and inflation adjustments before setting production fee schedules. Independent provisions of § 1026.52(a) (25% first-year fee cap) and general § 1026.52(b) prohibitions (cost-based proportionality, minimum-payment ceiling, single-event limit, no fee without an associated dollar amount) remain operative."
+    }
+  ]
+}

@@ -676,6 +676,49 @@ def _slice_commentary_for_subsections(
     return "\n\n".join(matched_blocks), True
 
 
+def split_commentary_into_parts(body: str, max_part_chars: int = 55000) -> list[str]:
+    """Split an oversized commentary block along its Markdown/italicized sub-headings
+    into balanced parts, each fitting within `max_part_chars` (preserving the top header).
+    """
+    if not body or len(body) <= max_part_chars:
+        return [body] if body else []
+    lines = body.splitlines()
+    sub_starts: list[int] = []
+    for idx, ln in enumerate(lines):
+        if idx <= 2:
+            continue
+        stripped = ln.strip()
+        if re.match(r"^#{2,5}\s+", stripped) or re.match(r"^\*[^*\n]{2,180}\*\s*$", stripped):
+            sub_starts.append(idx)
+    if len(sub_starts) < 2:
+        return [body]
+
+    header = "\n".join(lines[: sub_starts[0]]).strip()
+    header_prefix = (header + "\n\n") if header else ""
+    blocks: list[str] = []
+    for i, s_idx in enumerate(sub_starts):
+        e_idx = sub_starts[i + 1] if i + 1 < len(sub_starts) else len(lines)
+        blk = "\n".join(lines[s_idx:e_idx]).strip()
+        if blk:
+            blocks.append(blk)
+
+    parts: list[str] = []
+    cur: list[str] = []
+    cur_len = len(header_prefix)
+    for blk in blocks:
+        add_len = len(blk) + 2
+        if cur and cur_len + add_len > max_part_chars:
+            parts.append(header_prefix + "\n\n".join(cur))
+            cur = [blk]
+            cur_len = len(header_prefix) + len(blk)
+        else:
+            cur.append(blk)
+            cur_len += add_len
+    if cur:
+        parts.append(header_prefix + "\n\n".join(cur))
+    return parts if len(parts) >= 2 else [body]
+
+
 DEF_ITEM_START_RE = re.compile(
     r"(?m)^\s*(?:##+\s*)?\((?:[a-z]{1,2}|\d{1,3})\)\s+(?:\*([^*\n]{2,70})\*|\"([^\"\n]{2,70})\"|\u201c([^\u201d\n]{2,70})\u201d|([A-Z][^.\n]{1,60}?)(?:\.|\s+means\b))"
 )
