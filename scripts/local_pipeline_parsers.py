@@ -872,6 +872,7 @@ def slice_issue_packet(
     max_chars: int = 25000,
     *,
     include_other_siblings: bool = True,
+    include_commentary: bool = True,
 ) -> dict[str, Any]:
     """Deterministically slice primary subsections + subsection-scoped commentary +
     applicable definitions + applicable prerequisite scope.
@@ -969,7 +970,7 @@ def slice_issue_packet(
         # Auto-attach linked official interpretations (subsection-scoped with distinct evidence ID).
         # Part-level appendices (no section number before `#`, e.g., preemption tables) are best-effort
         # when unscoped and oversized so they never block unrelated subsection slices.
-        for interp in bundle.get("interpretations") or []:
+        for interp in (bundle.get("interpretations") or [] if include_commentary else []):
             raw_interp_body = str(interp["body"])
             body, was_scoped = _slice_commentary_for_subsections(
                 raw_interp_body, str(primary["section"]), letters
@@ -1093,7 +1094,7 @@ def slice_issue_packet(
                 rl = rm.group(1).lower()
                 if rl not in req_letters_set and rl not in ref_letters:
                     ref_letters.append(rl)
-            if ref_letters:
+            if ref_letters and include_commentary:
                 for interp in bundle.get("interpretations") or []:
                     base_interp_id = str(interp["authority_id"])
                     for rl in ref_letters:

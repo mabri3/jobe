@@ -833,6 +833,15 @@ def _hop_relevance_score(question_tokens: set[str], heading: str) -> int:
     return score
 
 
+def hop_heading_relevance(question: str, heading: str) -> int:
+    """Return lexical relevance score between a client question and an authority heading."""
+    q_tokens = {
+        tok for tok in re.findall(r"[a-z]{3,}", (question or "").lower())
+        if tok not in HOP_STOPWORDS
+    }
+    return _hop_relevance_score(q_tokens, heading)
+
+
 def expand_one_hop_multi(
     conn: sqlite3.Connection,
     authority_ids: list[str],

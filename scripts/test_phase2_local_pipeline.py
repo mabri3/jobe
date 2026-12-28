@@ -802,6 +802,148 @@ class TestPhase2LocalPipeline(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_18_fixes_e_f_g_h_hop_wiring_reg_comm_split_review_retry_and_stage5_lookup(self) -> None:
+        # 1. Fix E: Stage 2 wires same-part, question-relevant, non-redundant hop_added companions (C24),
+        #    while skipping redundant-heading or cross-part hops (C25).
+        def mock_c24(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.18"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Prepaid Disclosures",
+                        "question": "Short-form and long-form fee disclosures.",
+                        "sections": {"12cfr:1005.18": ["b"]},
+                    }]
+                }), meta
+            return "VERDICT: CLEAN", meta
+
+        res_c24 = lp.run_local_pipeline(
+            "Prepaid account fee disclosures, unauthorized transfer consumer liability, and error resolution procedures",
+            lp.ResilientEndpointPool(chat_fn=mock_c24),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+            preflight_only=True,
+        )
+        c24_prov_aids = {aid for p in res_c24["issue_provenance"] for aid in p["authority_ids"]}
+        self.assertTrue(
+            any(a.startswith("12cfr:1005.6") for a in c24_prov_aids),
+            f"Expected 12cfr:1005.6 wired into C24 provenance, got {sorted(c24_prov_aids)}",
+        )
+        self.assertTrue(
+            any(a.startswith("12cfr:1005.11") for a in c24_prov_aids),
+            f"Expected 12cfr:1005.11 wired into C24 provenance, got {sorted(c24_prov_aids)}",
+        )
+
+        def mock_c25(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.31", "12cfr:1005.33"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [
+                        {"title": "Remittance Disclosures", "question": "Receipt disclosures.", "sections": {"12cfr:1005.31": ["b"]}},
+                        {"title": "Remittance Error Resolution", "question": "Error resolution.", "sections": {"12cfr:1005.33": ["c", "d"]}},
+                    ]
+                }), meta
+            return "VERDICT: CLEAN", meta
+
+        res_c25 = lp.run_local_pipeline(
+            "Remittance transfer prepayment and receipt disclosures and error resolution procedures",
+            lp.ResilientEndpointPool(chat_fn=mock_c25),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+            preflight_only=True,
+        )
+        c25_prov_aids = {aid for p in res_c25["issue_provenance"] for aid in p["authority_ids"]}
+        self.assertFalse(any(a.startswith("12cfr:1005.11") for a in c25_prov_aids), "Redundant 1005.11 should not be wired when 1005.33 is selected")
+        self.assertFalse(any(a.startswith("12cfr:1026.") for a in c25_prov_aids), "Cross-part 1026.* should not be wired for Part 1005")
+
+        # 2. Fix F: Proactive reg+commentary split separates 12cfr:1026.9(c) primary text from heavy commentary
+        def mock_c38(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1026.9"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Change in Terms Notice",
+                        "question": "45-day advance notice for credit card APR increases.",
+                        "sections": {"12cfr:1026.9": ["c"]},
+                    }]
+                }), meta
+            return "VERDICT: CLEAN", meta
+
+        res_c38 = lp.run_local_pipeline(
+            "Credit card change-in-terms advance notice for APR increases",
+            lp.ResilientEndpointPool(chat_fn=mock_c38),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+            preflight_only=True,
+        )
+        c38_slices = [p for p in res_c38["issue_provenance"] if p["issue_id"].startswith("issue_1")]
+        self.assertGreaterEqual(len(c38_slices), 2, f"Expected proactive reg+commentary split, got {c38_slices}")
+        self.assertTrue(all(p["slice_chars"] <= 55000 for p in c38_slices), f"Split slices exceeded 55K: {c38_slices}")
+        self.assertEqual(res_c38["unreviewed_sections"], [])
+
+        # 3. Fix G + Fix E (Stage 5 on-demand lookup): Stage 4 retries once on malformed NEEDS_FIX,
+        #    and Stage 5 appends cited 12cfr:1005.34 on-demand from SQLite.
+        seen_stages: list[str] = []
+        stage5_verify_prompts: list[str] = []
+
+        def mock_retry_and_s5(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            seen_stages.append(stage)
+            meta = {"finish_reason": "stop", "model": "mock-local"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.36"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Scheduled Transfer Cancellation",
+                        "question": "Can a consumer cancel a transfer scheduled 5 business days ahead when calling 2 business days before?",
+                        "sections": {"12cfr:1005.36": ["c"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return (
+                    "Under 12 CFR § 1005.36(c), the cancellation request must be received at least three business days before the scheduled date.\n"
+                    "Unlike the 30-minute rule in 12 CFR § 1005.34(a), § 1005.36(c) governs transfers scheduled at least three business days ahead."
+                ), meta
+            if stage == "review_issue_1":
+                return "VERDICT: NEEDS_FIX", meta  # malformed (zero FINDING blocks) -> triggers 1 format retry
+            if stage == "review_issue_1_format_retry":
+                return "VERDICT: CLEAN", meta
+            if stage == "stage5_spotter":
+                return (
+                    "VERDICT: NEEDS_FIX\n\nFINDING\nCATEGORY: contradiction\nSEVERITY: unsafe\n"
+                    "PARAGRAPHS: ¶2, ¶3\nPROBLEM: Check whether 12 CFR § 1005.34(a) overrides § 1005.36(c)."
+                ), meta
+            if stage.startswith("stage5_verify_"):
+                stage5_verify_prompts.append(user)
+                return "VERDICT: FALSE_ALARM\nREASON: 12 CFR § 1005.34(a) explicitly carves out § 1005.36(c).", meta
+            return "VERDICT: CLEAN", meta
+
+        res_g = lp.run_local_pipeline(
+            "Scheduled remittance transfer cancellation 2 business days before transfer date",
+            lp.ResilientEndpointPool(chat_fn=mock_retry_and_s5),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+        )
+        self.assertIn("review_issue_1_format_retry", seen_stages)
+        self.assertEqual(res_g["disposition"], "ready_for_counsel")
+        self.assertTrue(stage5_verify_prompts, "Expected Stage 5 verifier call")
+        self.assertIn("### 12cfr:1005.34", stage5_verify_prompts[0])
+
+        # 4. Fix H: _format_status_note distinguishes vacated amendments from pre-existing frameworks
+        note = lp._format_status_note([{
+            "status": "vacated",
+            "order_date": "2025-04-15",
+            "citation": "Test Order",
+            "summary": "Amendment vacated.",
+        }])
+        self.assertIn("pre-existing statutory or regulatory mechanisms", note)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

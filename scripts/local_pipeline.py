@@ -58,6 +58,8 @@ DEFAULT_MAX_HOP_PACKET_CHARS = 60000
 DEFAULT_MAX_HOP_DELTA_CHARS = 150000
 DEFAULT_MAX_SLICE_CHARS = 36000
 DEFAULT_EXPANDED_SLICE_CHARS = 110000
+COMBINED_REG_COMM_SPLIT_THRESHOLD = 60000
+COMBINED_REG_COMM_MIN_COMM_CHARS = 18000
 DEFAULT_MAX_VERIFIER_CHARS = 140000
 MIN_SUBSTANTIVE_PRIMARY_CHARS = 40
 MIN_SUBSTANTIVE_COMMENTARY_CHARS = 120
@@ -377,11 +379,14 @@ def _format_status_note(item_status_warns: list[dict[str, Any]]) -> str:
     if has_vacated_or_stayed:
         lines.append(
             "MANDATORY CURRENCY RULE: Because this provision is VACATED or STAYED, do NOT state its "
-            "dollar amounts, safe-harbor thresholds, carve-outs, or compliance requirements as present-tense "
-            "operative instructions or actionable rules for the client. State explicitly that the vacated/stayed "
-            "amendment in the snapshot is NOT in effect and withhold any operative fee/compliance schedule "
-            "pending verification of the restored prior rule; if summarizing the vacated snapshot text at all, "
-            "confine it strictly to a clearly labeled 'Superseded / Vacated Snapshot Text (Not In Effect)' note. "
+            "vacated/stayed amendment's dollar amounts, safe-harbor thresholds, carve-outs, or compliance "
+            "requirements as present-tense operative instructions or actionable rules for the client. "
+            "Distinguish carefully between newly introduced or amended provisions affected by the vacatur/stay "
+            "and any pre-existing statutory or regulatory mechanisms that pre-dated the vacated amendment. "
+            "State explicitly that the vacated/stayed amendment in the snapshot is NOT in effect and withhold "
+            "any operative fee/compliance schedule derived from the vacated amendment pending verification of "
+            "the restored prior rule; if summarizing the vacated snapshot text at all, confine it strictly to a "
+            "clearly labeled 'Superseded / Vacated Snapshot Text (Not In Effect)' note. "
             "(In review, flag any present-tense operative instruction relying on a vacated/stayed rule as SEVERITY: unsafe.)"
         )
     return "\n\n" + "\n".join(lines)
@@ -928,12 +933,51 @@ def run_local_pipeline(
             else:
                 _append_issue_dedup(iss["title"], iss["question"], iss["sections"])
 
-        # Coverage invariant: never silently drop a selected controlling authority during Stage 2 planning
+        # Coverage invariant: never silently drop a selected controlling authority during Stage 2 planning.
+        # Also wire same-part, question-relevant, non-redundant 1-hop companion authorities that Stage 1
+        # already retrieved so they are drafted rather than dropped after Stage 1.
         covered_aids = {aid for iss in expanded_issues for aid in iss["sections"]}
         for aid in selected_ids:
             if aid in bundles and aid in gate["valid_authority_ids"] and aid not in covered_aids:
                 _append_issue_dedup(bundles[aid]["primary"]["heading"], question, {aid: []})
                 covered_aids.add(aid)
+
+        selected_parts = {
+            (str(bundles[sid]["primary"].get("title") or ""), str(bundles[sid]["primary"].get("part") or ""))
+            for sid in selected_ids
+            if sid in bundles
+        }
+        _heading_stop = {"and", "the", "for", "with", "from", "under", "section", "general", "requirements", "rules"}
+        selected_heading_tokens = [
+            {w for w in re.findall(r"[a-z]{3,}", str(bundles[sid]["primary"].get("heading") or "").lower()) if w not in _heading_stop}
+            for sid in selected_ids
+            if sid in bundles
+        ]
+        hop_candidates: list[tuple[int, str]] = []
+        for aid in hop_res["hop_added"]:
+            if aid in covered_aids or aid not in bundles or aid not in gate["valid_authority_ids"]:
+                continue
+            p = bundles[aid]["primary"]
+            part_key = (str(p.get("title") or ""), str(p.get("part") or ""))
+            if part_key not in selected_parts:
+                continue
+            heading = str(p.get("heading") or "")
+            rel = ai.hop_heading_relevance(question, heading)
+            if rel < 2:
+                continue
+            h_toks = {w for w in re.findall(r"[a-z]{3,}", heading.lower()) if w not in _heading_stop}
+            is_redundant = bool(h_toks) and any(
+                len(h_toks & stoks) / len(h_toks) >= 0.6
+                for stoks in selected_heading_tokens
+                if stoks
+            )
+            if is_redundant:
+                continue
+            hop_candidates.append((rel, aid))
+        hop_candidates.sort(key=lambda x: (-x[0], x[1]))
+        for _rel, aid in hop_candidates[:3]:
+            _append_issue_dedup(bundles[aid]["primary"]["heading"], question, {aid: []})
+            covered_aids.add(aid)
 
         status_entries = _load_authority_status(corpus_dir)
         authority_status_warnings = _matching_status_warnings(list(bundles.keys()), status_entries)
@@ -962,9 +1006,95 @@ def run_local_pipeline(
                     "still_omitted": list(sliced["omitted"]),
                 })
 
+            companion_slices: list[dict[str, Any]] = []
+
+            # Proactive reg+commentary split: if an expanded slice combines primary regulation text
+            # and heavy official commentary (>60K total with >=18K commentary), separate primary text
+            # from commentary into focused companion slices to avoid drafting compression.
+            if was_expanded and sliced["chars"] > COMBINED_REG_COMM_SPLIT_THRESHOLD:
+                comm_recs = [
+                    rec for rec in sliced["evidence_records"]
+                    if rec.get("source_type") == "official_interpretation"
+                ]
+                primary_chars = sum(
+                    int(rec.get("chars") or 0) for rec in sliced["evidence_records"]
+                    if rec.get("source_type") != "official_interpretation"
+                )
+                comm_chars = sum(int(rec.get("chars") or 0) for rec in comm_recs)
+                if primary_chars > 0 and comm_chars >= COMBINED_REG_COMM_MIN_COMM_CHARS:
+                    primary_only = parsers.slice_issue_packet(
+                        conn,
+                        iss["sections"],
+                        bundles,
+                        max_chars=expanded_slice_chars,
+                        include_other_siblings=False,
+                        include_commentary=False,
+                    )
+                    if primary_only["chars"] > 0 and not primary_only["over_budget"]:
+                        proactive_comps: list[dict[str, Any]] = []
+                        comm_idx = 0
+                        for crec in comm_recs:
+                            cid = str(crec["authority_id"])
+                            base_interp_id = str(crec.get("parent_authority_id") or cid)
+                            target_letters = (
+                                cid.split(":", 2)[2].split(",")
+                                if cid.count(":") >= 2 and ":ref:" not in cid
+                                else ([cid.split(":ref:", 1)[1]] if ":ref:" in cid else [])
+                            )
+                            for _aid, b in bundles.items():
+                                matched_interp = next(
+                                    (i for i in (b.get("interpretations") or []) if str(i["authority_id"]) == base_interp_id),
+                                    None,
+                                )
+                                if matched_interp is None:
+                                    continue
+                                body_c, _ = parsers._slice_commentary_for_subsections(
+                                    str(matched_interp["body"]), str(b["primary"]["section"]), target_letters
+                                )
+                                c_parts = (
+                                    parsers.split_commentary_into_parts(body_c, max_part_chars=50000)
+                                    if len(body_c) > 50000
+                                    else [body_c]
+                                )
+                                for p_idx, cp in enumerate(c_parts, start=1):
+                                    comm_idx += 1
+                                    part_id = f"{cid}#part{p_idx}" if len(c_parts) > 1 else cid
+                                    part_label = f" (Part {p_idx}/{len(c_parts)})" if len(c_parts) > 1 else ""
+                                    part_block = f"### {part_id} | {matched_interp['heading']}{part_label}\n{cp}"
+                                    part_rec = {
+                                        "authority_id": part_id,
+                                        "parent_authority_id": base_interp_id,
+                                        "source_type": "official_interpretation",
+                                        "document_path": str(matched_interp["document_path"]),
+                                        "start_line": int(matched_interp["start_line"]),
+                                        "end_line": int(matched_interp["end_line"]),
+                                        "chars": len(cp),
+                                        "content_sha256": hashlib.sha256(cp.encode("utf-8")).hexdigest(),
+                                        "excerpt": cp[:300],
+                                    }
+                                    proactive_comps.append({
+                                        "issue_id": f"{iss['issue_id']}_comm{comm_idx}",
+                                        "title": f"{iss['title']} — Official Commentary{part_label}",
+                                        "question": iss["question"],
+                                        "sections": iss["sections"],
+                                        "cap_expanded": True,
+                                        "slice": {
+                                            "text": part_block,
+                                            "chars": len(part_block),
+                                            "authority_ids": [part_id],
+                                            "evidence_records": [part_rec],
+                                            "truncated": False,
+                                            "omitted": [],
+                                            "over_budget": False,
+                                        },
+                                    })
+                                break
+                        if proactive_comps:
+                            sliced = primary_only
+                            companion_slices.extend(proactive_comps)
+
             # If an oversized commentary block STILL overflowed the expanded cap, split it along
             # sub-headings into balanced companion commentary slices instead of leaving it unreviewed.
-            companion_slices: list[dict[str, Any]] = []
             remaining_omitted: list[str] = []
             for oid in list(sliced["omitted"]):
                 split_handled = False
@@ -1213,6 +1343,22 @@ def run_local_pipeline(
                     reasoning_effort="low",
                 )
             parsed = parsers.parse_review_findings(text, finish_reason=meta.get("finish_reason"))
+            if parsed["verdict"] == "indeterminate" and meta.get("finish_reason") != "length":
+                retry_reminder = (
+                    "\n\nFORMAT REMINDER: Your previous reply could not be parsed ("
+                    f"{parsed.get('reason')}). Output EXACTLY ONE `VERDICT: CLEAN` or "
+                    "`VERDICT: NEEDS_FIX` line. If `VERDICT: NEEDS_FIX`, include at least one "
+                    "complete `FINDING` block with `SEVERITY:`, `LINES:`, `RULE:`, `PROBLEM:`, and `FIX:`."
+                )
+                text, meta = pool.chat(
+                    f"review_{item['issue_id']}_format_retry",
+                    review_prompt,
+                    user_msg + retry_reminder,
+                    temperature=0.0,
+                    max_tokens=16384,
+                    reasoning_effort="low",
+                )
+                parsed = parsers.parse_review_findings(text, finish_reason=meta.get("finish_reason"))
             return {"issue": item, "reviewed_hash": reviewed_hash, "parsed": parsed, "meta": meta}
 
         with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_drafts)))) as ex:
@@ -1353,6 +1499,24 @@ def run_local_pipeline(
             verify_parsed = parsers.parse_review_findings(
                 verify_text, finish_reason=vmeta.get("finish_reason")
             )
+            if verify_parsed["verdict"] == "indeterminate" and vmeta.get("finish_reason") != "length":
+                v_retry_reminder = (
+                    "\n\nFORMAT REMINDER: Your previous reply could not be parsed ("
+                    f"{verify_parsed.get('reason')}). Output EXACTLY ONE `VERDICT: CLEAN` or "
+                    "`VERDICT: NEEDS_FIX` line. If `VERDICT: NEEDS_FIX`, include at least one "
+                    "complete `FINDING` block with `SEVERITY:`, `LINES:`, `RULE:`, `PROBLEM:`, and `FIX:`."
+                )
+                verify_text, vmeta = pool.chat(
+                    f"verify_repair_{iss['issue_id']}_format_retry",
+                    review_prompt,
+                    verify_user_msg + v_retry_reminder,
+                    temperature=0.0,
+                    max_tokens=16384,
+                    reasoning_effort="low",
+                )
+                verify_parsed = parsers.parse_review_findings(
+                    verify_text, finish_reason=vmeta.get("finish_reason")
+                )
             verify_remaining_unsafe = [
                 f for f in (verify_parsed.get("findings") or []) if f.get("severity") == "unsafe"
             ]
@@ -1461,6 +1625,39 @@ def run_local_pipeline(
                         "auto_patched": False,
                     })
                 else:
+                    # On-demand SQLite lookup for any in-corpus primary section cited in the flagged
+                    # paragraphs or conflict description that was not loaded in `bundles`.
+                    bundle_titles = {str(b["primary"].get("title") or "") for b in bundles.values() if b["primary"].get("title")}
+                    default_title = next(iter(bundle_titles)) if len(bundle_titles) == 1 else None
+                    scan_text = vslice["memo_excerpt"] + "\n" + str(cand.get("problem") or "")
+                    extra_added = 0
+                    for m_ref in parsers.TITLED_SEC_REF_RE.finditer(scan_text):
+                        if extra_added >= 2:
+                            break
+                        if m_ref.group("cfr_sec"):
+                            r_title, r_kind, r_sec = m_ref.group("cfr_title"), "regulation", m_ref.group("cfr_sec").replace("–", "-")
+                        elif m_ref.group("usc_sec"):
+                            r_title, r_kind, r_sec = m_ref.group("usc_title"), "statute", m_ref.group("usc_sec").replace("–", "-")
+                        else:
+                            r_title, r_kind, r_sec = default_title, "regulation", m_ref.group("bare_sec").replace("–", "-")
+                        hits = ai.resolve_authority(conn, r_sec, title=r_title, source_type=r_kind)
+                        if len(hits) != 1:
+                            continue
+                        extra_aid = str(hits[0]["authority_id"])
+                        if extra_aid in vslice["authority_ids"] or f"### {extra_aid} " in vslice["rule_excerpt"]:
+                            continue
+                        row = conn.execute(
+                            "SELECT heading, body FROM authorities WHERE authority_id = ?",
+                            (extra_aid,),
+                        ).fetchone()
+                        if not row or not str(row[1] or "").strip():
+                            continue
+                        extra_block = f"### {extra_aid} | {row[0]}\n{row[1]}"
+                        if vslice["chars"] + len(extra_block) + 2 <= effective_verifier_chars:
+                            vslice["rule_excerpt"] = vslice["rule_excerpt"] + "\n\n" + extra_block
+                            vslice["chars"] += len(extra_block) + 2
+                            vslice["authority_ids"].append(extra_aid)
+                            extra_added += 1
                     ready_items.append((idx, cand, vslice))
 
             def _verify_one_cand(item: tuple[int, dict[str, Any], dict[str, Any]]) -> tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]:
