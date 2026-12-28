@@ -56,6 +56,7 @@ DEFAULT_LOCAL_PORT = 8080
 DEFAULT_MAX_PACKET_CHARS = 260000
 DEFAULT_MAX_HOP_PACKET_CHARS = 60000
 DEFAULT_MAX_SLICE_CHARS = 36000
+DEFAULT_EXPANDED_SLICE_CHARS = 110000
 DEFAULT_MAX_VERIFIER_CHARS = 45000
 MIN_SUBSTANTIVE_PRIMARY_CHARS = 40
 MIN_SUBSTANTIVE_COMMENTARY_CHARS = 120
@@ -646,6 +647,7 @@ def run_local_pipeline(
     max_packet_chars: int = DEFAULT_MAX_PACKET_CHARS,
     max_hop_packet_chars: int = DEFAULT_MAX_HOP_PACKET_CHARS,
     max_slice_chars: int = DEFAULT_MAX_SLICE_CHARS,
+    expanded_slice_chars: int = DEFAULT_EXPANDED_SLICE_CHARS,
     preflight_only: bool = False,
 ) -> dict[str, Any]:
     """Execute the full 6-stage local compliance pipeline and return schema_version '2.0' JSON."""
@@ -848,29 +850,68 @@ def run_local_pipeline(
                 expanded_issues.append({**iss, "issue_id": f"issue_{len(expanded_issues) + 1}"})
 
         issue_slices: list[dict[str, Any]] = []
-        blocked_slices: list[dict[str, Any]] = []
+        unreviewed_sections: list[str] = []
+        expanded_slice_events: list[dict[str, Any]] = []
         evidence_by_key: dict[tuple[str, str], dict[str, Any]] = {}
         for iss in expanded_issues:
             sliced = parsers.slice_issue_packet(conn, iss["sections"], bundles, max_chars=max_slice_chars)
+            was_expanded = False
+            if (sliced["over_budget"] or sliced["truncated"]) and expanded_slice_chars > max_slice_chars:
+                # Runtime cap expansion: allow larger required text + worthwhile neighbors without filler siblings
+                sliced = parsers.slice_issue_packet(
+                    conn,
+                    iss["sections"],
+                    bundles,
+                    max_chars=expanded_slice_chars,
+                    include_other_siblings=False,
+                )
+                was_expanded = True
+                expanded_slice_events.append({
+                    "issue_id": iss["issue_id"],
+                    "expanded_max_chars": expanded_slice_chars,
+                    "chars": sliced["chars"],
+                    "still_omitted": list(sliced["omitted"]),
+                })
             for rec in sliced["evidence_records"]:
                 ev_key = (str(rec["authority_id"]), str(rec.get("content_sha256") or ""))
                 evidence_by_key[ev_key] = rec
-            if sliced["over_budget"] or sliced["truncated"]:
-                blocked_slices.append({
-                    "issue_id": iss["issue_id"],
-                    "chars": sliced["chars"],
-                    "truncated": sliced["truncated"],
-                    "omitted": sliced["omitted"],
-                })
-            issue_slices.append({**iss, "slice": sliced})
+            for oid in sliced["omitted"]:
+                if oid not in unreviewed_sections:
+                    unreviewed_sections.append(oid)
+            if sliced["chars"] > 0:
+                issue_slices.append({**iss, "slice": sliced, "cap_expanded": was_expanded})
         timings["stage2_split_s"] = round(time.monotonic() - t0, 3)
 
-        if blocked_slices:
+        if expanded_slice_events:
+            review_coverage.append({
+                "stage": "stage2_runtime_cap_expansion",
+                "status": "completed",
+                "expanded_slices": expanded_slice_events,
+            })
+
+        if unreviewed_sections:
+            review_coverage.append({
+                "stage": "stage2_unreviewed_sections",
+                "status": "partial",
+                "unreviewed_sections": unreviewed_sections,
+            })
+            advisory_notes.append({
+                "candidate": 0,
+                "verdict": "unreviewed_sections",
+                "problem": (
+                    "The following sections/commentary exceeded the runtime slice cap and were not reviewed; "
+                    "they may be pertinent: " + ", ".join(unreviewed_sections)
+                ),
+                "unreviewed_sections": unreviewed_sections,
+                "auto_patched": False,
+            })
+
+        if not issue_slices:
             timings["total_s"] = round(time.monotonic() - t_all, 3)
             review_coverage.append({
                 "stage": "stage2_slice_budget",
                 "status": "failed",
-                "blocked_slices": blocked_slices,
+                "unreviewed_sections": unreviewed_sections,
             })
             return {
                 "schema_version": "2.0",
@@ -885,7 +926,7 @@ def run_local_pipeline(
                 "missing_facts": missing_facts,
                 "review_coverage": review_coverage,
                 "repairs": [],
-                "advisory_notes": [],
+                "advisory_notes": advisory_notes,
                 "lint_errors": [],
                 "retrieval_diagnostics": retrieval_diagnostics,
                 "timings_s": timings,
@@ -893,12 +934,17 @@ def run_local_pipeline(
 
         if preflight_only:
             timings["total_s"] = round(time.monotonic() - t_all, 3)
+            pf_disp = (
+                "preflight_fallback"
+                if split_res["plan_fallback"]
+                else ("preflight_partial" if unreviewed_sections else "preflight_ok")
+            )
             return {
                 "schema_version": "2.0",
                 "run_id": run_id,
                 "corpus_version": corpus_version,
                 "prompt_versions": PROMPT_VERSIONS,
-                "disposition": "preflight_ok" if not split_res["plan_fallback"] else "preflight_fallback",
+                "disposition": pf_disp,
                 "memo_markdown": "",
                 "evidence": list(evidence_by_key.values()),
                 "issue_provenance": [
@@ -907,16 +953,18 @@ def run_local_pipeline(
                         "title": it["title"],
                         "authority_ids": it["slice"]["authority_ids"],
                         "slice_chars": it["slice"]["chars"],
+                        "cap_expanded": it.get("cap_expanded", False),
                         "truncated": it["slice"]["truncated"],
                         "omitted": it["slice"]["omitted"],
                     }
                     for it in issue_slices
                 ],
                 "unresolved_dependencies": unresolved_deps,
+                "unreviewed_sections": unreviewed_sections,
                 "missing_facts": missing_facts,
                 "review_coverage": review_coverage,
                 "repairs": [],
-                "advisory_notes": [],
+                "advisory_notes": advisory_notes,
                 "lint_errors": [],
                 "retrieval_diagnostics": retrieval_diagnostics,
                 "timings_s": timings,
@@ -927,10 +975,17 @@ def run_local_pipeline(
         draft_prompt = _load_prompt("DRAFT-17.md")
 
         def _draft_one(item: dict[str, Any]) -> dict[str, Any]:
+            omitted_note = ""
+            if item["slice"]["omitted"]:
+                omitted_note = (
+                    "\n\nUnreviewed Sections Notice: The following authorities/commentary exceeded the context cap "
+                    "and were NOT supplied: " + ", ".join(item["slice"]["omitted"]) + ". "
+                    "Do not guess or summarize their contents; note explicitly that they were not reviewed and may be pertinent."
+                )
             user_msg = (
                 f"Client Facts / Question:\n{question}\n\n"
                 f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
-                f"Supplied Authority Excerpt:\n{item['slice']['text']}"
+                f"Supplied Authority Excerpt:\n{item['slice']['text']}{omitted_note}"
             )
             text, meta = pool.chat(
                 f"draft_{item['issue_id']}",
@@ -1343,12 +1398,21 @@ def run_local_pipeline(
         memo_md = parsers.normalize_commentary_hyphens(memo_md)
         all_slice_text = "\n".join(item["slice_text"] for item in issue_drafts)
         _, lint_errors = _lint_error_keys(memo_md, corpus_dir, known_corpus_text=all_slice_text)
+        if unreviewed_sections:
+            notice = (
+                "> **Unreviewed Authorities Notice:** This analysis did not review the following "
+                "section(s) or commentary block(s) because they exceeded the single-slice context cap; "
+                "they may be pertinent and should be checked directly: `"
+                + "`, `".join(unreviewed_sections)
+                + "`.\n\n"
+            )
+            memo_md = notice + memo_md
         timings["stage6_lint_s"] = round(time.monotonic() - t0, 3)
         timings["total_s"] = round(time.monotonic() - t_all, 3)
 
         if has_indeterminate or split_res["plan_fallback"]:
             disposition = "incomplete"
-        elif lint_errors or has_unrepaired_unsafe or unresolved_deps or any(
+        elif lint_errors or has_unrepaired_unsafe or unresolved_deps or unreviewed_sections or any(
             n["verdict"] in ("genuine", "indeterminate") for n in advisory_notes
         ):
             disposition = "needs_review"
@@ -1365,6 +1429,7 @@ def run_local_pipeline(
             "evidence": list(evidence_by_key.values()),
             "issue_provenance": issue_provenance,
             "unresolved_dependencies": unresolved_deps,
+            "unreviewed_sections": unreviewed_sections,
             "missing_facts": missing_facts,
             "review_coverage": review_coverage,
             "repairs": repairs_log,

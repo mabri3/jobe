@@ -733,6 +733,8 @@ def slice_issue_packet(
     issue_sections: dict[str, list[str]],
     bundles: dict[str, dict[str, Any]],
     max_chars: int = 25000,
+    *,
+    include_other_siblings: bool = True,
 ) -> dict[str, Any]:
     """Deterministically slice primary subsections + subsection-scoped commentary +
     applicable definitions + applicable prerequisite scope.
@@ -937,7 +939,8 @@ def slice_issue_packet(
                     gov_sibs.append(sib)
                 else:
                     other_sibs.append(sib)
-            for sib_id, _sib_path, s_type, s_head, s_doc, s_sl, s_el, s_body in prereq_sibs + gov_sibs + other_sibs:
+            sib_pool = prereq_sibs + gov_sibs + (other_sibs if include_other_siblings else [])
+            for sib_id, _sib_path, s_type, s_head, s_doc, s_sl, s_el, s_body in sib_pool:
                 body_str = str(s_body or "")
                 cand_block = f"### {sib_id} | {s_head}\n{body_str}"
                 if total + len(cand_block) + 2 <= max_chars:
