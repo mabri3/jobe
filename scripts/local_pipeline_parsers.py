@@ -634,7 +634,7 @@ def _slice_commentary_for_subsections(
     target_letters = {l.lower() for l in letters}
 
     sub_heading_re = re.compile(
-        rf"^(?:Paragraph\s+|Section\s+|§\s*)?(?:\b{re.escape(section)}|\b{re.escape(short_sec)})?\s*\(([a-z]{{1,2}})\)",
+        rf"^(?:[A-Z0-9IVXLC]+\.\s+)?(?:Paragraph\s+|Section\s+|§\s*)?(?:\b{re.escape(section)}|\b{re.escape(short_sec)})?\s*\(([a-z]{{1,2}})\)",
         re.IGNORECASE,
     )
 
@@ -674,6 +674,58 @@ def _slice_commentary_for_subsections(
     if preamble:
         return preamble + "\n\n" + "\n\n".join(matched_blocks), True
     return "\n\n".join(matched_blocks), True
+
+
+DEF_ITEM_START_RE = re.compile(
+    r"(?m)^\s*(?:##+\s*)?\((?:[a-z]{1,2}|\d{1,3})\)\s+(?:\*([^*\n]{2,70})\*|\"([^\"\n]{2,70})\"|\u201c([^\u201d\n]{2,70})\u201d|([A-Z][^.\n]{1,60}?)(?:\.|\s+means\b))"
+)
+
+
+def _narrow_definitions_body(def_body: str, reference_text_low: str) -> tuple[str, bool]:
+    """Narrow a multi-item definitions section/subsection to only the defined terms
+    that actually appear in `reference_text_low`.
+
+    Returns `(narrowed_body, was_narrowed)`. For single-item definitions, returns
+    `("", True)` if the defined term does not appear in `reference_text_low`.
+    """
+    if not def_body or not def_body.strip():
+        return def_body, False
+    matches = list(DEF_ITEM_START_RE.finditer(def_body))
+    if not matches:
+        return def_body, False
+
+    def _term_appears(raw_term: str) -> bool:
+        term = re.sub(r"\s+means\b.*", "", raw_term, flags=re.IGNORECASE).strip(" .,:;").lower()
+        if len(term) < 3:
+            return True
+        if term in reference_text_low:
+            return True
+        if term.endswith("s") and len(term) >= 4 and term[:-1] in reference_text_low:
+            return True
+        return False
+
+    if len(matches) == 1:
+        raw_term = next((g for g in matches[0].groups() if g), "")
+        if raw_term and not _term_appears(raw_term):
+            return "", True
+        return def_body, False
+
+    kept: list[str] = []
+    for idx, m in enumerate(matches):
+        start = m.start()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(def_body)
+        raw_term = next((g for g in m.groups() if g), "")
+        if not raw_term or _term_appears(raw_term):
+            kept.append(def_body[start:end].strip())
+
+    if not kept:
+        return "", True
+    if len(kept) == len(matches):
+        return def_body, False
+
+    first_line = def_body.splitlines()[0].strip()
+    header = first_line + "\n\n" if first_line.startswith("#") else ""
+    return header + "\n\n".join(kept), True
 
 
 def slice_issue_packet(
@@ -775,17 +827,25 @@ def slice_issue_packet(
                 str(primary["body"]),
             )
 
-        # Auto-attach linked official interpretations (subsection-scoped with distinct evidence ID)
+        # Auto-attach linked official interpretations (subsection-scoped with distinct evidence ID).
+        # Part-level appendices (no section number before `#`, e.g., preemption tables) are best-effort
+        # when unscoped and oversized so they never block unrelated subsection slices.
         for interp in bundle.get("interpretations") or []:
+            raw_interp_body = str(interp["body"])
             body, was_scoped = _slice_commentary_for_subsections(
-                str(interp["body"]), str(primary["section"]), letters
+                raw_interp_body, str(primary["section"]), letters
             )
             base_interp_id = str(interp["authority_id"])
+            is_part_level_appendix = "#" in base_interp_id and "." not in base_interp_id.split("#", 1)[0]
             scoped_id = (
                 f"{base_interp_id}:{','.join(sorted(l.lower() for l in letters))}"
                 if was_scoped and letters
                 else base_interp_id
             )
+            if is_part_level_appendix and not was_scoped and raw_interp_body.strip():
+                cand_block = f"### {scoped_id} | {interp['heading']}\n{body}"
+                if total + len(cand_block) + 2 > max_chars:
+                    continue
             if not _try_append(
                 scoped_id,
                 "official_interpretation",
@@ -810,30 +870,36 @@ def slice_issue_packet(
                 str(pscope["body"]),
             )
 
-        # Auto-attach applicable local definitions (REQUIRED — omission or empty body blocks).
-        # When subsection-scoped, narrow to definitions whose defined term appears in the sliced primary text.
+        # Auto-attach applicable local definitions (REQUIRED — empty body blocks).
+        # Narrow single- or multi-item definitions sections to terms appearing in the sliced text.
         sliced_primary_low = "\n".join(parts).lower()
         for def_row in bundle.get("local_definitions") or []:
-            def_body = str(def_row["body"])
-            if letters and def_body.strip():
-                first_ln = def_body.splitlines()[0].strip()
-                tm = re.match(
-                    r"^(?:##\s*)?\([a-z]{1,2}\)\s+(?:\*([^*\n]{2,60})\*|\"([^\"]{2,60})\"|\u201c([^\u201d]{2,60})\u201d|([A-Z][^.\n]{1,50})\.)",
-                    first_ln,
+            raw_def_body = str(def_row["body"])
+            if not raw_def_body.strip():
+                _try_append(
+                    str(def_row["authority_id"]),
+                    "regulation",
+                    str(def_row["heading"]),
+                    str(def_row["document_path"]),
+                    int(def_row["start_line"]),
+                    int(def_row["end_line"]),
+                    raw_def_body,
                 )
-                if tm:
-                    term = next((g for g in tm.groups() if g), "").strip().lower()
-                    term = re.sub(r"\s+means\b.*", "", term).strip(" .,:;")
-                    if len(term) >= 3 and term not in sliced_primary_low:
-                        continue
+                continue
+            def_body, was_narrowed = _narrow_definitions_body(raw_def_body, sliced_primary_low)
+            if was_narrowed and not def_body.strip():
+                continue
+            def_id = str(def_row["authority_id"])
+            scoped_def_id = f"{def_id}:narrowed" if was_narrowed else def_id
             _try_append(
-                str(def_row["authority_id"]),
+                scoped_def_id,
                 "regulation",
                 str(def_row["heading"]),
                 str(def_row["document_path"]),
                 int(def_row["start_line"]),
                 int(def_row["end_line"]),
                 def_body,
+                parent_authority_id=def_id if was_narrowed else None,
             )
 
         # After all required components are secured, best-effort attach within-section

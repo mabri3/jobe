@@ -53,10 +53,11 @@ PROMPT_VERSIONS = {
 }
 DEFAULT_LOCAL_HOST = "127.0.0.1"
 DEFAULT_LOCAL_PORT = 8080
-DEFAULT_MAX_PACKET_CHARS = 60000
-DEFAULT_MAX_SLICE_CHARS = 25000
+DEFAULT_MAX_PACKET_CHARS = 260000
+DEFAULT_MAX_HOP_PACKET_CHARS = 60000
+DEFAULT_MAX_SLICE_CHARS = 36000
 DEFAULT_MAX_VERIFIER_CHARS = 45000
-MIN_SUBSTANTIVE_PRIMARY_CHARS = 80
+MIN_SUBSTANTIVE_PRIMARY_CHARS = 40
 MIN_SUBSTANTIVE_COMMENTARY_CHARS = 120
 
 REPAIR_SYSTEM = """You are a surgical compliance memo editor.
@@ -599,6 +600,41 @@ def _number_lines(text: str) -> str:
     return "\n".join(f"LINE {i}: {l}" for i, l in enumerate(text.splitlines(), start=1))
 
 
+RELAXED_CFR_REF_RE = re.compile(
+    r"\b(\d{1,2})\s+C\.?\s?F\.?\s?R\.?\s*(?:§§?|sections?)?\s*(\d+\.\d+[A-Za-z0-9-]*)",
+    re.IGNORECASE,
+)
+RELAXED_USC_REF_RE = re.compile(
+    r"\b(\d{1,2})\s+U\.?\s?S\.?\s?C\.?\s*(?:§§?|sections?)?\s*(\d+[A-Za-z0-9-]*)",
+    re.IGNORECASE,
+)
+
+
+def _resolve_ref_in_sqlite(conn: sqlite3.Connection, ref: str) -> str | None:
+    """Resolve a canonical ID or CFR/USC citation string against SQLite primary authorities."""
+    raw = str(ref or "").strip()
+    if not raw:
+        return None
+    low = raw.lower()
+    row = conn.execute(
+        "SELECT authority_id FROM authorities WHERE authority_id = ? AND source_type IN ('statute', 'regulation') AND paragraph_path = ''",
+        (low,),
+    ).fetchone()
+    if row:
+        return str(row[0])
+    m_cfr = ai.CFR_XREF_RE.search(raw) or RELAXED_CFR_REF_RE.search(raw)
+    if m_cfr:
+        hits = ai.resolve_authority(conn, m_cfr.group(2), title=m_cfr.group(1), source_type="regulation")
+        if len(hits) == 1:
+            return str(hits[0]["authority_id"])
+    m_usc = ai.USC_XREF_RE.search(raw) or RELAXED_USC_REF_RE.search(raw)
+    if m_usc:
+        hits = ai.resolve_authority(conn, m_usc.group(2), title=m_usc.group(1), source_type="statute")
+        if len(hits) == 1:
+            return str(hits[0]["authority_id"])
+    return None
+
+
 def run_local_pipeline(
     question: str,
     pool: ResilientEndpointPool,
@@ -608,7 +644,9 @@ def run_local_pipeline(
     embed_url: str | None = None,
     query_vector: list[float] | None = None,
     max_packet_chars: int = DEFAULT_MAX_PACKET_CHARS,
+    max_hop_packet_chars: int = DEFAULT_MAX_HOP_PACKET_CHARS,
     max_slice_chars: int = DEFAULT_MAX_SLICE_CHARS,
+    preflight_only: bool = False,
 ) -> dict[str, Any]:
     """Execute the full 6-stage local compliance pipeline and return schema_version '2.0' JSON."""
     run_id = str(uuid.uuid4())
@@ -630,7 +668,7 @@ def run_local_pipeline(
         # ── Stage 1: Candidate Discovery -> Controlling-Authority Selector -> Multi-Section 1-Hop ──
         t0 = time.monotonic()
         candidates, retrieval_mode = _discover_candidate_authorities(
-            conn, question, top_k=8, embed_url=embed_url, query_vector=query_vector
+            conn, question, top_k=12, embed_url=embed_url, query_vector=query_vector
         )
         valid_ids = {c["authority_id"] for c in candidates}
         cand_lines = "\n".join(
@@ -646,23 +684,28 @@ def run_local_pipeline(
             reasoning_effort="low",
         )
         sel_parsed = parsers.parse_selector_output(sel_text, valid_ids, max_selected=4)
-        selected_ids = sel_parsed["selected"]
+        selected_ids = list(sel_parsed["selected"])
         selector_fallback = bool(sel_parsed["fallback"])
         if selector_fallback and candidates:
             selected_ids = [c["authority_id"] for c in candidates[:2]]
 
-        # Reconcile rejected selector IDs and explicit question citations against SQLite
-        missing_from_selector: list[str] = list(sel_parsed.get("missing_authorities") or [])
-        for rej in sel_parsed.get("rejected") or []:
-            if not conn.execute("SELECT 1 FROM authorities WHERE authority_id = ?", (rej,)).fetchone():
-                if rej not in missing_from_selector:
-                    missing_from_selector.append(rej)
+        # Reconcile selector missing_authorities, rejected IDs, and explicit question citations against SQLite.
+        # If a requested authority actually exists in SQLite (was simply outside the top-K shortlist),
+        # promote it into selected_ids instead of falsely blocking.
+        missing_from_selector: list[str] = []
+        for raw_ref in list(sel_parsed.get("missing_authorities") or []) + list(sel_parsed.get("rejected") or []):
+            resolved = _resolve_ref_in_sqlite(conn, raw_ref)
+            if resolved:
+                if resolved not in selected_ids and len(selected_ids) < 6:
+                    selected_ids.append(resolved)
+            elif raw_ref not in missing_from_selector:
+                missing_from_selector.append(raw_ref)
         for qmiss in ai.find_missing_question_citations(conn, question):
             if qmiss not in missing_from_selector:
                 missing_from_selector.append(qmiss)
 
         hop_res = ai.expand_one_hop_multi(
-            conn, selected_ids, max_per_source=2, max_packet_chars=max_packet_chars
+            conn, selected_ids, max_per_source=2, max_packet_chars=min(max_packet_chars, max_hop_packet_chars)
         )
         all_auth_ids = hop_res["all_authorities"]
 
@@ -683,11 +726,16 @@ def run_local_pipeline(
         }
 
         # ── Stage 1.5: Mandatory Evidence-Sufficiency Gate (Strictly Enforced) ──
+        effective_max_packet_chars = (
+            max_packet_chars + 60000 * max(0, len(bundles) - 1)
+            if max_packet_chars == DEFAULT_MAX_PACKET_CHARS
+            else max_packet_chars
+        )
         gate = run_evidence_sufficiency_gate(
             bundles,
             missing_from_selector,
             hop_res["unresolved_dependencies"],
-            max_packet_chars=max_packet_chars,
+            max_packet_chars=effective_max_packet_chars,
         )
         unresolved_deps = gate["unresolved_dependencies"]
         if not gate["passed"]:
@@ -720,7 +768,7 @@ def run_local_pipeline(
         # ── Stage 2: Intake Decomposition (SPLIT-18) & Deterministic Slicing ──
         t0 = time.monotonic()
         whole_sections = {aid: [] for aid in gate["valid_authority_ids"] if aid in bundles}
-        whole_slice = parsers.slice_issue_packet(conn, whole_sections, bundles, max_chars=max_slice_chars)
+        whole_slice = parsers.slice_issue_packet(conn, whole_sections, bundles, max_chars=min(max_slice_chars, 25000))
         if whole_sections and not whole_slice["over_budget"] and not whole_slice["truncated"]:
             # Entire authority bundle fits cleanly in one slice — draft cohesively without artificial sub-issue blind spots
             primary_title = bundles[selected_ids[0]]["primary"]["heading"] if selected_ids and selected_ids[0] in bundles else "Regulatory Compliance Analysis"
@@ -833,6 +881,37 @@ def run_local_pipeline(
                 "memo_markdown": "",
                 "evidence": list(evidence_by_key.values()),
                 "issue_provenance": [],
+                "unresolved_dependencies": unresolved_deps,
+                "missing_facts": missing_facts,
+                "review_coverage": review_coverage,
+                "repairs": [],
+                "advisory_notes": [],
+                "lint_errors": [],
+                "retrieval_diagnostics": retrieval_diagnostics,
+                "timings_s": timings,
+            }
+
+        if preflight_only:
+            timings["total_s"] = round(time.monotonic() - t_all, 3)
+            return {
+                "schema_version": "2.0",
+                "run_id": run_id,
+                "corpus_version": corpus_version,
+                "prompt_versions": PROMPT_VERSIONS,
+                "disposition": "preflight_ok" if not split_res["plan_fallback"] else "preflight_fallback",
+                "memo_markdown": "",
+                "evidence": list(evidence_by_key.values()),
+                "issue_provenance": [
+                    {
+                        "issue_id": it["issue_id"],
+                        "title": it["title"],
+                        "authority_ids": it["slice"]["authority_ids"],
+                        "slice_chars": it["slice"]["chars"],
+                        "truncated": it["slice"]["truncated"],
+                        "omitted": it["slice"]["omitted"],
+                    }
+                    for it in issue_slices
+                ],
                 "unresolved_dependencies": unresolved_deps,
                 "missing_facts": missing_facts,
                 "review_coverage": review_coverage,

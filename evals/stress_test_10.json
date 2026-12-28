@@ -1,0 +1,52 @@
+[
+  {
+    "id": "S01",
+    "regime": "Reg CC (12 CFR Part 229)",
+    "question": "A consumer opens a brand-new checking account and deposits a $12,000 cashier's check in person at a branch. How much must be available on the next business day, what exception holds can the bank apply to the remainder, and what must the bank include in its hold notice and when must it be sent?"
+  },
+  {
+    "id": "S02",
+    "regime": "BSA/AML (31 CFR Parts 1010 & 1020)",
+    "question": "A bank customer makes three cash deposits of $4,000 each across two branches on the same business day and tells the teller they want to avoid paperwork. What are the bank's Currency Transaction Report (CTR) and Suspicious Activity Report (SAR) filing obligations, deadlines, and confidentiality restrictions?"
+  },
+  {
+    "id": "S03",
+    "regime": "Cross-Regime (E-SIGN + Reg B)",
+    "question": "An online lender denies a consumer's personal loan application and wants to deliver the adverse action notice exclusively by email or inside its web portal. What consumer consent and disclosure steps are required under E-SIGN and Regulation B before electronic delivery is valid, and what happens if the consumer withdraws consent?"
+  },
+  {
+    "id": "S04",
+    "regime": "Reg F (12 CFR Part 1006)",
+    "question": "A third-party debt collector calls a consumer about two separate defaulted credit card accounts. Under Regulation F, how does the 7-in-7 telephone call frequency presumption apply across multiple debts, what hours are presumed inconvenient, and what must the collector include in an email or text message so the consumer can opt out?"
+  },
+  {
+    "id": "S05",
+    "regime": "FDIC Signage & Pass-Through Insurance (12 CFR Parts 328 & 330)",
+    "question": "A non-bank FinTech partners with an FDIC-insured bank to offer a mobile checking account. What FDIC digital signage and non-deposit/non-bank disclosure rules apply under 12 CFR Part 328, and what recordkeeping and titling requirements must be satisfied for customer funds held in an omnibus FBO account to qualify for pass-through deposit insurance under 12 CFR Part 330?"
+  },
+  {
+    "id": "S06",
+    "regime": "GLBA Privacy & FTC Safeguards (12 CFR Part 1016 & 16 CFR Part 314)",
+    "question": "A non-bank FinTech lender plans to share customer transaction data with unaffiliated marketing partners and also wants to prepare for a potential security incident affecting 1,000 customers. What privacy notice and opt-out rules apply under Regulation P, and what information security program and breach notification obligations apply under the FTC Safeguards Rule?"
+  },
+  {
+    "id": "S07",
+    "regime": "FCRA / Reg V (15 U.S.C. 1681 & 12 CFR Part 1022)",
+    "question": "An online lender approves a consumer's credit card application at a materially higher APR than its standard rate based on a consumer credit report, and later receives a direct written dispute from the consumer claiming a reported late payment is inaccurate. What risk-based pricing notice (or credit score exception notice) obligations apply at origination, and what direct-dispute investigation duties and deadlines apply to the furnisher?"
+  },
+  {
+    "id": "S08",
+    "regime": "Reg DD (12 CFR Part 1030)",
+    "question": "A neobank wants to advertise 'Up to 5.00% APY' on a tiered consumer savings account with a 'Free Checking' bundle, and later plans to increase its monthly maintenance fee. What advertising trigger terms and 'free' account restrictions apply under Regulation DD, and what advance change-in-terms notice is required before the fee increase takes effect?"
+  },
+  {
+    "id": "S09",
+    "regime": "TCPA & FTC Credit Practices (47 CFR 64.1200 & 16 CFR Part 444)",
+    "question": "A FinTech lender wants to send automated promotional SMS messages and automated payment-reminder texts to consumers' cell phones, and also requires a cosigner on certain consumer installment loans. What consent and opt-out rules apply to the marketing versus informational texts under 47 CFR 64.1200, and what mandatory cosigner disclosure requirements apply under the FTC Credit Practices Rule?"
+  },
+  {
+    "id": "S10",
+    "regime": "Out-of-Corpus Boundary Test (California State Law)",
+    "question": "Under the California Rosenthal Fair Debt Collection Practices Act and the California Consumer Privacy Act (CCPA/CPRA), what statutory penalties and data-deletion response deadlines apply to a first-party FinTech lender collecting its own debts from California residents?"
+  }
+]
