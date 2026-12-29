@@ -568,7 +568,7 @@ class TestPhase2LocalPipeline(unittest.TestCase):
 
     def test_13_prompts_contain_zero_hardcoded_regulation_numbers(self) -> None:
         cfr_re = re.compile(r"\b(?:1005|1006|1016|1022|1024|1026|1681|7001|229)\.\d+|\b15usc:\d+|\b12cfr:\d+")
-        for name in ("SELECT-AUTHORITIES-1.md", "SPLIT-18.md", "DRAFT-17.md", "REVIEW-21.md", "CONTRADICTION-23.md", "VERIFY-24.md"):
+        for name in ("SELECT-AUTHORITIES-1.md", "SPLIT-18.md", "DRAFT-17.md", "REVIEW-21.md", "OMISSION-25.md", "CONTRADICTION-23.md", "VERIFY-24.md"):
             text = (PROMPTS_DIR / name).read_text(encoding="utf-8")
             self.assertIsNone(cfr_re.search(text), f"Hardcoded regulation/statute number found in prompts/{name}")
 
@@ -1373,6 +1373,194 @@ class TestPhase2LocalPipeline(unittest.TestCase):
             self.assertTrue(
                 any("stage5_indeterminate_candidate" in b for b in res_s5["readiness_blockers"])
             )
+
+    def test_22_safety_v2_routing_omissions_coverage_and_guards(self) -> None:
+        """Regression suite for the 5-item Safety V2 batch (positive & negative controls)."""
+        conn = sqlite3.connect(CORPUS_DIR / ".corpus_index.sqlite")
+        try:
+            # 1a. C38 routing: 12cfr:1026.9(c) attaches cross-referenced 12cfr:1026.9(g) even with include_other_siblings=False
+            b_9 = lp.ai.load_authority_bundle(conn, "12cfr:1026.9")
+            sl_9c = parsers.slice_issue_packet(
+                conn,
+                {"12cfr:1026.9": ["c"]},
+                {"12cfr:1026.9": b_9},
+                max_chars=110000,
+                include_other_siblings=False,
+                include_commentary=False,
+            )
+            self.assertIn("12cfr:1026.9(g)", sl_9c["authority_ids"])
+            self.assertIn("after the occurrence of the events", sl_9c["text"])
+            g_rec = next(r for r in sl_9c["evidence_records"] if r["authority_id"] == "12cfr:1026.9(g)")
+            self.assertEqual(g_rec.get("attached_via"), "same_section_xref")
+
+            # 1b. C25 narrowing: 12cfr:1005.30(e) preserves nested (2) Exclusions from coverage ($15 threshold)
+            b_33 = lp.ai.load_authority_bundle(conn, "12cfr:1005.33")
+            sl_33 = parsers.slice_issue_packet(
+                conn,
+                {"12cfr:1005.33": ["a"]},
+                {"12cfr:1005.33": b_33},
+                max_chars=40000,
+            )
+            self.assertIn("Exclusions from coverage", sl_33["text"])
+            self.assertIn("$15", sl_33["text"])
+
+            # 2a. Deterministic citation-only repair: accepts C39 52(a)(1)-5 -> 52(a)(2)-5 (security deposits),
+            #     rejects unrelated valid citation 52(a)(2)-1 (negative control).
+            b_52 = lp.ai.load_authority_bundle(conn, "12cfr:1026.52")
+            sl_52 = parsers.slice_issue_packet(
+                conn,
+                {"12cfr:1026.52": ["a"]},
+                {"12cfr:1026.52": b_52},
+                max_chars=60000,
+            )
+            orig_line = "Security deposits used to secure a credit card account are excluded from the fee cap (comment 52(a)(1)-5)."
+            good_repl = "Security deposits used to secure a credit card account are excluded from the fee cap (comment 52(a)(2)-5)."
+            bad_topic_repl = "Security deposits used to secure a credit card account are excluded from the fee cap (comment 52(a)(2)-1)."
+            self.assertTrue(
+                lp._is_deterministic_citation_only_repair(
+                    [{"line": 1, "original": orig_line, "replacement": good_repl}],
+                    sl_52["text"],
+                    CORPUS_DIR,
+                )
+            )
+            self.assertFalse(
+                lp._is_deterministic_citation_only_repair(
+                    [{"line": 1, "original": orig_line, "replacement": bad_topic_repl}],
+                    sl_52["text"],
+                    CORPUS_DIR,
+                )
+            )
+        finally:
+            conn.close()
+
+        # 2b. No-op edit filtering in apply_guarded_line_patch
+        noop_draft = "Line 1 stays identical under 12 CFR § 1005.17(b)."
+        noop_hash = hashlib.sha256(noop_draft.encode("utf-8")).hexdigest()
+        noop_res = parsers.apply_guarded_line_patch(
+            noop_draft, noop_hash, {1}, f"LINE 1: {noop_draft}", lambda _t: set()
+        )
+        self.assertFalse(noop_res["accepted"])
+        self.assertIn("no-op", noop_res["reason"])
+
+        # 2c. Currency guard blocks vacated carve-out operative assertion, allows vacated-notice prose
+        vac_warns = [{"authority_id": "12cfr:1026.52", "subsection": "(b)", "status": "vacated", "summary": "Vacated."}]
+        self.assertIsNotNone(
+            lp._check_repair_currency_guard(
+                ["The pre-existing smaller-issuer carve-out remains operative under § 1026.52(b)."],
+                vac_warns,
+            )
+        )
+        self.assertIsNone(
+            lp._check_repair_currency_guard(
+                ["Under 12 CFR § 1026.52(b), the 2024 rule was vacated and pre-existing rules apply."],
+                vac_warns,
+            )
+        )
+
+        # 3a. Memo-wide coverage map strips redundant answered local disclaimers while preserving unavailable/vacated warnings
+        drafts_cov = [
+            {
+                "issue_id": "issue_1",
+                "authority_ids": ["12cfr:1005.18"],
+                "draft": (
+                    "Prepaid fees are governed by 12 CFR § 1005.18(b).\n"
+                    "Error resolution under 12 CFR § 1005.11 is not in the supplied excerpt and not answered here.\n"
+                    "State licensing under 12 CFR § 9999.1 is not in the supplied excerpt and not answered here.\n"
+                    "Late fee caps under 12 CFR § 1026.52(b) are not in the supplied excerpt and not answered here."
+                ),
+            },
+            {
+                "issue_id": "issue_2",
+                "authority_ids": ["12cfr:1005.11"],
+                "draft": "Under 12 CFR § 1005.11(c), the institution must investigate within 10 business days.",
+            },
+        ]
+        recon = parsers.reconcile_scope_disclaimers_with_coverage_map(
+            drafts_cov,
+            authority_status_warnings=vac_warns,
+        )
+        self.assertEqual(len(recon["removed_disclaimers"]), 1)
+        self.assertEqual(recon["removed_disclaimers"][0]["sections"], ["1005.11"])
+        self.assertNotIn("1005.11 is not in the supplied excerpt", drafts_cov[0]["draft"])
+        self.assertIn("9999.1", drafts_cov[0]["draft"])
+        self.assertIn("1026.52(b)", drafts_cov[0]["draft"])
+
+        # 3b. Same-subsection grouper catches C24-style opposite rules on 12 CFR § 1005.18(b)(2)(ix)(B)
+        memo_contra = (
+            "## Section 1\n\n"
+            "Under 12 CFR § 1005.18(b)(2)(ix)(B), if only one additional fee type qualifies, the issuer must disclose that one fee type.\n\n"
+            "## Section 2\n\n"
+            "Under 12 CFR § 1005.18(b)(2)(ix)(B), if fewer than two fee types qualify, no disclosure is required."
+        )
+        prov_contra = [
+            {"issue_id": "i1", "start_line": 1, "end_line": 3, "authority_ids": ["12cfr:1005.18(b)"]},
+            {"issue_id": "i2", "start_line": 5, "end_line": 7, "authority_ids": ["12cfr:1005.18(b)"]},
+        ]
+        pairs = parsers.group_same_subsection_paragraphs(memo_contra, prov_contra)
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0]["subsection"], "1005.18(b)(2)(ix)(b)")
+        self.assertEqual(pairs[0]["paragraphs"], [2, 4])
+
+        # 4 & 5. Stage 4.5 OMISSION-25 INSERT_AFTER + verified insertion & unresolved_omissions readiness blocker
+        om_ok = parsers.parse_omission_findings(
+            "VERDICT: MISSING_OBLIGATIONS\n\nOMISSION\nRULE: 12 CFR § 1005.17(b)(1)(iv)\n"
+            "INSERT_AFTER: 1\nMISSING_ELEMENT: Written or electronic confirmation\n"
+            "ADD_TEXT: Written or electronic confirmation of consent must be provided under 12 CFR § 1005.17(b)(1)(iv)."
+        )
+        self.assertEqual(om_ok["verdict"], "missing_obligations")
+        self.assertEqual(om_ok["omissions"][0]["insert_after"], 1)
+
+        def mock_omission_e2e(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Overdraft Opt-In",
+                        "question": "Opt-in prerequisites",
+                        "sections": {"12cfr:1005.17": ["b"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return "Under 12 CFR § 1005.17(b)(1), affirmative consent is required before charging overdraft fees.", meta
+            if stage == "omission_issue_1":
+                return (
+                    "VERDICT: MISSING_OBLIGATIONS\n\nOMISSION\nRULE: 12 CFR § 1005.17(b)(1)(iv)\n"
+                    "INSERT_AFTER: 1\nMISSING_ELEMENT: Written or electronic confirmation\n"
+                    "ADD_TEXT: Written or electronic confirmation of consent must be provided under 12 CFR § 1005.17(b)(1)(iv)."
+                ), meta
+            return "VERDICT: CLEAN", meta
+
+        res_om = lp.run_local_pipeline(
+            "Overdraft opt-in prerequisites",
+            lp.ResilientEndpointPool(chat_fn=mock_omission_e2e),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+            enable_omission_check=True,
+        )
+        self.assertEqual(res_om["disposition"], "ready_for_counsel")
+        self.assertIn("Written or electronic confirmation", res_om["memo_markdown"])
+        self.assertTrue(any(r.get("repair_type") == "omission_insertion" and r["accepted"] for r in res_om["repairs"]))
+
+        # Negative control: failed omission verification triggers unresolved_omissions readiness blocker
+        def mock_omission_fail(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            if stage == "verify_omission_issue_1":
+                return (
+                    "VERDICT: NEEDS_FIX\n\nFINDING\nSEVERITY: unsafe\nLINES: 2\n"
+                    "RULE: 12 CFR § 1005.17(b)(1)(iv)\nPROBLEM: Unsupported text.\nFIX: Fix."
+                ), {"finish_reason": "stop"}
+            return mock_omission_e2e(stage, system, user, **kwargs)
+
+        res_om_fail = lp.run_local_pipeline(
+            "Overdraft opt-in prerequisites",
+            lp.ResilientEndpointPool(chat_fn=mock_omission_fail),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+            enable_omission_check=True,
+        )
+        self.assertEqual(res_om_fail["disposition"], "needs_review")
+        self.assertIn("unresolved_omissions:issue_1", res_om_fail["readiness_blockers"])
 
 
 if __name__ == "__main__":

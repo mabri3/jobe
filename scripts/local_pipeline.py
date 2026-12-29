@@ -48,6 +48,7 @@ PROMPT_VERSIONS = {
     "split": "v18",
     "draft": "v17",
     "review": "v21",
+    "omission": "v25",
     "spotter": "v23",
     "verify": "v24",
 }
@@ -702,6 +703,189 @@ def _lint_error_keys(
     return keys, all_errs
 
 
+VACATED_OPERATIVE_ASSERTION_RE = re.compile(
+    r"\b(?:carve[- ]?out|smaller[- ]issuer|safe[- ]harbor\s+(?:amount|threshold|cap|fee)|\$\s*8\b|2024\s+(?:rule|amendment|final\s+rule))\b"
+    r"[^.\n]{0,80}\b(?:remains?\s+(?:operative|in\s+effect|applicable|valid|binding)|is\s+(?:currently\s+)?(?:operative|in\s+effect)|continues?\s+to\s+(?:apply|govern))",
+    re.IGNORECASE,
+)
+CONTENT_STOPWORDS = {
+    "this", "that", "with", "from", "under", "section", "paragraph", "comment", "comments",
+    "rule", "rules", "must", "shall", "have", "been", "were", "will", "would", "could",
+    "should", "their", "there", "these", "those", "which", "where", "when", "what", "into",
+    "about", "after", "before", "other", "such", "only", "also", "does", "more", "less",
+    "than", "then", "they", "them", "some", "each", "both", "either", "neither", "through",
+}
+
+
+def _check_repair_currency_guard(
+    texts: list[str],
+    item_status_warns: list[dict[str, Any]],
+) -> str | None:
+    """Block Stage 4/4.5/5 edits asserting that a vacated/stayed rule or carve-out remains operative."""
+    has_vac_or_stay = any(
+        str(w.get("status") or "").lower() in ("vacated", "stayed")
+        for w in (item_status_warns or [])
+    )
+    if not has_vac_or_stay:
+        return None
+    for txt in texts:
+        m = VACATED_OPERATIVE_ASSERTION_RE.search(txt or "")
+        if m:
+            return f"currency_guard_violation: edit asserts vacated/stayed provision remains operative ({m.group(0)[:100]!r})"
+    return None
+
+
+def _strip_citations_for_prose_diff(line: str) -> str:
+    s = parsers.BAD_COMMENT_MID_HYPHEN_RE.sub(" ", line)
+    s = parsers.BAD_COMMENT_HYPHEN_RE.sub(" ", s)
+    s = parsers.COMMENT_PINPOINT_RE.sub(" ", s)
+    for c in sorted(legal_lint.find_citations(s), key=lambda x: len(x.text), reverse=True):
+        s = s.replace(c.text, " ")
+    s = re.sub(r"§+\s*\d+(?:\.\d+)?(?:\([a-z0-9]+\))*", " ", s, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _extract_commentary_passage(slice_text: str, path_key: str, num: str) -> list[str]:
+    """Return matching numbered comment passage(s) under heading `path_key` in `slice_text`."""
+    matches: list[str] = []
+    in_comm = False
+    cur_path: str | None = None
+    lines = slice_text.splitlines()
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
+        if stripped.startswith("### "):
+            in_comm = ("#supp-i" in stripped.lower() or "#appendix-e" in stripped.lower())
+            cur_path = None
+            i += 1
+            continue
+        if not in_comm:
+            i += 1
+            continue
+        htext: str | None = None
+        m_md = re.match(r"^#{2,5}\s+(.+?)\s*$", stripped)
+        if m_md:
+            htext = m_md.group(1).strip()
+        else:
+            m_it = re.match(r"^\*([^*\n]{2,180})\*\s*$", stripped)
+            if m_it:
+                htext = m_it.group(1).strip()
+        if htext:
+            hm = parsers.COMMENT_HEADING_PATH_RE.match(htext)
+            cur_path = hm.group(1).lower() if hm else None
+            i += 1
+            continue
+        if cur_path == path_key.lower() and re.match(rf"^{re.escape(num)}\.\s+", stripped):
+            buf = [stripped]
+            j = i + 1
+            while j < len(lines):
+                nxt = lines[j].strip()
+                if not nxt:
+                    j += 1
+                    continue
+                if nxt.startswith("#") or re.match(r"^\d+\.\s+", nxt) or re.match(r"^\*[^*\n]{2,180}\*\s*$", nxt):
+                    break
+                buf.append(nxt)
+                j += 1
+            matches.append(" ".join(buf))
+            i = j
+            continue
+        i += 1
+    return matches
+
+
+def _is_deterministic_citation_only_repair(
+    edits: list[dict[str, Any]],
+    slice_text: str,
+    corpus_dir: Path,
+) -> bool:
+    """Accept a citation-only repair deterministically ONLY when all 4 safeguards hold:
+      1. Diff modifies only citations (unchanged non-citation prose).
+      2. Original line fails deterministic lint and replacement line passes lint.
+      3. Replacement pinpoint resolves uniquely in `slice_text`.
+      4. Replacement source passage shares >= 2 non-stopword content tokens (len >= 4)
+         with the unchanged sentence prose.
+    """
+    if not edits:
+        return False
+    for ed in edits:
+        orig = str(ed.get("original") or "")
+        repl = str(ed.get("replacement") or "")
+        prose_orig = _strip_citations_for_prose_diff(orig)
+        prose_repl = _strip_citations_for_prose_diff(repl)
+        if not prose_orig or prose_orig != prose_repl:
+            return False
+        orig_errs, _ = _lint_error_keys(orig, corpus_dir, known_corpus_text=slice_text)
+        repl_errs, _ = _lint_error_keys(repl, corpus_dir, known_corpus_text=slice_text)
+        if not orig_errs or repl_errs:
+            return False
+
+        prose_tokens = {
+            t for t in re.findall(r"[a-z]{4,}", prose_orig.lower())
+            if t not in CONTENT_STOPWORDS
+        }
+        if len(prose_tokens) < 2:
+            return False
+
+        orig_comm = {(m.group(1).lower(), m.group(2)) for m in parsers.COMMENT_PINPOINT_RE.finditer(orig)}
+        repl_comm = [(m.group(1).lower(), m.group(2)) for m in parsers.COMMENT_PINPOINT_RE.finditer(repl)]
+        changed_comm = [c for c in repl_comm if c not in orig_comm]
+
+        orig_cites = {c.text.lower() for c in legal_lint.find_citations(orig)}
+        changed_cites = [c for c in legal_lint.find_citations(repl) if c.text.lower() not in orig_cites]
+
+        if not changed_comm and not changed_cites:
+            return False
+
+        slice_paras = [p for p in slice_text.splitlines() if len(p.strip()) >= 40]
+        n_paras = max(1, len(slice_paras))
+
+        def _is_distinctive(tok: str) -> bool:
+            if n_paras < 4:
+                return True
+            hits = sum(1 for p in slice_paras if tok in p.lower())
+            return (hits / n_paras) < 0.20
+
+        def _passes_topic_overlap(passage: str) -> bool:
+            p_tokens = {
+                t for t in re.findall(r"[a-z]{4,}", passage.lower())
+                if t not in CONTENT_STOPWORDS
+            }
+            shared = prose_tokens & p_tokens
+            if len(shared) < 2:
+                return False
+            # If the passage starts with an italicized run-in heading (e.g. `5. *Security deposits.*`),
+            # require at least one heading content token (or stem) to match the sentence.
+            m_title = re.match(r"^\d+\.\s*\*([^*\n]{2,120})\*", passage.strip())
+            if m_title:
+                title_toks = {
+                    t for t in re.findall(r"[a-z]{4,}", m_title.group(1).lower())
+                    if t not in CONTENT_STOPWORDS
+                }
+                if title_toks and not any(
+                    (tt in prose_tokens) or (tt.rstrip("s") in {pt.rstrip("s") for pt in prose_tokens})
+                    for tt in title_toks
+                ):
+                    return False
+            distinctive = [t for t in shared if _is_distinctive(t)]
+            return len(distinctive) >= 1
+
+        for path_key, num in changed_comm:
+            passages = _extract_commentary_passage(slice_text, path_key, num)
+            if len(passages) != 1 or not _passes_topic_overlap(passages[0]):
+                return False
+
+        for cite in changed_cites:
+            sec = cite.section.lower()
+            sec_blocks = [
+                blk for blk in re.split(r"(?m)(?=^###\s+)", slice_text)
+                if blk.strip() and f":{sec}" in blk.splitlines()[0].lower()
+            ]
+            if len(sec_blocks) != 1 or not _passes_topic_overlap(sec_blocks[0]):
+                return False
+    return True
+
+
 def _assemble_memo(issue_drafts: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """Assemble sub-issue drafts while preserving full per-issue provenance."""
     assembled_lines: list[str] = []
@@ -781,6 +965,7 @@ def run_local_pipeline(
     expanded_slice_chars: int = DEFAULT_EXPANDED_SLICE_CHARS,
     preflight_only: bool = False,
     save_stages_dir: Path | None = None,
+    enable_omission_check: bool | None = None,
 ) -> dict[str, Any]:
     """Execute the full 6-stage local compliance pipeline and return schema_version '2.0' JSON."""
     run_id = str(uuid.uuid4())
@@ -1640,9 +1825,8 @@ def run_local_pipeline(
 
             pre_repair_draft = iss["draft"]
             numbered = _number_lines(pre_repair_draft)
-            iss_status_note = _format_status_note(
-                _matching_status_warnings(iss["authority_ids"], status_entries)
-            )
+            iss_status_warns = _matching_status_warnings(iss["authority_ids"], status_entries)
+            iss_status_note = _format_status_note(iss_status_warns)
             findings_txt = "\n\n".join(
                 f"LINES: {', '.join(map(str, f['lines']))}\nRULE: {f['rule']}\nPROBLEM: {f['problem']}\nFIX: {f['fix']}"
                 for f in bound_targets
@@ -1691,8 +1875,66 @@ def run_local_pipeline(
                     "unrepaired_unsafe": local_unrepaired_unsafe,
                 }
 
-            # Mandatory pointed post-repair verification of ONLY the edited line(s) against the authority slice
+            currency_err = _check_repair_currency_guard(
+                [ed["replacement"] for ed in patch_res["edits"]], iss_status_warns
+            )
+            if currency_err:
+                local_unrepaired_unsafe = True
+                local_repairs.append({
+                    "issue_id": iss["issue_id"],
+                    "edits_attempted": patch_res["edits"],
+                    "findings": bound_targets,
+                    "reason": currency_err,
+                    "accepted": False,
+                    "verified": False,
+                    "rolled_back": True,
+                })
+                local_cov.append({
+                    "stage": f"review_{iss['issue_id']}",
+                    "status": "indeterminate",
+                    "verdict": "repair_rolled_back",
+                    "reason": currency_err,
+                    **retry_meta,
+                })
+                return {
+                    "cov": local_cov,
+                    "repairs": local_repairs,
+                    "indeterminate": local_indeterminate,
+                    "unrepaired_unsafe": local_unrepaired_unsafe,
+                }
+
             repaired_candidate = patch_res["draft"]
+            if _is_deterministic_citation_only_repair(patch_res["edits"], iss["slice_text"], corpus_dir):
+                iss["draft"] = repaired_candidate
+                for ed in patch_res["edits"]:
+                    ed_line = int(ed["line"])
+                    matched_problems = [
+                        f["problem"] for f in bound_targets if ed_line in (f.get("lines") or [])
+                    ]
+                    local_repairs.append({
+                        **ed,
+                        "issue_id": iss["issue_id"],
+                        "reason": "; ".join(matched_problems) if matched_problems else bound_targets[0]["problem"],
+                        "verification_mode": "deterministic_citation_only",
+                        "accepted": True,
+                        "verified": True,
+                        "rolled_back": False,
+                    })
+                local_cov.append({
+                    "stage": f"review_{iss['issue_id']}",
+                    "status": "completed",
+                    "verdict": "repaired_and_verified",
+                    "verification_mode": "deterministic_citation_only",
+                    **retry_meta,
+                })
+                return {
+                    "cov": local_cov,
+                    "repairs": local_repairs,
+                    "indeterminate": local_indeterminate,
+                    "unrepaired_unsafe": local_unrepaired_unsafe,
+                }
+
+            # Mandatory pointed post-repair verification of ONLY the edited line(s) against the authority slice
             edited_lines_txt = "\n\n".join(
                 f"LINE {ed['line']}:\n  BEFORE: {ed['original']}\n  AFTER:  {ed['replacement']}"
                 for ed in patch_res["edits"]
@@ -1818,9 +2060,202 @@ def run_local_pipeline(
                 has_unrepaired_unsafe = True
         timings["stage4_review_repair_s"] = round(time.monotonic() - t0, 3)
 
-        # Normalize mechanical commentary-hyphen typos before Stage 5 assembly so Stage 5 & 6 see final text
+        # ── Stage 4.5: Authority-First Omission Check (OMISSION-25) & Guarded INSERT_AFTER ──
+        unresolved_omissions: list[str] = []
+        run_omission_check = (pool._chat_fn is None) if enable_omission_check is None else bool(enable_omission_check)
+        if run_omission_check and (PROMPTS_DIR / "OMISSION-25.md").exists():
+            t0 = time.monotonic()
+            omission_prompt = _load_prompt("OMISSION-25.md")
+
+            def _check_omissions_one(item: dict[str, Any]) -> dict[str, Any]:
+                draft_hash = hashlib.sha256(item["draft"].encode("utf-8")).hexdigest()
+                item_warns = _matching_status_warnings(item["authority_ids"], status_entries)
+                status_note = _format_status_note(item_warns)
+                om_user = (
+                    f"Client Facts:\n{question}\n\n"
+                    f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
+                    f"Numbered Sub-Issue Draft:\n{_number_lines(item['draft'])}\n\n"
+                    f"Supplied Authority Excerpt:\n{item['slice_text']}{status_note}"
+                )
+                om_text, om_meta = pool.chat(
+                    f"omission_{item['issue_id']}",
+                    omission_prompt,
+                    om_user,
+                    temperature=0.0,
+                    max_tokens=4096,
+                    reasoning_effort="low",
+                )
+                om_parsed = parsers.parse_omission_findings(
+                    om_text, finish_reason=om_meta.get("finish_reason")
+                )
+                return {
+                    "issue": item,
+                    "draft_hash": draft_hash,
+                    "parsed": om_parsed,
+                    "status_warns": item_warns,
+                    "status_note": status_note,
+                }
+
+            with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_drafts)))) as ex:
+                om_results = list(ex.map(_check_omissions_one, issue_drafts))
+
+            for omr in om_results:
+                iss = omr["issue"]
+                om_parsed = omr["parsed"]
+                if om_parsed["verdict"] == "indeterminate":
+                    has_indeterminate = True
+                    review_coverage.append({
+                        "stage": f"omission_{iss['issue_id']}",
+                        "status": "indeterminate",
+                        "reason": om_parsed.get("reason"),
+                    })
+                    continue
+                if om_parsed["verdict"] == "complete":
+                    review_coverage.append({
+                        "stage": f"omission_{iss['issue_id']}",
+                        "status": "completed",
+                        "verdict": "complete",
+                    })
+                    continue
+
+                ins_res = parsers.apply_guarded_line_insertion(
+                    iss["draft"],
+                    omr["draft_hash"],
+                    om_parsed["omissions"],
+                    lambda txt: _lint_error_keys(txt, corpus_dir, known_corpus_text=iss["slice_text"])[0],
+                )
+                if not ins_res["accepted"]:
+                    unresolved_omissions.append(iss["issue_id"])
+                    repairs_log.append({
+                        "issue_id": iss["issue_id"],
+                        "repair_type": "omission_insertion",
+                        "reason": ins_res["reason"],
+                        "omissions": om_parsed["omissions"],
+                        "accepted": False,
+                        "verified": False,
+                        "rolled_back": False,
+                    })
+                    review_coverage.append({
+                        "stage": f"omission_{iss['issue_id']}",
+                        "status": "indeterminate",
+                        "verdict": "repair_rejected",
+                        "reason": ins_res["reason"],
+                    })
+                    continue
+
+                om_curr_err = _check_repair_currency_guard(
+                    [ins["add_text"] for ins in ins_res["insertions"]], omr["status_warns"]
+                )
+                if om_curr_err:
+                    unresolved_omissions.append(iss["issue_id"])
+                    repairs_log.append({
+                        "issue_id": iss["issue_id"],
+                        "repair_type": "omission_insertion",
+                        "insertions_attempted": ins_res["insertions"],
+                        "reason": om_curr_err,
+                        "accepted": False,
+                        "verified": False,
+                        "rolled_back": True,
+                    })
+                    review_coverage.append({
+                        "stage": f"omission_{iss['issue_id']}",
+                        "status": "indeterminate",
+                        "verdict": "repair_rolled_back",
+                        "reason": om_curr_err,
+                    })
+                    continue
+
+                om_edited_txt = "\n\n".join(
+                    f"LINE {ins['inserted_line']} (inserted after LINE {ins['insert_after']}):\n"
+                    f"  BEFORE: <omitted mandatory element: {ins['missing_element']}>\n"
+                    f"  AFTER:  {ins['add_text']}"
+                    for ins in ins_res["insertions"]
+                )
+                om_findings_txt = "\n\n".join(
+                    f"INSERT_AFTER: {ins['insert_after']}\nRULE: {ins['rule']}\nMISSING_ELEMENT: {ins['missing_element']}\nADD_TEXT: {ins['add_text']}"
+                    for ins in ins_res["insertions"]
+                )
+                om_vtext, om_vmeta = pool.chat(
+                    f"verify_omission_{iss['issue_id']}",
+                    VERIFY_REPAIR_SYSTEM,
+                    f"Client Facts:\n{question}\n\n"
+                    f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}\n\n"
+                    f"Targeted Findings:\n{om_findings_txt}\n\n"
+                    f"Edited Lines (Before -> After):\n{om_edited_txt}\n\n"
+                    f"Supplied Authority Excerpt:\n{iss['slice_text']}{omr['status_note']}",
+                    temperature=0.0,
+                    max_tokens=2048,
+                    reasoning_effort="low",
+                )
+                om_vparsed = parsers.parse_review_findings(
+                    om_vtext, finish_reason=om_vmeta.get("finish_reason")
+                )
+                om_rem_unsafe = [
+                    f for f in (om_vparsed.get("findings") or []) if f.get("severity") == "unsafe"
+                ]
+                om_vpassed = om_vparsed["verdict"] == "clean" or (
+                    om_vparsed["verdict"] == "needs_fix" and not om_rem_unsafe
+                )
+                if om_vpassed:
+                    iss["draft"] = ins_res["draft"]
+                    for ins in ins_res["insertions"]:
+                        repairs_log.append({
+                            "issue_id": iss["issue_id"],
+                            "repair_type": "omission_insertion",
+                            "line": ins["inserted_line"],
+                            "insert_after": ins["insert_after"],
+                            "original": "",
+                            "replacement": ins["add_text"],
+                            "reason": f"Missing obligation ({ins['rule']}): {ins['missing_element']}",
+                            "accepted": True,
+                            "verified": True,
+                            "rolled_back": False,
+                        })
+                    review_coverage.append({
+                        "stage": f"omission_{iss['issue_id']}",
+                        "status": "completed",
+                        "verdict": "inserted_and_verified",
+                        "insertions_count": len(ins_res["insertions"]),
+                    })
+                else:
+                    unresolved_omissions.append(iss["issue_id"])
+                    if om_vparsed["verdict"] == "indeterminate":
+                        has_indeterminate = True
+                    repairs_log.append({
+                        "issue_id": iss["issue_id"],
+                        "repair_type": "omission_insertion",
+                        "insertions_attempted": ins_res["insertions"],
+                        "reason": f"post-insertion verification returned {om_vparsed['verdict']}",
+                        "remaining_unsafe_findings": om_rem_unsafe,
+                        "accepted": False,
+                        "verified": False,
+                        "rolled_back": True,
+                    })
+                    review_coverage.append({
+                        "stage": f"omission_{iss['issue_id']}",
+                        "status": "indeterminate",
+                        "verdict": "repair_rolled_back",
+                        "reason": om_vparsed.get("reason") or om_vparsed["verdict"],
+                    })
+            timings["stage4_5_omission_s"] = round(time.monotonic() - t0, 3)
+
+        # Normalize mechanical commentary-hyphen typos & reconcile redundant local scope disclaimers
         for item in issue_drafts:
             item["draft"] = parsers.normalize_commentary_hyphens(item["draft"])
+        coverage_recon = parsers.reconcile_scope_disclaimers_with_coverage_map(
+            issue_drafts,
+            unreviewed_sections=unreviewed_sections,
+            unresolved_dependencies=unresolved_deps,
+            authority_status_warnings=authority_status_warnings,
+        )
+        if coverage_recon["removed_disclaimers"] or coverage_recon["preserved_disclaimers"]:
+            review_coverage.append({
+                "stage": "stage4_6_coverage_reconciliation",
+                "status": "completed",
+                "removed_count": len(coverage_recon["removed_disclaimers"]),
+                "preserved_count": len(coverage_recon["preserved_disclaimers"]),
+                "coverage_map": coverage_recon["coverage_map"],
+            })
         memo_md, issue_provenance = _assemble_memo(issue_drafts)
 
         # ── Stage 5: Contradiction Spotter -> Isolated Grounded Verifier (Advisory by Default) ──
@@ -1828,8 +2263,17 @@ def run_local_pipeline(
         s5_status_note = _format_status_note(authority_status_warnings)
         non_empty_paras = [l for l in memo_md.splitlines() if l.strip()]
         numbered_memo = "\n".join(f"¶{i}: {l}" for i, l in enumerate(non_empty_paras, start=1))
+        same_sub_pairs = parsers.group_same_subsection_paragraphs(
+            memo_md, issue_provenance, max_candidates=3
+        )
+        same_sub_hint = ""
+        if same_sub_pairs:
+            same_sub_hint = "\n\nSAME-SUBSECTION PAIRS TO CHECK FIRST:\n" + "\n".join(
+                f"- § {sp['subsection']} across {sp['paragraphs_raw']}: check for conflicting rules or thresholds."
+                for sp in same_sub_pairs
+            )
         spot_prompt = _load_prompt("CONTRADICTION-23.md")
-        spot_user = f"Client Question:\n{question}{s5_status_note}\n\nDraft Memorandum:\n{numbered_memo}"
+        spot_user = f"Client Question:\n{question}{s5_status_note}{same_sub_hint}\n\nDraft Memorandum:\n{numbered_memo}"
         spot_text, spot_meta = pool.chat(
             "stage5_spotter",
             spot_prompt,
@@ -1853,6 +2297,17 @@ def run_local_pipeline(
             spot_res = parsers.parse_contradiction_candidates(
                 spot_text, finish_reason=spot_meta.get("finish_reason")
             )
+        all_s5_candidates: list[dict[str, Any]] = []
+        if spot_res["verdict"] == "needs_fix":
+            all_s5_candidates.extend(spot_res["candidates"])
+        if spot_res["verdict"] != "indeterminate" and same_sub_pairs:
+            existing_para_sets = {frozenset(c.get("paragraphs") or []) for c in all_s5_candidates}
+            for sp in same_sub_pairs:
+                sp_set = frozenset(sp["paragraphs"])
+                if not any(sp_set.issubset(ep) for ep in existing_para_sets):
+                    all_s5_candidates.append(sp)
+                    existing_para_sets.add(sp_set)
+
         if spot_res["verdict"] == "indeterminate":
             has_indeterminate = True
             review_coverage.append({
@@ -1860,7 +2315,7 @@ def run_local_pipeline(
                 "status": "indeterminate",
                 "reason": spot_res.get("reason"),
             })
-        elif spot_res["verdict"] == "clean":
+        elif not all_s5_candidates:
             review_coverage.append({"stage": "stage5_spotter", "status": "completed", "verdict": "clean"})
         else:
             verify_prompt = _load_prompt("VERIFY-24.md")
@@ -1868,8 +2323,9 @@ def run_local_pipeline(
             effective_verifier_chars = max(DEFAULT_MAX_VERIFIER_CHARS, expanded_slice_chars + 30000)
             ready_items: list[tuple[int, int, dict[str, Any], dict[str, Any]]] = []
             pre_rejected_count = 0
+            split_slices_used = 0
             checked_cand_ids: set[int] = set()
-            for idx, cand in enumerate(spot_res["candidates"], start=1):
+            for idx, cand in enumerate(all_s5_candidates, start=1):
                 vslice = parsers.build_verifier_slice(
                     memo_md,
                     cand,
@@ -1889,6 +2345,8 @@ def run_local_pipeline(
                     })
                     continue
 
+                if vslice["status"] == "split":
+                    split_slices_used += 1
                 sub_vslices = (
                     list(vslice["slices"])
                     if vslice["status"] == "split"
@@ -2040,7 +2498,24 @@ def run_local_pipeline(
                         lambda txt: _lint_error_keys(txt, corpus_dir, known_corpus_text=all_slice_for_s5)[0],
                         finish_reason=s5_pmeta.get("finish_reason"),
                     )
-                    if s5_patch_res["accepted"]:
+                    s5_curr_err = (
+                        _check_repair_currency_guard(
+                            [ed["replacement"] for ed in s5_patch_res["edits"]],
+                            authority_status_warnings,
+                        )
+                        if s5_patch_res["accepted"]
+                        else None
+                    )
+                    if s5_curr_err:
+                        repairs_log.append({
+                            "issue_id": "stage5_contradiction",
+                            "edits_attempted": s5_patch_res["edits"],
+                            "reason": s5_curr_err,
+                            "accepted": False,
+                            "verified": False,
+                            "rolled_back": True,
+                        })
+                    elif s5_patch_res["accepted"]:
                         s5_edited_txt = "\n\n".join(
                             f"LINE {ed['line']}:\n  BEFORE: {ed['original']}\n  AFTER:  {ed['replacement']}"
                             for ed in s5_patch_res["edits"]
@@ -2098,6 +2573,8 @@ def run_local_pipeline(
                 "status": "completed",
                 "candidates_checked": verified_count,
                 "candidates_rejected_pre_verify": pre_rejected_count,
+                "split_slices_used": split_slices_used,
+                "same_subsection_pairs_nominated": len(same_sub_pairs),
                 "advisory_only": not stage5_auto_patch,
             })
         timings["stage5_verify_s"] = round(time.monotonic() - t0, 3)
@@ -2169,6 +2646,8 @@ def run_local_pipeline(
             review_blockers.append(f"lint_errors:{len(lint_errors)}")
         if has_unrepaired_unsafe:
             review_blockers.append("unrepaired_unsafe_finding")
+        for om_iid in unresolved_omissions:
+            review_blockers.append(f"unresolved_omissions:{om_iid}")
         for rep in repairs_log:
             if not rep.get("accepted") or not rep.get("verified") or rep.get("rolled_back"):
                 review_blockers.append(f"unverified_or_failed_repair:{rep.get('issue_id', 'unknown')}")
