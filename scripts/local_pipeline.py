@@ -458,6 +458,85 @@ def _format_attached_xref_note(xref_ids: list[str] | None) -> str:
     )
 
 
+def _assigned_aids_from_sections(sec_map: dict[str, list[str]] | None) -> list[str]:
+    if not sec_map:
+        return []
+    return [
+        f"{aid}({ltr})" if ltr else aid
+        for aid, ltrs in sec_map.items()
+        for ltr in (ltrs if ltrs else [None])
+    ]
+
+
+def _scope_verifier_excerpt(
+    slice_text: str,
+    target_texts: list[str],
+    *,
+    assigned_aids: list[str] | None = None,
+    max_chars: int = 24000,
+) -> str:
+    """Deterministically narrow a multi-block authority slice for pointed verification.
+
+    Keeps the primary anchor block, any block matching `assigned_aids`, any block matching
+    section/subsection citations in `target_texts`, and any definitions block when
+    `target_texts` references a defined operational term. Falls back to `slice_text`
+    unchanged when already within `max_chars` or when no subset matches.
+    """
+    if not slice_text or len(slice_text) <= max_chars:
+        return slice_text
+    blocks = [b.strip() for b in re.split(r"(?m)(?=^###\s+)", slice_text) if b.strip()]
+    if len(blocks) <= 1:
+        return slice_text
+
+    combined = "\n".join(t for t in target_texts if t)
+    cited_secs: set[str] = set()
+    cited_subs: set[tuple[str, str]] = set()
+    for m in re.finditer(r"\b(\d+\.\d+)(?:\(([a-z]{1,2})\))?", combined, re.IGNORECASE):
+        sec = m.group(1).lower()
+        cited_secs.add(sec)
+        if m.group(2):
+            cited_subs.add((sec, m.group(2).lower()))
+    for m in re.finditer(r"\b(?:comment|comments)\s+(\d+[a-z]?)(?:\(([a-z]{1,2})\))?", combined, re.IGNORECASE):
+        sec_tail = m.group(1).lower()
+        cited_secs.add(f".{sec_tail}")
+        if m.group(2):
+            cited_subs.add((f".{sec_tail}", m.group(2).lower()))
+
+    needs_defs = bool(
+        re.search(r"\b(?:business\s+days?|definition|defined|means|excluded|exclusion)\b", combined, re.IGNORECASE)
+    )
+    assigned_low = [a.lower() for a in (assigned_aids or []) if a]
+
+    selected: list[str] = []
+    for idx, blk in enumerate(blocks):
+        hdr = blk.splitlines()[0].lower()
+        keep = idx == 0
+        if not keep and assigned_low:
+            for aid in assigned_low:
+                base = aid.split("(", 1)[0]
+                sub = aid[len(base):]
+                if aid in hdr or (base in hdr and "#supp-i" in hdr and (not sub or f":{sub.strip('()')}" in hdr)):
+                    keep = True
+                    break
+        if not keep:
+            for sec in cited_secs:
+                if sec in hdr:
+                    # If a specific subsection was cited for this section, prefer matching subsection or commentary
+                    sec_subs = [s for (sc_k, s) in cited_subs if sc_k == sec]
+                    if not sec_subs or any(f"({s})" in hdr or f":{s}" in hdr for s in sec_subs) or "#supp-i" in hdr:
+                        keep = True
+                        break
+        if not keep and needs_defs and "definition" in hdr:
+            keep = True
+        if keep:
+            selected.append(blk)
+
+    if not selected or len(selected) == len(blocks):
+        return slice_text
+    scoped = "\n\n".join(selected)
+    return scoped if len(scoped) < len(slice_text) else slice_text
+
+
 def _discover_candidate_authorities(
     conn: sqlite3.Connection,
     question: str,
@@ -1972,12 +2051,18 @@ def run_local_pipeline(
                 for ed in patch_res["edits"]
             )
             iss_xref_note = _format_attached_xref_note(iss.get("xref_authority_ids"))
+            verify_excerpt = _scope_verifier_excerpt(
+                iss["slice_text"],
+                [findings_txt, edited_lines_txt],
+                assigned_aids=_assigned_aids_from_sections(iss.get("sections")),
+                max_chars=24000,
+            )
             verify_user_msg = (
                 f"Client Facts:\n{question}\n\n"
                 f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}{iss_xref_note}\n\n"
                 f"Targeted Findings:\n{findings_txt}\n\n"
                 f"Edited Lines (Before -> After):\n{edited_lines_txt}\n\n"
-                f"Supplied Authority Excerpt:\n{iss['slice_text']}{iss_status_note}"
+                f"Supplied Authority Excerpt:\n{verify_excerpt}{iss_status_note}"
             )
             verify_length_retry = False
             verify_format_retry = False
@@ -2168,7 +2253,18 @@ def run_local_pipeline(
                         om_text, finish_reason=om_meta.get("finish_reason")
                     )
                 if om_parsed.get("omissions"):
-                    om_parsed["omissions"] = om_parsed["omissions"][:5]
+                    dedup_oms: list[dict[str, Any]] = []
+                    seen_rules: set[str] = set()
+                    for om in om_parsed["omissions"]:
+                        rkey = re.sub(r"\s+", " ", str(om.get("rule") or "").strip().lower())
+                        if rkey and rkey in seen_rules:
+                            continue
+                        if rkey:
+                            seen_rules.add(rkey)
+                        dedup_oms.append(om)
+                        if len(dedup_oms) >= 5:
+                            break
+                    om_parsed["omissions"] = dedup_oms
                 return {
                     "issue": item,
                     "draft_hash": draft_hash,
@@ -2292,12 +2388,18 @@ def run_local_pipeline(
                     for ins in ins_res["insertions"]
                 )
                 om_xref_note = _format_attached_xref_note(iss.get("xref_authority_ids"))
+                om_verify_excerpt = _scope_verifier_excerpt(
+                    iss["slice_text"],
+                    [om_findings_txt, om_edited_txt],
+                    assigned_aids=_assigned_aids_from_sections(iss.get("sections")),
+                    max_chars=24000,
+                )
                 om_vuser = (
                     f"Client Facts:\n{question}\n\n"
                     f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}{om_xref_note}\n\n"
                     f"Targeted Findings:\n{om_findings_txt}\n\n"
                     f"Edited Lines (Before -> After):\n{om_edited_txt}\n\n"
-                    f"Supplied Authority Excerpt:\n{iss['slice_text']}{omr['status_note']}"
+                    f"Supplied Authority Excerpt:\n{om_verify_excerpt}{omr['status_note']}"
                 )
                 om_vtext, om_vmeta = pool.chat(
                     f"verify_omission_{iss['issue_id']}",
@@ -2611,13 +2713,18 @@ def run_local_pipeline(
             def _verify_one_cand(item: tuple[int, int, dict[str, Any], dict[str, Any]]) -> tuple[int, int, dict[str, Any], dict[str, Any], dict[str, Any]]:
                 idx, part_idx, cand, vslice = item
                 stage_name = f"stage5_verify_{idx}_part{part_idx}" if part_idx else f"stage5_verify_{idx}"
+                scoped_rule_excerpt = _scope_verifier_excerpt(
+                    vslice["rule_excerpt"],
+                    [vslice["memo_excerpt"], str(cand.get("problem") or "")],
+                    max_chars=36000,
+                )
                 v_text, v_meta = pool.chat(
                     stage_name,
                     verify_prompt,
                     f"Client Facts:\n{question}\n\n"
                     f"Flagged Memo Excerpt(s):\n{vslice['memo_excerpt']}\n\n"
                     f"Candidate Conflict:\n{cand['problem']}\n\n"
-                    f"Supplied Rule Excerpt:\n{vslice['rule_excerpt']}{s5_status_note}",
+                    f"Supplied Rule Excerpt:\n{scoped_rule_excerpt}{s5_status_note}",
                     temperature=0.2,
                     max_tokens=4096,
                     reasoning_effort="medium",
@@ -2695,8 +2802,13 @@ def run_local_pipeline(
                 if s5_auth_lines:
                     s5_hash = hashlib.sha256(memo_md.encode("utf-8")).hexdigest()
                     all_slice_for_s5 = "\n".join(item["slice_text"] for item in issue_drafts)
-                    s5_rules_budget = max(16000, min(60000, 90000 - len(memo_md)))
-                    s5_rules_excerpt = "\n\n".join(s5_rules)[:s5_rules_budget]
+                    s5_rules_budget = max(16000, min(40000, 80000 - len(memo_md)))
+                    s5_rules_joined = "\n\n".join(s5_rules)
+                    s5_rules_excerpt = _scope_verifier_excerpt(
+                        s5_rules_joined,
+                        s5_finding_blocks,
+                        max_chars=30000,
+                    )[:s5_rules_budget]
                     s5_preserve_note = (
                         "IMPORTANT: When editing a line to resolve a contradiction, preserve ALL valid, unaffected "
                         "obligations already present in that line (such as separate change-in-terms, fee, or timing "

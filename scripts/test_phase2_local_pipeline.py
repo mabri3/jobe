@@ -1561,6 +1561,79 @@ class TestPhase2LocalPipeline(unittest.TestCase):
         self.assertEqual(res_om_fail["disposition"], "needs_review")
         self.assertIn("unresolved_omissions:issue_1", res_om_fail["readiness_blockers"])
 
+    def test_23_phase2_verifier_scoping_omission_dedup_and_unsafe_only_review(self) -> None:
+        """Offline verification for Phase 2 runtime cuts: verifier scoping, Stage 4.5 dedup, unsafe-only REVIEW-21."""
+        # 1. _scope_verifier_excerpt narrows oversized multi-block slices to primary + cited + definitions blocks
+        blk_primary = "### 12cfr:1005.34(a) | Cancellation\n" + ("P" * 10000)
+        blk_cited = "### 12cfr:1005.36(c) | Scheduled transfers\n" + ("S" * 8000)
+        blk_defs = "### 12cfr:1005.30 | Remittance transfer definitions\n" + ("D" * 6000)
+        blk_unrelated_1 = "### 12cfr:1005.31(b) | Disclosures\n" + ("U" * 12000)
+        blk_unrelated_2 = "### 12cfr:1005.33(c) | Error resolution\n" + ("X" * 12000)
+        big_slice = "\n\n".join([blk_primary, blk_cited, blk_defs, blk_unrelated_1, blk_unrelated_2])
+
+        scoped = lp._scope_verifier_excerpt(
+            big_slice,
+            ["Under 12 CFR § 1005.36(c), cancellation requires three business days."],
+            assigned_aids=["12cfr:1005.34(a)"],
+            max_chars=24000,
+        )
+        self.assertLess(len(scoped), len(big_slice))
+        self.assertIn("12cfr:1005.34(a)", scoped)
+        self.assertIn("12cfr:1005.36(c)", scoped)
+        self.assertIn("12cfr:1005.30", scoped)
+        self.assertNotIn("12cfr:1005.31(b)", scoped)
+        self.assertNotIn("12cfr:1005.33(c)", scoped)
+
+        # Small slice (<= max_chars) is returned unchanged
+        small_slice = blk_primary + "\n\n" + blk_cited
+        self.assertEqual(
+            lp._scope_verifier_excerpt(small_slice, ["§ 1005.34(a)"], max_chars=24000),
+            small_slice,
+        )
+
+        # 2. Stage 4.5 deduplicates identical-rule OMISSION blocks before verification
+        def mock_dup_omissions(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+            meta = {"finish_reason": "stop"}
+            if stage == "select_authorities":
+                return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+            if stage == "split":
+                return json.dumps({
+                    "issues": [{
+                        "title": "Overdraft Opt-In",
+                        "question": "Opt-in prerequisites",
+                        "sections": {"12cfr:1005.17": ["b"]},
+                    }]
+                }), meta
+            if stage == "draft_issue_1":
+                return "Under 12 CFR § 1005.17(b)(1), affirmative consent is required before charging overdraft fees.", meta
+            if stage == "omission_issue_1":
+                return (
+                    "VERDICT: MISSING_OBLIGATIONS\n\n"
+                    "OMISSION\nRULE: 12 CFR § 1005.17(b)(1)(iv)\nINSERT_AFTER: 1\n"
+                    "MISSING_ELEMENT: Confirmation first\n"
+                    "ADD_TEXT: - Written or electronic confirmation of consent must be provided under 12 CFR § 1005.17(b)(1)(iv).\n\n"
+                    "OMISSION\nRULE: 12 CFR § 1005.17(b)(1)(iv)\nINSERT_AFTER: 1\n"
+                    "MISSING_ELEMENT: Duplicate confirmation\n"
+                    "ADD_TEXT: - Duplicate confirmation under 12 CFR § 1005.17(b)(1)(iv)."
+                ), meta
+            return "VERDICT: CLEAN", meta
+
+        res_dup = lp.run_local_pipeline(
+            "Overdraft opt-in prerequisites",
+            lp.ResilientEndpointPool(chat_fn=mock_dup_omissions),
+            corpus_dir=CORPUS_DIR,
+            embed_url="",
+            enable_omission_check=True,
+        )
+        om_repairs = [r for r in res_dup["repairs"] if r.get("repair_type") == "omission_insertion"]
+        self.assertEqual(len(om_repairs), 1)
+        self.assertNotIn("Duplicate confirmation", res_dup["memo_markdown"])
+
+        # 3. REVIEW-21 is unsafe-only and includes sentence-compression check
+        rev_txt = (PROMPTS_DIR / "REVIEW-21.md").read_text(encoding="utf-8")
+        self.assertIn("Do NOT emit `minor`", rev_txt)
+        self.assertIn("sentence-compression", rev_txt)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
