@@ -439,6 +439,25 @@ def _format_status_note(item_status_warns: list[dict[str, Any]]) -> str:
     return "\n\n" + "\n".join(lines)
 
 
+def _extract_attached_xref_ids(evidence_records: list[dict[str, Any]] | None) -> list[str]:
+    out: list[str] = []
+    for rec in evidence_records or []:
+        if rec.get("attached_via") in ("same_section_xref", "same_part_xref"):
+            aid = str(rec.get("authority_id") or "").strip()
+            if aid and aid not in out:
+                out.append(aid)
+    return out
+
+
+def _format_attached_xref_note(xref_ids: list[str] | None) -> str:
+    if not xref_ids:
+        return ""
+    return (
+        "\nAttached Cross-Referenced Rules (MUST also be covered directly from the excerpt): "
+        + ", ".join(xref_ids)
+    )
+
+
 def _discover_candidate_authorities(
     conn: sqlite3.Connection,
     question: str,
@@ -1581,9 +1600,11 @@ def run_local_pipeline(
                 )
             item_status_warns = _matching_status_warnings(item["slice"]["authority_ids"], status_entries)
             status_note = _format_status_note(item_status_warns)
+            xref_ids = _extract_attached_xref_ids(item["slice"].get("evidence_records"))
+            xref_note = _format_attached_xref_note(xref_ids)
             user_msg = (
                 f"Client Facts / Question:\n{question}\n\n"
-                f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
+                f"Assigned Sub-Issue ({item['title']}):\n{item['question']}{xref_note}\n\n"
                 f"Supplied Authority Excerpt:\n{item['slice']['text']}{status_note}{omitted_note}"
             )
             draft_retry_used = False
@@ -1621,6 +1642,7 @@ def run_local_pipeline(
                 "truncated": item["slice"]["truncated"],
                 "omitted": item["slice"]["omitted"],
                 "authority_ids": item["slice"]["authority_ids"],
+                "xref_authority_ids": xref_ids,
                 "draft": text.strip(),
                 "finish_reason": meta.get("finish_reason"),
                 "draft_retry_used": draft_retry_used,
@@ -1673,9 +1695,10 @@ def run_local_pipeline(
             numbered_draft = _number_lines(item["draft"])
             item_status_warns = _matching_status_warnings(item["authority_ids"], status_entries)
             status_note = _format_status_note(item_status_warns)
+            xref_note = _format_attached_xref_note(item.get("xref_authority_ids"))
             user_msg = (
                 f"Client Facts:\n{question}\n\n"
-                f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
+                f"Assigned Sub-Issue ({item['title']}):\n{item['question']}{xref_note}\n\n"
                 f"Numbered Sub-Issue Draft:\n{numbered_draft}\n\n"
                 f"Supplied Authority Excerpt:\n{item['slice_text']}{status_note}"
             )
@@ -1939,9 +1962,10 @@ def run_local_pipeline(
                 f"LINE {ed['line']}:\n  BEFORE: {ed['original']}\n  AFTER:  {ed['replacement']}"
                 for ed in patch_res["edits"]
             )
+            iss_xref_note = _format_attached_xref_note(iss.get("xref_authority_ids"))
             verify_user_msg = (
                 f"Client Facts:\n{question}\n\n"
-                f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}\n\n"
+                f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}{iss_xref_note}\n\n"
                 f"Targeted Findings:\n{findings_txt}\n\n"
                 f"Edited Lines (Before -> After):\n{edited_lines_txt}\n\n"
                 f"Supplied Authority Excerpt:\n{iss['slice_text']}{iss_status_note}"
@@ -2071,9 +2095,10 @@ def run_local_pipeline(
                 draft_hash = hashlib.sha256(item["draft"].encode("utf-8")).hexdigest()
                 item_warns = _matching_status_warnings(item["authority_ids"], status_entries)
                 status_note = _format_status_note(item_warns)
+                xref_note = _format_attached_xref_note(item.get("xref_authority_ids"))
                 om_user = (
                     f"Client Facts:\n{question}\n\n"
-                    f"Assigned Sub-Issue ({item['title']}):\n{item['question']}\n\n"
+                    f"Assigned Sub-Issue ({item['title']}):\n{item['question']}{xref_note}\n\n"
                     f"Numbered Sub-Issue Draft:\n{_number_lines(item['draft'])}\n\n"
                     f"Supplied Authority Excerpt:\n{item['slice_text']}{status_note}"
                 )
@@ -2175,11 +2200,12 @@ def run_local_pipeline(
                     f"INSERT_AFTER: {ins['insert_after']}\nRULE: {ins['rule']}\nMISSING_ELEMENT: {ins['missing_element']}\nADD_TEXT: {ins['add_text']}"
                     for ins in ins_res["insertions"]
                 )
+                om_xref_note = _format_attached_xref_note(iss.get("xref_authority_ids"))
                 om_vtext, om_vmeta = pool.chat(
                     f"verify_omission_{iss['issue_id']}",
                     VERIFY_REPAIR_SYSTEM,
                     f"Client Facts:\n{question}\n\n"
-                    f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}\n\n"
+                    f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}{om_xref_note}\n\n"
                     f"Targeted Findings:\n{om_findings_txt}\n\n"
                     f"Edited Lines (Before -> After):\n{om_edited_txt}\n\n"
                     f"Supplied Authority Excerpt:\n{iss['slice_text']}{omr['status_note']}",
