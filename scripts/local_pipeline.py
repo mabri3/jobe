@@ -2094,6 +2094,15 @@ def run_local_pipeline(
             def _check_omissions_one(item: dict[str, Any]) -> dict[str, Any]:
                 draft_hash = hashlib.sha256(item["draft"].encode("utf-8")).hexdigest()
                 item_warns = _matching_status_warnings(item["authority_ids"], status_entries)
+                if any(str(w.get("status") or "").lower() in ("vacated", "stayed") for w in item_warns):
+                    return {
+                        "issue": item,
+                        "draft_hash": draft_hash,
+                        "skipped_vacated": True,
+                        "parsed": {"verdict": "complete", "omissions": []},
+                        "status_warns": item_warns,
+                        "status_note": "",
+                    }
                 status_note = _format_status_note(item_warns)
                 xref_note = _format_attached_xref_note(item.get("xref_authority_ids"))
                 om_user = (
@@ -2107,41 +2116,75 @@ def run_local_pipeline(
                     omission_prompt,
                     om_user,
                     temperature=0.0,
-                    max_tokens=4096,
+                    max_tokens=8192,
                     reasoning_effort="medium",
                 )
+                if om_meta.get("finish_reason") == "length":
+                    om_text, om_meta = pool.chat(
+                        f"omission_{item['issue_id']}_retry",
+                        omission_prompt,
+                        om_user,
+                        temperature=0.0,
+                        max_tokens=8192,
+                        reasoning_effort="low",
+                    )
                 om_parsed = parsers.parse_omission_findings(
                     om_text, finish_reason=om_meta.get("finish_reason")
                 )
                 return {
                     "issue": item,
                     "draft_hash": draft_hash,
+                    "skipped_vacated": False,
                     "parsed": om_parsed,
                     "status_warns": item_warns,
                     "status_note": status_note,
                 }
 
-            with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_drafts)))) as ex:
-                om_results = list(ex.map(_check_omissions_one, issue_drafts))
-
-            for omr in om_results:
+            def _process_omission_result(omr: dict[str, Any]) -> dict[str, Any]:
                 iss = omr["issue"]
                 om_parsed = omr["parsed"]
+                local_cov: list[dict[str, Any]] = []
+                local_repairs: list[dict[str, Any]] = []
+                local_unresolved: list[str] = []
+                local_indeterminate = False
+
+                if omr.get("skipped_vacated"):
+                    local_cov.append({
+                        "stage": f"omission_{iss['issue_id']}",
+                        "status": "completed",
+                        "verdict": "skipped_vacated_or_stayed",
+                    })
+                    return {
+                        "cov": local_cov,
+                        "repairs": local_repairs,
+                        "unresolved": local_unresolved,
+                        "indeterminate": local_indeterminate,
+                    }
                 if om_parsed["verdict"] == "indeterminate":
-                    has_indeterminate = True
-                    review_coverage.append({
+                    local_indeterminate = True
+                    local_cov.append({
                         "stage": f"omission_{iss['issue_id']}",
                         "status": "indeterminate",
                         "reason": om_parsed.get("reason"),
                     })
-                    continue
+                    return {
+                        "cov": local_cov,
+                        "repairs": local_repairs,
+                        "unresolved": local_unresolved,
+                        "indeterminate": local_indeterminate,
+                    }
                 if om_parsed["verdict"] == "complete":
-                    review_coverage.append({
+                    local_cov.append({
                         "stage": f"omission_{iss['issue_id']}",
                         "status": "completed",
                         "verdict": "complete",
                     })
-                    continue
+                    return {
+                        "cov": local_cov,
+                        "repairs": local_repairs,
+                        "unresolved": local_unresolved,
+                        "indeterminate": local_indeterminate,
+                    }
 
                 ins_res = parsers.apply_guarded_line_insertion(
                     iss["draft"],
@@ -2150,8 +2193,8 @@ def run_local_pipeline(
                     lambda txt: _lint_error_keys(txt, corpus_dir, known_corpus_text=iss["slice_text"])[0],
                 )
                 if not ins_res["accepted"]:
-                    unresolved_omissions.append(iss["issue_id"])
-                    repairs_log.append({
+                    local_unresolved.append(iss["issue_id"])
+                    local_repairs.append({
                         "issue_id": iss["issue_id"],
                         "repair_type": "omission_insertion",
                         "reason": ins_res["reason"],
@@ -2160,20 +2203,25 @@ def run_local_pipeline(
                         "verified": False,
                         "rolled_back": False,
                     })
-                    review_coverage.append({
+                    local_cov.append({
                         "stage": f"omission_{iss['issue_id']}",
                         "status": "indeterminate",
                         "verdict": "repair_rejected",
                         "reason": ins_res["reason"],
                     })
-                    continue
+                    return {
+                        "cov": local_cov,
+                        "repairs": local_repairs,
+                        "unresolved": local_unresolved,
+                        "indeterminate": local_indeterminate,
+                    }
 
                 om_curr_err = _check_repair_currency_guard(
                     [ins["add_text"] for ins in ins_res["insertions"]], omr["status_warns"]
                 )
                 if om_curr_err:
-                    unresolved_omissions.append(iss["issue_id"])
-                    repairs_log.append({
+                    local_unresolved.append(iss["issue_id"])
+                    local_repairs.append({
                         "issue_id": iss["issue_id"],
                         "repair_type": "omission_insertion",
                         "insertions_attempted": ins_res["insertions"],
@@ -2182,13 +2230,18 @@ def run_local_pipeline(
                         "verified": False,
                         "rolled_back": True,
                     })
-                    review_coverage.append({
+                    local_cov.append({
                         "stage": f"omission_{iss['issue_id']}",
                         "status": "indeterminate",
                         "verdict": "repair_rolled_back",
                         "reason": om_curr_err,
                     })
-                    continue
+                    return {
+                        "cov": local_cov,
+                        "repairs": local_repairs,
+                        "unresolved": local_unresolved,
+                        "indeterminate": local_indeterminate,
+                    }
 
                 om_edited_txt = "\n\n".join(
                     f"LINE {ins['inserted_line']} (inserted after LINE {ins['insert_after']}):\n"
@@ -2201,18 +2254,30 @@ def run_local_pipeline(
                     for ins in ins_res["insertions"]
                 )
                 om_xref_note = _format_attached_xref_note(iss.get("xref_authority_ids"))
-                om_vtext, om_vmeta = pool.chat(
-                    f"verify_omission_{iss['issue_id']}",
-                    VERIFY_REPAIR_SYSTEM,
+                om_vuser = (
                     f"Client Facts:\n{question}\n\n"
                     f"Assigned Sub-Issue ({iss['title']}):\n{iss['question']}{om_xref_note}\n\n"
                     f"Targeted Findings:\n{om_findings_txt}\n\n"
                     f"Edited Lines (Before -> After):\n{om_edited_txt}\n\n"
-                    f"Supplied Authority Excerpt:\n{iss['slice_text']}{omr['status_note']}",
+                    f"Supplied Authority Excerpt:\n{iss['slice_text']}{omr['status_note']}"
+                )
+                om_vtext, om_vmeta = pool.chat(
+                    f"verify_omission_{iss['issue_id']}",
+                    VERIFY_REPAIR_SYSTEM,
+                    om_vuser,
                     temperature=0.0,
-                    max_tokens=2048,
+                    max_tokens=4096,
                     reasoning_effort="low",
                 )
+                if om_vmeta.get("finish_reason") == "length":
+                    om_vtext, om_vmeta = pool.chat(
+                        f"verify_omission_{iss['issue_id']}_retry",
+                        VERIFY_REPAIR_SYSTEM,
+                        om_vuser,
+                        temperature=0.0,
+                        max_tokens=4096,
+                        reasoning_effort="none",
+                    )
                 om_vparsed = parsers.parse_review_findings(
                     om_vtext, finish_reason=om_vmeta.get("finish_reason")
                 )
@@ -2225,7 +2290,7 @@ def run_local_pipeline(
                 if om_vpassed:
                     iss["draft"] = ins_res["draft"]
                     for ins in ins_res["insertions"]:
-                        repairs_log.append({
+                        local_repairs.append({
                             "issue_id": iss["issue_id"],
                             "repair_type": "omission_insertion",
                             "line": ins["inserted_line"],
@@ -2237,17 +2302,17 @@ def run_local_pipeline(
                             "verified": True,
                             "rolled_back": False,
                         })
-                    review_coverage.append({
+                    local_cov.append({
                         "stage": f"omission_{iss['issue_id']}",
                         "status": "completed",
                         "verdict": "inserted_and_verified",
                         "insertions_count": len(ins_res["insertions"]),
                     })
                 else:
-                    unresolved_omissions.append(iss["issue_id"])
+                    local_unresolved.append(iss["issue_id"])
                     if om_vparsed["verdict"] == "indeterminate":
-                        has_indeterminate = True
-                    repairs_log.append({
+                        local_indeterminate = True
+                    local_repairs.append({
                         "issue_id": iss["issue_id"],
                         "repair_type": "omission_insertion",
                         "insertions_attempted": ins_res["insertions"],
@@ -2257,12 +2322,29 @@ def run_local_pipeline(
                         "verified": False,
                         "rolled_back": True,
                     })
-                    review_coverage.append({
+                    local_cov.append({
                         "stage": f"omission_{iss['issue_id']}",
                         "status": "indeterminate",
                         "verdict": "repair_rolled_back",
                         "reason": om_vparsed.get("reason") or om_vparsed["verdict"],
                     })
+                return {
+                    "cov": local_cov,
+                    "repairs": local_repairs,
+                    "unresolved": local_unresolved,
+                    "indeterminate": local_indeterminate,
+                }
+
+            with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_drafts)))) as ex:
+                om_results = list(ex.map(_check_omissions_one, issue_drafts))
+            with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(om_results)))) as ex:
+                processed_omissions = list(ex.map(_process_omission_result, om_results))
+            for pom in processed_omissions:
+                review_coverage.extend(pom["cov"])
+                repairs_log.extend(pom["repairs"])
+                unresolved_omissions.extend(pom["unresolved"])
+                if pom["indeterminate"]:
+                    has_indeterminate = True
             timings["stage4_5_omission_s"] = round(time.monotonic() - t0, 3)
 
         # Normalize mechanical commentary-hyphen typos & reconcile redundant local scope disclaimers
@@ -2305,9 +2387,18 @@ def run_local_pipeline(
             spot_prompt,
             spot_user,
             temperature=0.2,
-            max_tokens=4096,
+            max_tokens=8192,
             reasoning_effort="medium",
         )
+        if spot_meta.get("finish_reason") == "length":
+            spot_text, spot_meta = pool.chat(
+                "stage5_spotter_retry",
+                spot_prompt,
+                spot_user,
+                temperature=0.0,
+                max_tokens=8192,
+                reasoning_effort="low",
+            )
         spot_res = parsers.parse_contradiction_candidates(
             spot_text, finish_reason=spot_meta.get("finish_reason")
         )
@@ -2317,7 +2408,7 @@ def run_local_pipeline(
                 spot_prompt,
                 spot_user + "\n\nREMINDER: Output EXACTLY ONE `VERDICT:` line (`VERDICT: CLEAN` or `VERDICT: NEEDS_FIX`).",
                 temperature=0.0,
-                max_tokens=4096,
+                max_tokens=8192,
                 reasoning_effort="low",
             )
             spot_res = parsers.parse_contradiction_candidates(
