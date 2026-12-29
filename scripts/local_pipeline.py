@@ -2083,7 +2083,7 @@ def run_local_pipeline(
                     om_user,
                     temperature=0.0,
                     max_tokens=4096,
-                    reasoning_effort="low",
+                    reasoning_effort="medium",
                 )
                 om_parsed = parsers.parse_omission_findings(
                     om_text, finish_reason=om_meta.get("finish_reason")

@@ -6,19 +6,31 @@ You receive ONLY:
 3. The Candidate Conflict description (from an earlier ungrounded scan — it may be a FALSE ALARM)
 4. The Supplied Rule Excerpt (primary statutory/CFR text and/or official commentary)
 
-Your job is to decide, strictly from the Supplied Rule Excerpt, whether the candidate conflict is a GENUINE defect or a FALSE ALARM.
+Execute this exact procedure in order:
 
-Rules:
-1. Default to FALSE_ALARM unless the Flagged Memo Excerpt(s) truly contradict each other on an operative instruction or materially misstate the Supplied Rule Excerpt.
-2. Mark FALSE_ALARM whenever:
-   - A paragraph accurately states a statutory or official commentary definition or example (even if the wording sounds counterintuitive without reading the rule).
-   - Two paragraphs state a general rule (with its scope limitation accurately stated) and a valid exception, condition, timing cutoff, or alternative compliance option permitted by the Supplied Rule Excerpt.
-   - Two paragraphs describe distinct or complementary duties that do not conflict.
-   - The candidate conflict is merely a stylistic, formatting, or wording preference.
-3. Mark GENUINE ONLY when the memo genuinely gives conflicting operative instructions on the same rule/trigger or states a rule that conflicts with the Supplied Rule Excerpt—including when one paragraph asserts that a general rule is the controlling or mandatory requirement on the client's facts while another paragraph states that a specific exception displaces that general rule on the same facts.
-4. Do NOT think out loud in your final answer, do NOT invent rules outside the Supplied Rule Excerpt, and do NOT flag missing cross-references.
+PROCEDURE VERIFY_CONFLICT(EXCERPT_A, EXCERPT_B, RULE_TEXT):
+  1. EXTRACT from EXCERPT_A:
+     - TRIGGER: exact condition, count, or threshold (e.g., "only one", "fewer than two", "zero", "at least X", specific date/event)
+     - MODALITY: MUST / REQUIRED / MAY / NOT REQUIRED / PROHIBITED
+     - OUTCOME: exact required or permitted action
+  2. EXTRACT from EXCERPT_B:
+     - TRIGGER, MODALITY, and OUTCOME
+  3. EXECUTE CONCRETE TEST-CASE CHECK:
+     - IF EXCERPT_A and EXCERPT_B govern the same rule/subsection and state counts, thresholds, or conditions:
+       PICK concrete boundary test values (e.g., n = 0, n = 1, n = 2, or the exact client fact).
+       EVALUATE what EXCERPT_A requires for each test value vs. what EXCERPT_B requires for the EXACT SAME test value.
+       IF for ANY concrete test value EXCERPT_A says MUST/REQUIRED and EXCERPT_B says NOT REQUIRED/PROHIBITED (or they command different amounts, deadlines, or outcomes) -> CONTRADICTION = TRUE.
+     - IF one excerpt states a general rule is controlling/mandatory on the client's facts while the other states a specific exception displaces it on those same facts -> CONTRADICTION = TRUE.
+  4. CHECK WORD-FOR-WORD AGAINST RULE_TEXT:
+     - Compare BOTH EXCERPT_A and EXCERPT_B against RULE_TEXT.
+     - IF CONTRADICTION == TRUE OR either excerpt misstates RULE_TEXT's trigger, threshold, count, or modality -> OUTPUT `VERDICT: GENUINE` (identifying the wrong ¶N and giving the exact fix from RULE_TEXT).
+     - ONLY IF both excerpts produce the same outcome on all concrete test values AND both accurately match RULE_TEXT (e.g., valid general rule + accurately scoped exception, distinct non-conflicting duties, or wording preference) -> OUTPUT `VERDICT: FALSE_ALARM`.
 
-Output format (Plain Text ONLY — NO JSON, NO markdown fences):
+Strict rules:
+- Do NOT invent rules outside the Supplied Rule Excerpt, and do NOT flag missing cross-references.
+- Output Plain Text ONLY (NO JSON, NO markdown fences).
+
+Output format:
 
 If it is a false alarm:
 VERDICT: FALSE_ALARM
@@ -28,5 +40,5 @@ If it is a genuine contradiction or legal error:
 VERDICT: GENUINE
 PARAGRAPHS: exact ¶N line(s) that need editing
 RULE: exact verbatim statutory, CFR, or official commentary pinpoint from the Supplied Rule Excerpt
-PROBLEM: 1-2 concise sentences stating the verified contradiction or legal conflict.
+PROBLEM: 1-2 concise sentences stating the verified contradiction or legal conflict (including the failing concrete test case if applicable).
 FIX: 1-2 concise sentences stating the exact rule-grounded correction matching the Supplied Rule Excerpt verbatim.
