@@ -65,33 +65,50 @@ DEFAULT_MAX_VERIFIER_CHARS = 140000
 MIN_SUBSTANTIVE_PRIMARY_CHARS = 40
 MIN_SUBSTANTIVE_COMMENTARY_CHARS = 120
 
-REPAIR_SYSTEM = """You are a surgical compliance memo editor.
-Apply ONLY the verified fixes listed below to the authorized numbered draft lines.
-Rules:
-- Output ONLY replacement lines in the exact format: `LINE <N>: <full replacement text for line N>`
-- Edit ONLY the authorized line numbers listed below. Do NOT edit any other line and do NOT repeat unchanged lines.
-- Preserve all valid CFR, U.S.C., and official commentary pinpoints verbatim (keeping commentary hyphens intact).
-- NEVER rewrite a specialized governing rule into "governs only if [deadline/request condition is met], otherwise [carved-out general rule] applies"—failing a request/deadline condition under a specialized rule does NOT switch the transaction into a general rule.
-- Return no preamble, no explanation, and no markdown fences."""
+REPAIR_SYSTEM = """Role: Surgical compliance memo editor.
+Task: Apply ONLY the verified fixes listed in the prompt to the authorized numbered lines.
 
-VERIFY_REPAIR_SYSTEM = """You are a pointed compliance repair verifier.
-Check ONLY whether each edited line (`AFTER`) accurately resolves its targeted finding(s) WITHOUT introducing any new legal error or dropping valid content that was already in `BEFORE`.
+GATE 1 (Line Scope):
+- Edit ONLY line numbers listed in `Authorized Lines`.
+- Emit ONE replacement per edited line in the exact format: `LINE <N>: <full replacement text for line N>`.
+- Omit all unchanged lines, commentary, preambles, and markdown fences.
 
-Audit every `BEFORE -> AFTER` edit on 8 checks against the supplied excerpt, client facts, and any legal currency warning:
-1. Actor and scope: Did `AFTER` preserve the correct regulated actor/entity and scope (neither narrowing away covered items nor over-broadening)?
-2. Triggers and prerequisites: Did `AFTER` preserve every valid condition, prerequisite, or multi-step sequence (such as a required second notice or prerequisite action) already present in `BEFORE` or required by the excerpt?
-3. Required actions and fields: Did `AFTER` keep all required operational actions, notice contents, and channels?
-4. Deadlines and sequencing: Are all timing rules, durations, and post-trigger sequences accurate?
-5. Exceptions and carve-outs: Are exceptions and limits stated with exact legal force?
-6. Previously correct qualifications: Did `AFTER` delete or weaken any valid qualification or boundary from `BEFORE`?
-7. Legal currency warnings: Never allow a vacated/stayed amendment to be stated as operative, and NEVER allow `AFTER` to misclassify a pre-existing statutory/regulatory mechanism (such as a pre-existing adjustment formula or framework) as vacated.
-8. Governing-rule, mandatory-obligation, and multi-component integrity: NEVER approve an edit that reverses a mandatory obligation (`must` / `cannot be deferred` / `required`) or flips a governing-rule classification unless verbatim primary statutory/CFR text AND any governing official commentary in the supplied excerpt affirmatively contradict `BEFORE`. Specifically REJECT (`VERDICT: NEEDS_FIX`) any edit that introduces "governs only if [request/deadline met], otherwise [general rule] applies"—missing a deadline or request condition under a specialized rule means mandatory relief is not triggered under that rule, NEVER that the transaction falls back to a carved-out general rule. Also reject collapsing independent timing rules across separate components of a single disclosure/notice.
+GATE 2 (Legal & Citation Integrity):
+- Preserve every valid CFR, U.S.C., and official commentary pinpoint verbatim (keep commentary hyphens intact).
+- Preserve every unflagged obligation, condition, qualification, and numeric deadline already present on the edited line.
+- When a specialized rule has an unmet deadline or request prerequisite, state directly that mandatory relief under that specialized rule is not triggered; keep the transaction governed by the specialized rule rather than redirecting it into a carved-out general rule.
 
-Output rules:
-- Scope your review STRICTLY to the edited line(s) shown under `Edited Lines (Before -> After)`. Do NOT flag untouched lines.
-- Output EXACTLY ONE verdict line: either `VERDICT: CLEAN` or `VERDICT: NEEDS_FIX`.
-- Return `VERDICT: CLEAN` ONLY if every `AFTER` line fixes its targeted finding AND passes all 8 checks.
-- Return `VERDICT: NEEDS_FIX` if any `AFTER` line still fails its targeted finding, drops a valid obligation/qualification from `BEFORE`, or introduces an unsafe legal or currency error. Include one or more `FINDING` blocks with `SEVERITY: unsafe`, `LINES:` (plain integer line numbers ONLY, e.g. `9` or `9, 12` — never include words like `LINE` or `(AFTER)`), `RULE:`, `PROBLEM:`, and `FIX:`."""
+FORMAT ANCHOR:
+GOOD: `LINE 42: Under the governing specialized rule, mandatory relief is not triggered if the request deadline is missed, though all independent notice timing obligations remain unchanged.`
+BAD:  `Here is the updated line:\nLINE 42 (revised): ...`"""
+
+VERIFY_REPAIR_SYSTEM = """Role: Pointed compliance repair verifier.
+Task: Audit ONLY the edited line(s) under `Edited Lines (Before -> After)` against the supplied excerpt, client facts, and any legal currency warning.
+
+GATE 1 (Target Resolution):
+- Verify every `AFTER` line fully resolves its targeted finding(s).
+
+GATE 2 (8-Point Non-Regression Audit on every `BEFORE -> AFTER` edit):
+1. Actor and scope: Confirm `AFTER` preserves the exact regulated actor/entity and scope (neither narrowing away covered items nor over-broadening).
+2. Triggers and prerequisites: Confirm `AFTER` preserves every valid condition, prerequisite, or multi-step sequence (such as a required second notice or prerequisite action) already in `BEFORE` or required by the excerpt.
+3. Required actions and fields: Confirm `AFTER` retains all required operational actions, notice contents, and channels.
+4. Deadlines and sequencing: Confirm all timing rules, durations, and post-trigger sequences match the excerpt.
+5. Exceptions and carve-outs: Confirm exceptions and limits carry exact legal force.
+6. Previously correct qualifications: Confirm `AFTER` retains every valid qualification and boundary already present in `BEFORE`.
+7. Legal currency warnings: Confirm no vacated/stayed amendment is stated as operative, and confirm pre-existing statutory/regulatory mechanisms (such as an adjustment formula or framework) remain classified as operative.
+8. Governing-rule, mandatory-obligation, and multi-component integrity: Approve a reversal of a mandatory obligation (`must` / `cannot be deferred` / `required`) or governing-rule classification ONLY when verbatim primary statutory/CFR text AND any governing official commentary in the supplied excerpt affirmatively contradict `BEFORE`. Reject (`VERDICT: NEEDS_FIX`) any edit that redirects a specialized-rule transaction with an unmet deadline or request prerequisite into a carved-out general rule (an unmet prerequisite means mandatory relief under the specialized rule is not triggered, while the specialized rule still governs). Reject any edit that collapses independent timing rules across separate components of a single disclosure/notice.
+
+GATE 3 (Output Contract — Strict):
+- Scope strictly to `Edited Lines (Before -> After)`; ignore untouched lines.
+- Emit EXACTLY ONE verdict line: `VERDICT: CLEAN` or `VERDICT: NEEDS_FIX`.
+- Emit `VERDICT: CLEAN` ONLY when every `AFTER` line passes GATE 1 and all 8 checks in GATE 2.
+- Otherwise emit `VERDICT: NEEDS_FIX` followed by one or more complete `FINDING` blocks containing ALL 5 fields:
+  `FINDING`
+  `SEVERITY: unsafe`
+  `LINES: <plain integer line numbers ONLY, e.g. 9 or 9, 12 — never include words like LINE or (AFTER)>`
+  `RULE: <exact pinpoint or status note>`
+  `PROBLEM: <specific defect in AFTER>`
+  `FIX: <exact correction>`"""
 
 
 def default_local_base_url() -> str:
@@ -1232,6 +1249,27 @@ def _number_lines(text: str) -> str:
     return "\n".join(f"LINE {i}: {l}" for i, l in enumerate(text.splitlines(), start=1))
 
 
+def _number_lines_window(text: str, target_lines: set[int], radius: int = 4) -> str:
+    """Render compact ±radius line windows around target_lines, preserving exact 1-based LINE N numbers."""
+    lines = text.splitlines()
+    if not target_lines or not lines:
+        return _number_lines(text)
+    n_lines = len(lines)
+    keep: set[int] = set()
+    for t in target_lines:
+        lo = max(1, int(t) - radius)
+        hi = min(n_lines, int(t) + radius)
+        keep.update(range(lo, hi + 1))
+    out: list[str] = []
+    prev = 0
+    for idx in sorted(keep):
+        if prev and idx > prev + 1:
+            out.append(f"... [lines {prev + 1}-{idx - 1} omitted] ...")
+        out.append(f"LINE {idx}: {lines[idx - 1]}")
+        prev = idx
+    return "\n".join(out)
+
+
 RELAXED_CFR_REF_RE = re.compile(
     r"\b(\d{1,2})\s+C\.?\s?F\.?\s?R\.?\s*(?:§§?|sections?)?\s*(\d+\.\d+[A-Za-z0-9-]*)",
     re.IGNORECASE,
@@ -1338,6 +1376,82 @@ def _load_stage3_checkpoint(
     }
 
 
+def _load_stage45_checkpoint(
+    conn: sqlite3.Connection,
+    corpus_dir: Path,
+    resume_dir: Path,
+    save_stages_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Load saved stage2_slices.json and stage4_5_drafts.json checkpoints to replay Stages 4.6-6."""
+    s2_path = resume_dir / "stage2_slices.json"
+    s45_path = resume_dir / "stage4_5_drafts.json"
+    if not s2_path.is_file() or not s45_path.is_file():
+        raise FileNotFoundError(
+            f"Missing Stage 2/4.5 checkpoints in {resume_dir} (need stage2_slices.json and stage4_5_drafts.json)"
+        )
+    s2 = json.loads(s2_path.read_text(encoding="utf-8"))
+    s45 = json.loads(s45_path.read_text(encoding="utf-8"))
+    retrieval_diagnostics = dict(s2.get("retrieval_diagnostics") or {})
+    unreviewed_sections = list(s2.get("unreviewed_sections") or [])
+    unresolved_deps = list(s2.get("unresolved_dependencies") or [])
+    issue_slices = list(s2.get("issue_slices") or [])
+    issue_drafts = list(s45.get("issue_drafts") or [])
+    if not issue_drafts:
+        raise ValueError(f"stage4_5_drafts.json in {resume_dir} has no issue_drafts")
+
+    evidence_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    for it in issue_slices:
+        sl = it.get("slice") or {}
+        for rec in sl.get("evidence_records") or []:
+            ev_key = (str(rec.get("authority_id") or ""), str(rec.get("content_sha256") or ""))
+            evidence_by_key[ev_key] = rec
+
+    base_aids: list[str] = []
+    for aid in list(retrieval_diagnostics.get("selected") or []) + list(retrieval_diagnostics.get("hop_added") or []):
+        if aid and aid not in base_aids:
+            base_aids.append(str(aid))
+    for item in issue_drafts:
+        for aid in (item.get("sections") or {}).keys():
+            if aid and aid not in base_aids:
+                base_aids.append(str(aid))
+        for raw_aid in item.get("authority_ids") or []:
+            base = str(raw_aid).split("#", 1)[0].split("(", 1)[0].strip()
+            if base and base not in base_aids:
+                base_aids.append(base)
+    bundles: dict[str, dict[str, Any]] = {}
+    for aid in base_aids:
+        b = ai.load_authority_bundle(conn, aid)
+        if b is not None:
+            bundles[aid] = b
+
+    status_entries, authority_status_error = _load_authority_status(corpus_dir)
+    authority_status_warnings = _matching_status_warnings(list(bundles.keys()), status_entries)
+
+    if save_stages_dir is not None and save_stages_dir.resolve() != resume_dir.resolve():
+        save_stages_dir.mkdir(parents=True, exist_ok=True)
+        (save_stages_dir / "stage2_slices.json").write_text(s2_path.read_text(encoding="utf-8"), encoding="utf-8")
+        (save_stages_dir / "stage4_5_drafts.json").write_text(s45_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    return {
+        "retrieval_diagnostics": retrieval_diagnostics,
+        "status_entries": status_entries,
+        "authority_status_error": authority_status_error,
+        "authority_status_warnings": authority_status_warnings,
+        "unreviewed_sections": unreviewed_sections,
+        "unresolved_deps": unresolved_deps,
+        "evidence_by_key": evidence_by_key,
+        "bundles": bundles,
+        "split_res": {"issues": [], "plan_fallback": False, "reason": None},
+        "issue_drafts": issue_drafts,
+        "review_coverage": list(s45.get("review_coverage") or []),
+        "repairs": list(s45.get("repairs") or []),
+        "advisory_notes": list(s45.get("advisory_notes") or []),
+        "has_indeterminate": bool(s45.get("has_indeterminate")),
+        "has_unrepaired_unsafe": bool(s45.get("has_unrepaired_unsafe")),
+        "unresolved_omissions": list(s45.get("unresolved_omissions") or []),
+    }
+
+
 def run_local_pipeline(
     question: str,
     pool: ResilientEndpointPool,
@@ -1353,6 +1467,7 @@ def run_local_pipeline(
     preflight_only: bool = False,
     save_stages_dir: Path | None = None,
     resume_from_stage3_dir: Path | None = None,
+    resume_from_stage45_dir: Path | None = None,
     enable_omission_check: bool | None = None,
 ) -> dict[str, Any]:
     """Execute the full 6-stage local compliance pipeline and return schema_version '2.0' JSON."""
@@ -1367,12 +1482,50 @@ def run_local_pipeline(
     repairs_log: list[dict[str, Any]] = []
     advisory_notes: list[dict[str, Any]] = []
     missing_facts: list[str] = []
+    has_indeterminate = False
+    has_unrepaired_unsafe = False
+    unresolved_omissions: list[str] = []
 
     t_all = time.monotonic()
     conn = sqlite3.connect(db_path)
 
     try:
-        if resume_from_stage3_dir is not None:
+        if resume_from_stage45_dir is not None:
+            ckpt = _load_stage45_checkpoint(conn, corpus_dir, resume_from_stage45_dir, save_stages_dir)
+            retrieval_diagnostics = ckpt["retrieval_diagnostics"]
+            status_entries = ckpt["status_entries"]
+            authority_status_error = ckpt["authority_status_error"]
+            authority_status_warnings = ckpt["authority_status_warnings"]
+            unreviewed_sections = ckpt["unreviewed_sections"]
+            unresolved_deps = ckpt["unresolved_deps"]
+            evidence_by_key = ckpt["evidence_by_key"]
+            bundles = ckpt["bundles"]
+            split_res = ckpt["split_res"]
+            issue_drafts = ckpt["issue_drafts"]
+            review_coverage.extend(ckpt["review_coverage"])
+            repairs_log.extend(ckpt["repairs"])
+            advisory_notes.extend(ckpt["advisory_notes"])
+            has_indeterminate = ckpt["has_indeterminate"]
+            has_unrepaired_unsafe = ckpt["has_unrepaired_unsafe"]
+            unresolved_omissions = ckpt["unresolved_omissions"]
+            review_coverage.append({
+                "stage": "resume_from_stage45",
+                "status": "completed",
+                "source_dir": str(resume_from_stage45_dir),
+            })
+            if authority_status_error and not any(c.get("stage") == "authority_status_load" for c in review_coverage):
+                review_coverage.append({
+                    "stage": "authority_status_load",
+                    "status": "failed",
+                    "reason": authority_status_error,
+                })
+            if unreviewed_sections and not any(c.get("stage") == "stage2_unreviewed_sections" for c in review_coverage):
+                review_coverage.append({
+                    "stage": "stage2_unreviewed_sections",
+                    "status": "partial",
+                    "unreviewed_sections": unreviewed_sections,
+                })
+        elif resume_from_stage3_dir is not None:
             ckpt = _load_stage3_checkpoint(conn, corpus_dir, resume_from_stage3_dir, save_stages_dir)
             retrieval_diagnostics = ckpt["retrieval_diagnostics"]
             status_entries = ckpt["status_entries"]
@@ -2066,24 +2219,25 @@ def run_local_pipeline(
                     ),
                     encoding="utf-8",
                 )
-        has_indeterminate = False
-        has_unrepaired_unsafe = False
-        for item in issue_drafts:
-            if item.get("draft_issue_reason"):
-                has_indeterminate = True
-                review_coverage.append({
-                    "stage": f"draft_{item['issue_id']}",
-                    "status": "truncated" if item["finish_reason"] == "length" else "failed",
-                    "finish_reason": item["finish_reason"],
-                    "reason": item["draft_issue_reason"],
-                    "draft_retry_used": bool(item.get("draft_retry_used")),
-                })
-            elif item.get("draft_retry_used"):
-                review_coverage.append({
-                    "stage": f"draft_{item['issue_id']}",
-                    "status": "completed",
-                    "draft_retry_used": True,
-                })
+        if resume_from_stage45_dir is None:
+            has_indeterminate = False
+            has_unrepaired_unsafe = False
+            for item in issue_drafts:
+                if item.get("draft_issue_reason"):
+                    has_indeterminate = True
+                    review_coverage.append({
+                        "stage": f"draft_{item['issue_id']}",
+                        "status": "truncated" if item["finish_reason"] == "length" else "failed",
+                        "finish_reason": item["finish_reason"],
+                        "reason": item["draft_issue_reason"],
+                        "draft_retry_used": bool(item.get("draft_retry_used")),
+                    })
+                elif item.get("draft_retry_used"):
+                    review_coverage.append({
+                        "stage": f"draft_{item['issue_id']}",
+                        "status": "completed",
+                        "draft_retry_used": True,
+                    })
 
         # ── Stage 4: Parallel Fail-Closed Sub-Issue Review & Authorized, Grounded-Verified Repair ──
         t0 = time.monotonic()
@@ -2159,8 +2313,11 @@ def run_local_pipeline(
                 "format_retry_used": format_retry_used,
             }
 
-        with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_drafts)))) as ex:
-            review_results = list(ex.map(_review_one, issue_drafts))
+        if resume_from_stage45_dir is None:
+            with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(issue_drafts)))) as ex:
+                review_results = list(ex.map(_review_one, issue_drafts))
+        else:
+            review_results = []
 
         def _process_review_result(r: dict[str, Any]) -> dict[str, Any]:
             iss = r["issue"]
@@ -2538,21 +2695,21 @@ def run_local_pipeline(
                 "unrepaired_unsafe": local_unrepaired_unsafe,
             }
 
-        with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(review_results)))) as ex:
-            processed_reviews = list(ex.map(_process_review_result, review_results))
-        for pr in processed_reviews:
-            review_coverage.extend(pr["cov"])
-            repairs_log.extend(pr["repairs"])
-            if pr["indeterminate"]:
-                has_indeterminate = True
-            if pr["unrepaired_unsafe"]:
-                has_unrepaired_unsafe = True
-        timings["stage4_review_repair_s"] = round(time.monotonic() - t0, 3)
+        if resume_from_stage45_dir is None:
+            with ThreadPoolExecutor(max_workers=min(pool.max_workers, max(1, len(review_results)))) as ex:
+                processed_reviews = list(ex.map(_process_review_result, review_results))
+            for pr in processed_reviews:
+                review_coverage.extend(pr["cov"])
+                repairs_log.extend(pr["repairs"])
+                if pr["indeterminate"]:
+                    has_indeterminate = True
+                if pr["unrepaired_unsafe"]:
+                    has_unrepaired_unsafe = True
+            timings["stage4_review_repair_s"] = round(time.monotonic() - t0, 3)
 
         # ── Stage 4.5: Authority-First Omission Check (OMISSION-25) & Guarded INSERT_AFTER ──
-        unresolved_omissions: list[str] = []
         run_omission_check = (pool._chat_fn is None) if enable_omission_check is None else bool(enable_omission_check)
-        if run_omission_check and (PROMPTS_DIR / "OMISSION-25.md").exists():
+        if resume_from_stage45_dir is None and run_omission_check and (PROMPTS_DIR / "OMISSION-25.md").exists():
             t0 = time.monotonic()
             omission_prompt = _load_prompt("OMISSION-25.md")
 
@@ -2921,9 +3078,15 @@ def run_local_pipeline(
                     has_indeterminate = True
             timings["stage4_5_omission_s"] = round(time.monotonic() - t0, 3)
 
-        # Normalize mechanical commentary-hyphen typos & reconcile redundant local scope disclaimers
+        def _is_invalid_cfr(raw_cite: str) -> bool:
+            return bool(legal_lint.lint_text(raw_cite, "<local-pipeline>", corpus_dir, "general").get("unverified_citations"))
+
+        # Normalize mechanical commentary-hyphen typos, commentary-as-section cites, & redundant local scope disclaimers
         for item in issue_drafts:
             item["draft"] = parsers.normalize_commentary_hyphens(item["draft"])
+            item["draft"] = parsers.normalize_commentary_section_citations(
+                item["draft"], item["slice_text"], _is_invalid_cfr
+            )
         coverage_recon = parsers.reconcile_scope_disclaimers_with_coverage_map(
             issue_drafts,
             unreviewed_sections=unreviewed_sections,
@@ -2939,6 +3102,25 @@ def run_local_pipeline(
                 "coverage_map": coverage_recon["coverage_map"],
             })
         memo_md, issue_provenance = _assemble_memo(issue_drafts)
+        if save_stages_dir is not None and resume_from_stage45_dir is None:
+            save_stages_dir.mkdir(parents=True, exist_ok=True)
+            (save_stages_dir / "stage4_5_drafts.json").write_text(
+                json.dumps(
+                    {
+                        "question": question,
+                        "issue_drafts": issue_drafts,
+                        "review_coverage": review_coverage,
+                        "repairs": repairs_log,
+                        "advisory_notes": advisory_notes,
+                        "has_indeterminate": has_indeterminate,
+                        "has_unrepaired_unsafe": has_unrepaired_unsafe,
+                        "unresolved_omissions": unresolved_omissions,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
 
         # ── Stage 5: Contradiction Spotter -> Isolated Grounded Verifier (Advisory by Default) ──
         t0 = time.monotonic()
@@ -3177,7 +3359,7 @@ def run_local_pipeline(
                 if s5_auth_lines:
                     s5_hash = hashlib.sha256(memo_md.encode("utf-8")).hexdigest()
                     all_slice_for_s5 = "\n".join(item["slice_text"] for item in issue_drafts)
-                    s5_rules_budget = max(24000, min(60000, 115000 - len(memo_md)))
+                    s5_rules_budget = 36000
                     s5_rules_joined = "\n\n".join(s5_rules)
                     s5_rules_excerpt = _scope_verifier_excerpt(
                         s5_rules_joined,
@@ -3196,7 +3378,7 @@ def run_local_pipeline(
                         f"Authorized Lines: {sorted(s5_auth_lines)}\n\n"
                         f"Verified Contradictions to Fix:\n" + "\n\n".join(s5_finding_blocks) + "\n\n"
                         f"{s5_preserve_note}\n\n"
-                        f"Numbered Memo:\n{_number_lines(memo_md)}\n\n"
+                        f"Numbered Memo (Relevant Windows Around Authorized Lines):\n{_number_lines_window(memo_md, s5_auth_lines, radius=4)}\n\n"
                         f"Supplied Excerpt:\n{s5_rules_excerpt}{s5_status_note}"
                     )
                     s5_feedback = ""
@@ -3248,6 +3430,15 @@ def run_local_pipeline(
                             if s5_attempt == 0:
                                 s5_feedback = f"Patch rejected by guard: {s5_patch_res.get('reason', 'unknown')}"
                                 continue
+                            repairs_log.append({
+                                "issue_id": "stage5_contradiction",
+                                "edits_attempted": s5_patch_res.get("edits") or [],
+                                "reason": f"stage5 patch rejected by guard: {s5_patch_res.get('reason', 'unknown')}",
+                                "finish_reason": s5_pmeta.get("finish_reason"),
+                                "accepted": False,
+                                "verified": False,
+                                "rolled_back": False,
+                            })
                             break
                         s5_edited_txt = "\n\n".join(
                             f"LINE {ed['line']}:\n  BEFORE: {ed['original']}\n  AFTER:  {ed['replacement']}"
@@ -3317,8 +3508,11 @@ def run_local_pipeline(
 
         # ── Stage 6: Deterministic Citation Lint & Counsel Disposition ──
         t0 = time.monotonic()
-        memo_md = parsers.normalize_commentary_hyphens(memo_md)
         all_slice_text = "\n".join(item["slice_text"] for item in issue_drafts)
+        memo_md = parsers.normalize_commentary_hyphens(memo_md)
+        memo_md = parsers.normalize_commentary_section_citations(
+            memo_md, all_slice_text, _is_invalid_cfr
+        )
         lint_report = legal_lint.lint_text(memo_md, "<local-pipeline>", corpus_dir, "general")
         unverified_tagged_count = int(lint_report.get("unverified_tagged_count") or 0)
         _, lint_errors = _lint_error_keys(memo_md, corpus_dir, known_corpus_text=all_slice_text)
@@ -3482,8 +3676,9 @@ def main() -> int:
     parser.add_argument("--pool", default=None, help="Override NEUTRINO_POOL (url|slots|api_key,...)")
     parser.add_argument("--stage5-auto-patch", action="store_true", help="Enable Stage 5 auto-patching (default: advisory only)")
     parser.add_argument("--json-out", type=Path, help="Write full schema_version 2.0 JSON output to file")
-    parser.add_argument("--save-stages-dir", type=Path, default=None, help="Optional directory to save stage2_slices.json and stage3_drafts.json checkpoints")
+    parser.add_argument("--save-stages-dir", type=Path, default=None, help="Optional directory to save stage2_slices.json, stage3_drafts.json, and stage4_5_drafts.json checkpoints")
     parser.add_argument("--resume-from-stage3-dir", type=Path, default=None, help="Optional directory containing saved stage2_slices.json and stage3_drafts.json to replay Stages 4-6")
+    parser.add_argument("--resume-from-stage45-dir", type=Path, default=None, help="Optional directory containing saved stage2_slices.json and stage4_5_drafts.json to replay Stages 4.6-6")
     parser.add_argument("--export-header", action="store_true", help="Include disposition/open-items header on stdout when not ready_for_counsel")
     args = parser.parse_args()
 
@@ -3503,6 +3698,7 @@ def main() -> int:
         stage5_auto_patch=args.stage5_auto_patch,
         save_stages_dir=args.save_stages_dir,
         resume_from_stage3_dir=args.resume_from_stage3_dir,
+        resume_from_stage45_dir=args.resume_from_stage45_dir,
     )
     if args.json_out:
         args.json_out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")

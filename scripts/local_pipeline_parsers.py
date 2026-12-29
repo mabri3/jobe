@@ -629,6 +629,12 @@ def check_commentary_hyphens(
     return hits
 
 
+COMMENT_AS_SEC_CITE_RE = re.compile(
+    r"(?<!comment\s)(?<!comments\s)(?:\b\d{1,2}\s+C\.?\s?F\.?\s?R\.?\s*)?§+\s*(\d{3,4})\.(\d+[a-z]?)\(([a-z]{1,2})\)((?:\([a-z0-9]+\))*)\((\d+)\)",
+    re.IGNORECASE,
+)
+
+
 def normalize_commentary_hyphens(text: str) -> str:
     """Deterministically repair mechanical Supplement I commentary-hyphen typos.
 
@@ -649,6 +655,45 @@ def normalize_commentary_hyphens(text: str) -> str:
     fixed = BAD_COMMENT_MID_HYPHEN_RE.sub(_fix_mid, text)
     fixed = BAD_COMMENT_HYPHEN_RE.sub(_fix_trailing, fixed)
     return fixed
+
+
+def normalize_commentary_section_citations(
+    text: str,
+    known_corpus_text: str | None,
+    is_invalid_cfr_fn: Callable[[str], bool],
+) -> str:
+    """Rewrite malformed `§ PART.SEC(sub)(N)` commentary citations to `comment SEC(sub)-N`
+    ONLY when:
+      1. `(PART, SEC(sub))` has direct numbered comment `N` in `known_corpus_text`, AND
+      2. `is_invalid_cfr_fn(match)` confirms the original string is NOT a valid CFR subsection.
+
+    Never touches valid CFR subsections or non-existent commentary numbers.
+    """
+    if not text or not known_corpus_text:
+        return text
+    part_heading_to_nums, _ = _index_commentary_pinpoints(known_corpus_text)
+    if not part_heading_to_nums:
+        return text
+
+    cache: dict[str, bool] = {}
+
+    def _replace(m: re.Match[str]) -> str:
+        raw = m.group(0)
+        part = m.group(1)
+        sec = m.group(2)
+        ltr = m.group(3)
+        mid = m.group(4) or ""
+        num = m.group(5)
+        path_key = f"{sec}({ltr}){mid}".lower()
+        if num not in part_heading_to_nums.get((part, path_key), set()):
+            return raw
+        if raw not in cache:
+            cache[raw] = bool(is_invalid_cfr_fn(raw))
+        if not cache[raw]:
+            return raw
+        return f"comment {sec}({ltr}){mid}-{num}"
+
+    return COMMENT_AS_SEC_CITE_RE.sub(_replace, text)
 
 
 TRAILING_INCOMPLETE_CITE_RE = re.compile(

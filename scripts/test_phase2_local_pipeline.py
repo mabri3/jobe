@@ -1852,6 +1852,129 @@ class TestPhase2LocalPipeline(unittest.TestCase):
             self.assertTrue(any(c.get("stage") == "resume_from_stage3" for c in res2["review_coverage"]))
             self.assertTrue((replay_save_dir / "stage2_slices.json").is_file())
             self.assertTrue((replay_save_dir / "stage3_drafts.json").is_file())
+            self.assertTrue((replay_save_dir / "stage4_5_drafts.json").is_file())
+
+    def test_27_phase2d_stage5_window_ckpt_and_commentary_cites(self) -> None:
+        # 1. _number_lines_window preserves exact 1-based line numbers and omits distant lines
+        sample_lines = "\n".join(f"Paragraph {i}" for i in range(1, 31))
+        win = lp._number_lines_window(sample_lines, {15}, radius=2)
+        self.assertIn("LINE 13: Paragraph 13", win)
+        self.assertIn("LINE 15: Paragraph 15", win)
+        self.assertIn("LINE 17: Paragraph 17", win)
+        self.assertNotIn("LINE 10:", win)
+        self.assertNotIn("LINE 20:", win)
+
+        # 2. normalize_commentary_section_citations rewrites commentary-as-section cites only when
+        #    the comment exists in corpus text AND the CFR subsection is invalid
+        corpus_snip = (
+            "### 12cfr:1026.55#supp-i\n"
+            "#### 55(b)(3) Advance notice exception.\n"
+            "1. General. A card issuer may rely on the exception.\n"
+            "2. Application to existing balances.\n"
+        )
+        draft_txt = (
+            "Under 12 CFR § 1026.55(b)(3)(1) and § 1026.55(b)(3)(2), the exception applies. "
+            "Valid CFR 12 CFR § 1005.17(b)(1) stays untouched, and nonexistent § 1026.55(b)(3)(99) stays untouched."
+        )
+        def fake_invalid_cfr(raw: str) -> bool:
+            return "1026.55(b)(3)(1)" in raw or "1026.55(b)(3)(2)" in raw or "1026.55(b)(3)(99)" in raw
+
+        norm = parsers.normalize_commentary_section_citations(draft_txt, corpus_snip, fake_invalid_cfr)
+        self.assertIn("comment 55(b)(3)-1", norm)
+        self.assertIn("comment 55(b)(3)-2", norm)
+        self.assertNotIn("§ 1026.55(b)(3)(1)", norm)
+        self.assertNotIn("§ 1026.55(b)(3)(2)", norm)
+        self.assertIn("12 CFR § 1005.17(b)(1)", norm)
+        self.assertIn("§ 1026.55(b)(3)(99)", norm)
+
+        # 3. Stage 4.5 checkpoint save & resume_from_stage45_dir skips Stages 1-4.5,
+        #    uses windowed memo in stage5_patch, and logs guard-rejected Stage 5 attempts
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt_dir = Path(tmp) / "ckpt"
+            replay_save_dir = Path(tmp) / "replay_save"
+
+            def mock_initial(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+                meta = {"finish_reason": "stop"}
+                if stage == "select_authorities":
+                    return json.dumps({"selected": ["12cfr:1005.17"], "notes": "overdraft"}), meta
+                if stage == "split":
+                    return json.dumps({
+                        "issues": [{
+                            "title": "Overdraft Opt-In",
+                            "question": "Opt-in consent rules",
+                            "sections": {"12cfr:1005.17": ["b"]},
+                        }]
+                    }), meta
+                if stage == "draft_issue_1":
+                    filler = "\n".join(f"Background note line {i}." for i in range(1, 25))
+                    return (
+                        "Under 12 CFR § 1005.17(b)(1), affirmative consent is required.\n"
+                        f"{filler}\n"
+                        "Under 12 CFR § 1005.17(b)(1), no consent is needed."
+                    ), meta
+                return "VERDICT: CLEAN", meta
+
+            res1 = lp.run_local_pipeline(
+                "Overdraft opt-in consent",
+                lp.ResilientEndpointPool(chat_fn=mock_initial),
+                corpus_dir=CORPUS_DIR,
+                embed_url="",
+                save_stages_dir=ckpt_dir,
+            )
+            self.assertEqual(res1["disposition"], "ready_for_counsel")
+            self.assertTrue((ckpt_dir / "stage4_5_drafts.json").is_file())
+
+            replay_stages: list[str] = []
+            s5_patch_users: list[str] = []
+
+            def mock_replay(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+                replay_stages.append(stage)
+                if stage in ("select_authorities", "split") or stage.startswith(("draft_", "review_", "omission_")):
+                    raise AssertionError(f"Stage 4.5 resume must skip Stages 1-4.5, but called {stage}")
+                if stage == "stage5_spotter":
+                    return (
+                        "VERDICT: NEEDS_FIX\n\n"
+                        "FINDING\n"
+                        "PARAGRAPHS: ¶2, ¶27\n"
+                        "PROBLEM: Contradictory consent conclusions."
+                    ), {"finish_reason": "stop"}
+                if stage.startswith("stage5_verify"):
+                    return (
+                        "VERDICT: GENUINE\n"
+                        "SEVERITY: unsafe\n"
+                        "PARAGRAPHS: 27\n"
+                        "RULE: 12 CFR § 1005.17(b)(1)\n"
+                        "PROBLEM: Paragraph 27 contradicts paragraph 2.\n"
+                        "FIX: Require affirmative consent on paragraph 27."
+                    ), {"finish_reason": "stop"}
+                if stage.startswith("stage5_patch"):
+                    s5_patch_users.append(user)
+                    # Return malformed output so guard rejects both attempts and logs to repairs
+                    return "No edits returned", {"finish_reason": "stop"}
+                return "VERDICT: CLEAN", {"finish_reason": "stop"}
+
+            res2 = lp.run_local_pipeline(
+                "Overdraft opt-in consent",
+                lp.ResilientEndpointPool(chat_fn=mock_replay),
+                corpus_dir=CORPUS_DIR,
+                embed_url="",
+                stage5_auto_patch=True,
+                resume_from_stage45_dir=ckpt_dir,
+                save_stages_dir=replay_save_dir,
+            )
+            self.assertIn("stage5_spotter", replay_stages)
+            self.assertIn("stage5_patch", replay_stages)
+            self.assertTrue(any(c.get("stage") == "resume_from_stage45" for c in res2["review_coverage"]))
+            # Verify windowed memo omitted distant lines
+            self.assertTrue(s5_patch_users)
+            self.assertIn("Relevant Windows Around Authorized Lines", s5_patch_users[0])
+            self.assertNotIn("Background note line 5.", s5_patch_users[0])
+            # Verify guard-rejected Stage 5 attempt is logged in repairs
+            s5_repairs = [r for r in res2["repairs"] if r.get("issue_id") == "stage5_contradiction"]
+            self.assertTrue(s5_repairs)
+            self.assertFalse(s5_repairs[0]["accepted"])
+            self.assertIn("stage5 patch rejected by guard", s5_repairs[0]["reason"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
