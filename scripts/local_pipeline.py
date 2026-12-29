@@ -2679,7 +2679,8 @@ def run_local_pipeline(
                 if s5_auth_lines:
                     s5_hash = hashlib.sha256(memo_md.encode("utf-8")).hexdigest()
                     all_slice_for_s5 = "\n".join(item["slice_text"] for item in issue_drafts)
-                    s5_rules_excerpt = "\n\n".join(s5_rules)[:effective_verifier_chars]
+                    s5_rules_budget = max(16000, min(60000, 90000 - len(memo_md)))
+                    s5_rules_excerpt = "\n\n".join(s5_rules)[:s5_rules_budget]
                     s5_patch_text, s5_pmeta = pool.chat(
                         "stage5_patch",
                         REPAIR_SYSTEM,
