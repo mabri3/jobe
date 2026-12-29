@@ -2170,3 +2170,110 @@ def group_same_subsection_paragraphs(
         if len(nominated) >= max_candidates:
             break
     return nominated
+
+
+def group_summary_override_paragraphs(
+    memo: str,
+    issue_provenance: list[dict[str, Any]],
+    *,
+    max_candidates: int = 2,
+) -> list[dict[str, Any]]:
+    """Pair `Bottom line:` / `Summary:` / `Conclusion:` paragraphs in one sub-issue
+    against specialized-override or modified-form/notice paragraphs in a different
+    sub-issue even when their cited CFR subsection numbers differ.
+    """
+    raw_lines = memo.splitlines()
+    non_empty: list[tuple[int, int, str]] = []  # (para_idx, raw_lineno, text)
+    pidx = 0
+    for lineno, ln in enumerate(raw_lines, start=1):
+        if ln.strip():
+            pidx += 1
+            non_empty.append((pidx, lineno, ln.strip()))
+
+    def _issue_for_line(lineno: int) -> str:
+        for prov in issue_provenance:
+            if int(prov["start_line"]) <= lineno <= int(prov["end_line"]):
+                return str(prov["issue_id"])
+        return ""
+
+    summary_re = re.compile(
+        r"\b(?:bottom\s+line|conclusion|in\s+short|summary|overall)\b",
+        re.IGNORECASE,
+    )
+    form_ref_re = re.compile(
+        r"\b(?:model\s+(?:form|clause)\s+[a-z0-9-]+(?:\([a-z0-9]+\))?|appendix\s+[a-z](?:-\d+(?:\([a-z0-9]+\))?)?)\b",
+        re.IGNORECASE,
+    )
+    override_signal_re = re.compile(
+        r"\b(?:instead\s+of|in\s+lieu\s+of|in\s+place\s+of|modified\s+(?:model|form|notice|version|language|error)|"
+        r"alternative\s+(?:to|method|form|disclosure|notice)|displaces?|supersedes?|governs?\s+over|"
+        r"rather\s+than|only\s+if|must\s+also|account\s+held\s+by|first\s+in\s+a\s+series)\b",
+        re.IGNORECASE,
+    )
+    domain_anchor_re = re.compile(
+        r"\b(?:model|form|appendix|error|notice|receipt|delay|history|periodic|statement|"
+        r"fee|cancel\w*|prepaid|telephone|preauthorized|scheduled|alternative)\b",
+        re.IGNORECASE,
+    )
+
+    summary_paras: list[tuple[int, str, str, set[str], set[str]]] = []
+    override_paras: list[tuple[int, str, str, set[str], set[str]]] = []
+
+    for p_idx, lineno, text in non_empty:
+        if text.startswith("#"):
+            continue
+        iid = _issue_for_line(lineno)
+        if not iid:
+            continue
+        anchors = {m.group(0).lower()[:6] for m in domain_anchor_re.finditer(text)}
+        if not anchors:
+            continue
+        forms = {re.sub(r"\s+", " ", m.group(0).lower()) for m in form_ref_re.finditer(text)}
+        if summary_re.search(text):
+            summary_paras.append((p_idx, iid, text, anchors, forms))
+        if override_signal_re.search(text) or forms:
+            override_paras.append((p_idx, iid, text, anchors, forms))
+
+    scored: list[tuple[int, int, int, str]] = []
+    seen_pairs: set[tuple[int, int]] = set()
+    for sp_idx, s_iid, s_txt, s_anchors, s_forms in summary_paras:
+        for op_idx, o_iid, o_txt, o_anchors, o_forms in override_paras:
+            if s_iid == o_iid or sp_idx == op_idx:
+                continue
+            pair = (min(sp_idx, op_idx), max(sp_idx, op_idx))
+            if pair in seen_pairs:
+                continue
+            shared = s_anchors & o_anchors
+            if len(shared) < 2 and not (s_forms and o_forms and s_forms != o_forms):
+                continue
+            has_form_conflict = bool(s_forms and o_forms and not (s_forms & o_forms))
+            has_override = bool(override_signal_re.search(o_txt))
+            if not (has_form_conflict or (has_override and len(shared) >= 2)):
+                continue
+            score = (80 if has_form_conflict else 0) + (25 if has_override else 0) + len(shared) * 10
+            seen_pairs.add(pair)
+            reason_tag = "model-form/appendix override" if has_form_conflict else "summary-vs-override condition"
+            scored.append((score, pair[0], pair[1], reason_tag))
+
+    scored.sort(key=lambda x: (-x[0], x[1], x[2]))
+    nominated: list[dict[str, Any]] = []
+    used_summary: set[int] = set()
+    for _score, p1, p2, reason_tag in scored:
+        if p1 in used_summary and p2 in used_summary:
+            continue
+        used_summary.add(p1)
+        used_summary.add(p2)
+        nominated.append({
+            "paragraphs": [p1, p2],
+            "paragraphs_raw": f"¶{p1}, ¶{p2}",
+            "subsection": reason_tag,
+            "problem": (
+                f"Paragraphs ¶{p1} and ¶{p2} from different sections may conflict on a {reason_tag} "
+                "(for example, a general model form, notice, or default rule in a summary vs. a specialized "
+                "override, modified notice, or mandatory condition in another section)."
+            ),
+            "nominated_by": "summary_override_grouper",
+        })
+        if len(nominated) >= max_candidates:
+            break
+    return nominated

@@ -27,6 +27,9 @@ PROCEDURE VERIFY_CONFLICT(EXCERPT_A, EXCERPT_B, RULE_TEXT):
      - ONLY IF both excerpts produce the same outcome on all concrete test values AND both accurately match RULE_TEXT (e.g., valid general rule + accurately scoped exception, distinct non-conflicting duties, or wording preference) -> OUTPUT `VERDICT: FALSE_ALARM`.
 
 Strict rules:
+- Governing-rule vs. deadline-met distinction: missing a deadline, notice window, or condition under a specialized governing rule means the consumer/party is not entitled to that specialized remedy — it does NOT switch the transaction into a carved-out general rule. Never rewrite a memo to fall back to a general rule that expressly carves out the specialized transaction type.
+- Multi-component disclosures: separate statements or components bundled in a single disclosure or notice can carry independent timing rules (for example, one component may be deferred or combined while another must still follow standard receipt timing). Never collapse distinct components into a single timing rule unless the Supplied Rule Excerpt expressly states that the timing accommodation covers every component.
+- Reversal guard: NEVER approve or propose a fix that reverses a mandatory obligation (`must` / `cannot be deferred` / `required`) or flips a governing-rule classification unless verbatim primary statutory/CFR text AND any governing official commentary in the Supplied Rule Excerpt affirmatively contradict the memo excerpt.
 - Do NOT invent rules outside the Supplied Rule Excerpt, and do NOT flag missing cross-references.
 - Output Plain Text ONLY (NO JSON, NO markdown fences).
 

@@ -76,7 +76,7 @@ Rules:
 VERIFY_REPAIR_SYSTEM = """You are a pointed compliance repair verifier.
 Check ONLY whether each edited line (`AFTER`) accurately resolves its targeted finding(s) WITHOUT introducing any new legal error or dropping valid content that was already in `BEFORE`.
 
-Audit every `BEFORE -> AFTER` edit on 7 checks against the supplied excerpt, client facts, and any legal currency warning:
+Audit every `BEFORE -> AFTER` edit on 8 checks against the supplied excerpt, client facts, and any legal currency warning:
 1. Actor and scope: Did `AFTER` preserve the correct regulated actor/entity and scope (neither narrowing away covered items nor over-broadening)?
 2. Triggers and prerequisites: Did `AFTER` preserve every valid condition, prerequisite, or multi-step sequence (such as a required second notice or prerequisite action) already present in `BEFORE` or required by the excerpt?
 3. Required actions and fields: Did `AFTER` keep all required operational actions, notice contents, and channels?
@@ -84,11 +84,12 @@ Audit every `BEFORE -> AFTER` edit on 7 checks against the supplied excerpt, cli
 5. Exceptions and carve-outs: Are exceptions and limits stated with exact legal force?
 6. Previously correct qualifications: Did `AFTER` delete or weaken any valid qualification or boundary from `BEFORE`?
 7. Legal currency warnings: Never allow a vacated/stayed amendment to be stated as operative, and NEVER allow `AFTER` to misclassify a pre-existing statutory/regulatory mechanism (such as a pre-existing adjustment formula or framework) as vacated.
+8. Governing-rule, mandatory-obligation, and multi-component integrity: NEVER approve an edit that reverses a mandatory obligation (`must` / `cannot be deferred` / `required`) or flips a governing-rule classification unless verbatim primary statutory/CFR text AND any governing official commentary in the supplied excerpt affirmatively contradict `BEFORE`. Missing a deadline under a specialized rule does NOT switch the transaction into a carved-out general rule, and separate components of a single disclosure/notice can carry independent timing requirements.
 
 Output rules:
 - Scope your review STRICTLY to the edited line(s) shown under `Edited Lines (Before -> After)`. Do NOT flag untouched lines.
 - Output EXACTLY ONE verdict line: either `VERDICT: CLEAN` or `VERDICT: NEEDS_FIX`.
-- Return `VERDICT: CLEAN` ONLY if every `AFTER` line fixes its targeted finding AND passes all 7 checks.
+- Return `VERDICT: CLEAN` ONLY if every `AFTER` line fixes its targeted finding AND passes all 8 checks.
 - Return `VERDICT: NEEDS_FIX` if any `AFTER` line still fails its targeted finding, drops a valid obligation/qualification from `BEFORE`, or introduces an unsafe legal or currency error. Include one or more `FINDING` blocks with `SEVERITY: unsafe`, `LINES:` (plain integer line numbers ONLY, e.g. `9` or `9, 12` — never include words like `LINE` or `(AFTER)`), `RULE:`, `PROBLEM:`, and `FIX:`."""
 
 
@@ -120,8 +121,75 @@ def parse_neutrino_pool(pool_spec: str) -> list[dict[str, Any]]:
     return endpoints
 
 
+def _load_dotenv_map(search_dirs: list[Path] | None = None) -> dict[str, str]:
+    """Load key=value pairs from local gitignored `.env` files (earlier dirs win)."""
+    merged: dict[str, str] = {}
+    dirs = search_dirs if search_dirs is not None else [ROOT, ROOT / "evals"]
+    for d in reversed(dirs):
+        env_path = d / ".env"
+        if not env_path.is_file():
+            continue
+        try:
+            for raw in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                cleaned = v.strip().strip("'\"")
+                if k and cleaned:
+                    merged[k] = cleaned
+        except Exception:
+            continue
+    return merged
+
+
+def _load_dotenv_key(key_name: str, search_dirs: list[Path] | None = None) -> str | None:
+    """Return `os.environ[key_name]`, or the value loaded from local `.env`."""
+    val = os.environ.get(key_name)
+    if val:
+        return val
+    return _load_dotenv_map(search_dirs).get(key_name)
+
+
+def _resolve_endpoint_api_key(
+    name: str,
+    cfg: dict[str, Any],
+    dotenv_map: dict[str, str],
+    *,
+    shared_api_key_env: str = "FERMION_API_KEY",
+) -> str | None:
+    """Resolve an endpoint's Bearer key in per-server priority order:
+    1. Explicit `api_key` on the endpoint in private `evals/models.yaml`
+    2. Explicit `api_key_env` on the endpoint (checked in `os.environ` then `.env`)
+    3. Per-server env var `<NAME>_API_KEY` or `FERMION_<NAME>_API_KEY`
+    4. Shared `shared_api_key_env` (for `q`/`m` backward compatibility)
+    """
+    direct = str(cfg.get("api_key") or "").strip()
+    if direct:
+        return direct
+
+    def _get(var: str) -> str | None:
+        return os.environ.get(var) or dotenv_map.get(var) or None
+
+    explicit_env = str(cfg.get("api_key_env") or "").strip()
+    if explicit_env:
+        return _get(explicit_env)
+
+    up = re.sub(r"[^A-Za-z0-9]+", "_", name).upper()
+    for cand in (f"{up}_API_KEY", f"FERMION_{up}_API_KEY"):
+        val = _get(cand)
+        if val:
+            return val
+
+    if shared_api_key_env and name in ("q", "m"):
+        return _get(shared_api_key_env)
+    return None
+
+
 class ResilientEndpointPool:
     """Thread-safe OpenAI-compatible local pool with Bearer API key support,
+    startup endpoint probing, sticky GPU affinity with work-stealing,
     per-endpoint slot semaphores, and retry/failover across pool members.
     """
 
@@ -134,7 +202,8 @@ class ResilientEndpointPool:
     ):
         self._chat_fn = chat_fn
         self._model_override = model_override or os.environ.get("LOCAL_MODEL")
-        self.endpoints = endpoints or []
+        self.endpoints = list(endpoints or [])
+        self.dropped_endpoints: list[dict[str, Any]] = []
         self.sems: dict[str, threading.Semaphore] = {
             ep["name"]: threading.Semaphore(max(1, int(ep.get("slots", 1))))
             for ep in self.endpoints
@@ -143,6 +212,7 @@ class ResilientEndpointPool:
         self._lock = threading.Lock()
         self._slot_cond = threading.Condition(self._lock)
         self._cycle = itertools.cycle(self.endpoints) if self.endpoints else None
+        self._affinity_map: dict[str, str] = {}
 
     @classmethod
     def from_models_yaml(
@@ -173,7 +243,7 @@ class ResilientEndpointPool:
             elif indent == 4 and section == "endpoints" and cur_ep:
                 ep_map[cur_ep][key] = int(val) if val.isdigit() else val.strip("'\"")
 
-        api_key = os.environ.get(api_key_env) if api_key_env else None
+        dotenv_map = _load_dotenv_map([models_yaml.parent, ROOT, ROOT / "evals"])
         ordered_names = [n for n in ("speedy", "m", "q") if n in ep_map] or list(ep_map)
         eps: list[dict[str, Any]] = []
         for name in ordered_names:
@@ -183,7 +253,9 @@ class ResilientEndpointPool:
                 continue
             slots = max(1, int(cfg.get("slots", 4)))
             timeout = int(cfg.get("timeout", 900))
-            key = api_key if name in ("q", "m") and api_key else None
+            key = _resolve_endpoint_api_key(
+                name, cfg, dotenv_map, shared_api_key_env=api_key_env
+            )
             eps.append({
                 "name": name,
                 "base_url": base_url,
@@ -229,6 +301,90 @@ class ResilientEndpointPool:
             headers["Authorization"] = f"Bearer {ep['api_key']}"
         return headers
 
+    def probe_endpoints(
+        self,
+        *,
+        timeout: int = 10,
+        drop_unhealthy: bool = True,
+        log_fn: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Probe each endpoint's `/models` URL once and log/drop unreachable or 401 endpoints.
+
+        Prevents silently believing a pool has 10-16 slots when auth errors or dead servers
+        reduce effective capacity to a single endpoint.
+        """
+        logger = log_fn or (lambda msg: sys.stderr.write(msg + "\n"))
+        if self._chat_fn is not None:
+            return {"healthy": [], "dropped": [], "total_slots": self.max_workers}
+
+        healthy: list[dict[str, Any]] = []
+        dropped: list[dict[str, Any]] = []
+        for ep in self.endpoints:
+            name = ep["name"]
+            url = f"{ep['base_url']}/models"
+            try:
+                req = urllib.request.Request(url, headers=self._headers(ep))
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    items = payload.get("data") or []
+                    if items and items[0].get("id"):
+                        with self._lock:
+                            self._models[name] = str(items[0]["id"])
+                    healthy.append(ep)
+                    logger(f"[pool] OK   {name} ({ep['base_url']}, {ep['slots']} slots)")
+            except Exception as exc:
+                reason = str(exc)
+                dropped.append({
+                    "name": name,
+                    "base_url": ep["base_url"],
+                    "slots": int(ep.get("slots", 1)),
+                    "reason": reason,
+                })
+                logger(f"[pool] SKIP {name} ({ep['base_url']}, {ep['slots']} slots): {reason}")
+
+        if drop_unhealthy:
+            if not healthy:
+                summary = "; ".join(f"{d['name']}: {d['reason']}" for d in dropped)
+                raise RuntimeError(f"All configured local endpoints failed probe: {summary}")
+            with self._lock:
+                self.endpoints = healthy
+                self.dropped_endpoints = dropped
+                self.sems = {
+                    ep["name"]: threading.Semaphore(max(1, int(ep.get("slots", 1))))
+                    for ep in self.endpoints
+                }
+                self._cycle = itertools.cycle(self.endpoints)
+                healthy_names = {ep["name"] for ep in self.endpoints}
+                self._affinity_map = {
+                    k: v for k, v in self._affinity_map.items() if v in healthy_names
+                }
+
+        total_slots = sum(int(ep.get("slots", 1)) for ep in (healthy if drop_unhealthy else self.endpoints))
+        if dropped:
+            logger(
+                f"[pool] WARNING: {len(dropped)} endpoint(s) unhealthy; effective capacity is "
+                f"{total_slots} slot(s) across {len(healthy)} healthy endpoint(s)."
+            )
+        return {"healthy": healthy, "dropped": dropped, "total_slots": total_slots}
+
+    def _ordered_candidates(
+        self,
+        failed_eps: set[str],
+        affinity_key: str | None = None,
+    ) -> list[dict[str, Any]]:
+        candidates = [e for e in self.endpoints if e["name"] not in failed_eps] or list(self.endpoints)
+        if not affinity_key or len(candidates) <= 1:
+            return candidates
+        with self._lock:
+            pref_name = self._affinity_map.get(affinity_key)
+            if not pref_name or not any(e["name"] == pref_name for e in self.endpoints):
+                digest = int(hashlib.sha256(affinity_key.encode("utf-8")).hexdigest()[:8], 16)
+                pref_name = self.endpoints[digest % len(self.endpoints)]["name"]
+                self._affinity_map[affinity_key] = pref_name
+        preferred = [e for e in candidates if e["name"] == pref_name]
+        others = [e for e in candidates if e["name"] != pref_name]
+        return preferred + others
+
     def _resolve_model(self, ep: dict[str, Any]) -> str:
         name = ep["name"]
         with self._lock:
@@ -263,6 +419,7 @@ class ResilientEndpointPool:
         max_tokens: int = 32768,
         reasoning_effort: str | None = None,
         retries: int = 1,
+        affinity_key: str | None = None,
     ) -> tuple[str, dict[str, Any]]:
         if self._chat_fn is not None:
             return self._chat_fn(
@@ -280,11 +437,12 @@ class ResilientEndpointPool:
         last_err: Exception | None = None
         failed_eps: set[str] = set()
         for attempt in range(retries + len(self.endpoints)):
-            # Priority-ordered fastest-free-slot acquire (never queue behind slow/busy endpoint when faster slot is free)
+            # Sticky GPU affinity with work-stealing: try the preferred endpoint first
+            # for KV-cache locality, then immediately steal any free slot on another endpoint.
             ep: dict[str, Any] | None = None
             with self._slot_cond:
                 while ep is None:
-                    candidates = [e for e in self.endpoints if e["name"] not in failed_eps] or list(self.endpoints)
+                    candidates = self._ordered_candidates(failed_eps, affinity_key=affinity_key)
                     for cand in candidates:
                         if self.sems[cand["name"]].acquire(blocking=False):
                             ep = cand
@@ -325,6 +483,9 @@ class ResilientEndpointPool:
             except Exception as exc:
                 last_err = exc
                 failed_eps.add(ep["name"])
+                sys.stderr.write(
+                    f"[pool] FAIL {ep['name']} on stage {stage!r} (attempt {attempt + 1}): {exc}\n"
+                )
                 if attempt + 1 < retries + len(self.endpoints):
                     time.sleep(1.0)
             finally:
@@ -484,7 +645,11 @@ def _scope_verifier_excerpt(
     """
     if not slice_text or len(slice_text) <= max_chars:
         return slice_text
-    blocks = [b.strip() for b in re.split(r"(?m)(?=^###\s+)", slice_text) if b.strip()]
+    # Split ONLY on top-level authority block headers (`### 12cfr:...`, `### 15usc:...`),
+    # NEVER on internal markdown headings inside commentary (e.g. `### Section 1005.31—Disclosures`).
+    blocks = [b.strip() for b in re.split(r"(?m)(?=^###\s+[A-Za-z0-9_-]+:\S+)", slice_text) if b.strip()]
+    if len(blocks) <= 1:
+        blocks = [b.strip() for b in re.split(r"(?m)(?=^###\s+)", slice_text) if b.strip()]
     if len(blocks) <= 1:
         return slice_text
 
@@ -802,8 +967,12 @@ def _lint_error_keys(
 
 
 VACATED_OPERATIVE_ASSERTION_RE = re.compile(
-    r"(?:\b(?:carve[- ]?out|smaller[- ]issuer|safe[- ]?harbor(?:\s+(?:amount|threshold|cap|fee))?|2024\s+(?:rule|amendment|final\s+rule))\b|(?<!\w)\$\s*8\b)"
-    r"[^.\n]{0,80}\b(?:remains?\s+(?:operative|in\s+effect|applicable|valid|binding)|is\s+(?:currently\s+)?(?:operative|in\s+effect)|continues?\s+to\s+(?:apply|govern))",
+    r"(?:\b(?:carve[- ]?out|smaller[- ]issuer|larger[- ]issuer|safe[- ]?harbor\s+(?:amount|threshold|cap|fee)|2024\s+(?:rule|amendment|final\s+rule))\b|(?<!\w)\$\s*8\b)"
+    r"[^.;\n]{0,80}\b(?:remains?\s+(?:operative|in\s+effect|applicable|valid|binding)|is\s+(?:currently\s+)?(?:operative|in\s+effect)|continues?\s+to\s+(?:apply|govern))",
+    re.IGNORECASE,
+)
+SURVIVING_MECHANICS_QUALIFIER_RE = re.compile(
+    r"\b(?:pre[- ]?exist\w*|pre[- ]?dat\w*|prior\s+to|cpi|inflation|3\s*%|charge[- ]card|delinquen\w*|mechanics|notwithstanding|restored|baseline|framework)\b",
     re.IGNORECASE,
 )
 CONTENT_STOPWORDS = {
@@ -833,9 +1002,18 @@ def _check_repair_currency_guard(
     for txt in texts:
         s = txt or ""
         for m in VACATED_OPERATIVE_ASSERTION_RE.finditer(s):
-            if m.group(0).lstrip().startswith("2024"):
+            matched = m.group(0).lstrip()
+            if matched.lower().startswith("2024"):
                 prefix = s[max(0, m.start() - 35) : m.start()]
                 if predating_re.search(prefix):
+                    continue
+            if matched.lower().startswith("safe"):
+                window = s[max(0, m.start() - 60) : min(len(s), m.end() + 40)]
+                if SURVIVING_MECHANICS_QUALIFIER_RE.search(window) and not re.search(
+                    r"(?:\$\s*8\b|\b2024\b|\bsmaller[- ]issuer\b|\bcarve[- ]?out\b)",
+                    matched,
+                    re.IGNORECASE,
+                ):
                     continue
             return f"currency_guard_violation: edit asserts vacated/stayed provision remains operative ({m.group(0)[:100]!r})"
     return None
@@ -1938,6 +2116,57 @@ def run_local_pipeline(
             numbered = _number_lines(pre_repair_draft)
             iss_status_warns = _matching_status_warnings(iss["authority_ids"], status_entries)
             iss_status_note = _format_status_note(iss_status_warns)
+
+            def _try_isolated_lint_repair() -> None:
+                """If a mixed substantive+lint batch failed or rolled back, repair deterministic lint errors in isolation."""
+                if not (unsafe_findings and lint_findings):
+                    return
+                lint_auth = {ln for f in lint_findings for ln in (f.get("lines") or [])}
+                if not lint_auth:
+                    return
+                lint_txt = "\n\n".join(
+                    f"LINES: {', '.join(map(str, f['lines']))}\nRULE: {f['rule']}\nPROBLEM: {f['problem']}\nFIX: {f['fix']}"
+                    for f in lint_findings
+                )
+                l_patch_text, l_pmeta = pool.chat(
+                    f"repair_{iss['issue_id']}_lint_only",
+                    REPAIR_SYSTEM,
+                    f"Client Facts:\n{question}\n\n"
+                    f"Authorized Lines: {sorted(lint_auth)}\n\n"
+                    f"Findings to Fix (citation lint ONLY — preserve all prose verbatim):\n{lint_txt}\n\n"
+                    f"Numbered Draft:\n{numbered}\n\n"
+                    f"Supplied Excerpt:\n{iss['slice_text']}{iss_status_note}",
+                    temperature=0.0,
+                    max_tokens=4096,
+                    reasoning_effort="low",
+                )
+                l_res = parsers.apply_guarded_line_patch(
+                    pre_repair_draft,
+                    reviewed_hash,
+                    lint_auth,
+                    l_patch_text,
+                    lambda txt: _lint_error_keys(txt, corpus_dir, known_corpus_text=iss["slice_text"])[0],
+                    finish_reason=l_pmeta.get("finish_reason"),
+                )
+                if l_res["accepted"] and _is_deterministic_citation_only_repair(
+                    l_res["edits"], iss["slice_text"], corpus_dir
+                ):
+                    iss["draft"] = l_res["draft"]
+                    for ed in l_res["edits"]:
+                        ed_line = int(ed["line"])
+                        matched_problems = [
+                            f["problem"] for f in lint_findings if ed_line in (f.get("lines") or [])
+                        ]
+                        local_repairs.append({
+                            **ed,
+                            "issue_id": iss["issue_id"],
+                            "reason": "; ".join(matched_problems) if matched_problems else lint_findings[0]["problem"],
+                            "verification_mode": "isolated_lint_fallback",
+                            "accepted": True,
+                            "verified": True,
+                            "rolled_back": False,
+                        })
+
             findings_txt = "\n\n".join(
                 f"LINES: {', '.join(map(str, f['lines']))}\nRULE: {f['rule']}\nPROBLEM: {f['problem']}\nFIX: {f['fix']}"
                 for f in bound_targets
@@ -1979,6 +2208,7 @@ def run_local_pipeline(
                     "reason": patch_res["reason"],
                     **retry_meta,
                 })
+                _try_isolated_lint_repair()
                 return {
                     "cov": local_cov,
                     "repairs": local_repairs,
@@ -2007,6 +2237,7 @@ def run_local_pipeline(
                     "reason": currency_err,
                     **retry_meta,
                 })
+                _try_isolated_lint_repair()
                 return {
                     "cov": local_cov,
                     "repairs": local_repairs,
@@ -2160,6 +2391,7 @@ def run_local_pipeline(
                     "reason": verify_parsed.get("reason") or verify_parsed["verdict"],
                     **verify_retry_meta,
                 })
+                _try_isolated_lint_repair()
             return {
                 "cov": local_cov,
                 "repairs": local_repairs,
@@ -2577,11 +2809,15 @@ def run_local_pipeline(
         same_sub_pairs = parsers.group_same_subsection_paragraphs(
             memo_md, issue_provenance, max_candidates=3
         )
+        override_pairs = parsers.group_summary_override_paragraphs(
+            memo_md, issue_provenance, max_candidates=2
+        )
+        deterministic_pairs = same_sub_pairs + override_pairs
         same_sub_hint = ""
-        if same_sub_pairs:
-            same_sub_hint = "\n\nSAME-SUBSECTION PAIRS TO CHECK FIRST:\n" + "\n".join(
-                f"- § {sp['subsection']} across {sp['paragraphs_raw']}: check for conflicting rules or thresholds."
-                for sp in same_sub_pairs
+        if deterministic_pairs:
+            same_sub_hint = "\n\nHIGH-PRIORITY CROSS-SECTION PAIRS TO CHECK FIRST:\n" + "\n".join(
+                f"- {sp['subsection']} across {sp['paragraphs_raw']}: check for conflicting rules, model forms, or thresholds."
+                for sp in deterministic_pairs
             )
         spot_prompt = _load_prompt("CONTRADICTION-23.md")
         spot_user = f"Client Question:\n{question}{s5_status_note}{same_sub_hint}\n\nDraft Memorandum:\n{numbered_memo}"
@@ -2620,9 +2856,9 @@ def run_local_pipeline(
         all_s5_candidates: list[dict[str, Any]] = []
         if spot_res["verdict"] == "needs_fix":
             all_s5_candidates.extend(spot_res["candidates"])
-        if spot_res["verdict"] != "indeterminate" and same_sub_pairs:
+        if spot_res["verdict"] != "indeterminate" and deterministic_pairs:
             existing_para_sets = {frozenset(c.get("paragraphs") or []) for c in all_s5_candidates}
-            for sp in same_sub_pairs:
+            for sp in deterministic_pairs:
                 sp_set = frozenset(sp["paragraphs"])
                 if not any(sp_set.issubset(ep) for ep in existing_para_sets):
                     all_s5_candidates.append(sp)
@@ -2802,13 +3038,12 @@ def run_local_pipeline(
                 if s5_auth_lines:
                     s5_hash = hashlib.sha256(memo_md.encode("utf-8")).hexdigest()
                     all_slice_for_s5 = "\n".join(item["slice_text"] for item in issue_drafts)
-                    s5_rules_budget = max(16000, min(40000, 80000 - len(memo_md)))
                     s5_rules_joined = "\n\n".join(s5_rules)
                     s5_rules_excerpt = _scope_verifier_excerpt(
                         s5_rules_joined,
                         s5_finding_blocks,
-                        max_chars=30000,
-                    )[:s5_rules_budget]
+                        max_chars=60000,
+                    )
                     s5_preserve_note = (
                         "IMPORTANT: When editing a line to resolve a contradiction, preserve ALL valid, unaffected "
                         "obligations already present in that line (such as separate change-in-terms, fee, or timing "

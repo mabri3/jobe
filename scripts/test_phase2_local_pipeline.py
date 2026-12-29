@@ -1634,6 +1634,144 @@ class TestPhase2LocalPipeline(unittest.TestCase):
         self.assertIn("Do NOT emit `minor`", rev_txt)
         self.assertIn("sentence-compression", rev_txt)
 
+    def test_24_pool_probe_dotenv_and_sticky_affinity(self) -> None:
+        import io
+        import os
+        import tempfile
+        import urllib.error
+        from unittest import mock
+
+        # 1. _load_dotenv_key reads .env fallback without overriding explicit env var
+        with tempfile.TemporaryDirectory() as tmp:
+            env_dir = Path(tmp)
+            (env_dir / ".env").write_text("# comment\nTEST_POOL_KEY='from-dotenv'\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("TEST_POOL_KEY", None)
+                self.assertEqual(lp._load_dotenv_key("TEST_POOL_KEY", [env_dir]), "from-dotenv")
+            with mock.patch.dict(os.environ, {"TEST_POOL_KEY": "from-env"}, clear=False):
+                self.assertEqual(lp._load_dotenv_key("TEST_POOL_KEY", [env_dir]), "from-env")
+
+        # 2. probe_endpoints drops 401 endpoints and logs warning with effective slot count
+        pool = lp.ResilientEndpointPool([
+            {"name": "speedy", "base_url": "http://good.local:8080/v1", "slots": 4, "api_key": None, "timeout": 30},
+            {"name": "m", "base_url": "http://auth.local:8081/v1", "slots": 6, "api_key": None, "timeout": 30},
+        ])
+        logs: list[str] = []
+
+        def fake_urlopen(req, timeout=10):
+            if "auth.local" in req.full_url:
+                raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+            return io.BytesIO(b'{"data": [{"id": "neutrino-2"}]}')
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            res = pool.probe_endpoints(drop_unhealthy=True, log_fn=logs.append)
+        self.assertEqual(res["total_slots"], 4)
+        self.assertEqual([e["name"] for e in pool.endpoints], ["speedy"])
+        self.assertEqual(len(pool.dropped_endpoints), 1)
+        self.assertEqual(pool.dropped_endpoints[0]["name"], "m")
+        self.assertTrue(any("SKIP m" in ln and "401" in ln for ln in logs))
+        self.assertTrue(any("effective capacity is 4 slot(s)" in ln for ln in logs))
+
+        # 3. Per-server API keys resolve independently in from_models_yaml
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / ".env").write_text(
+                "M_API_KEY=key-for-m\nCUSTOM_Q_KEY=key-for-q\nFERMION_API_KEY=shared-fallback\n",
+                encoding="utf-8",
+            )
+            myaml = tdir / "models.yaml"
+            myaml.write_text(
+                "endpoints:\n"
+                "  speedy:\n"
+                "    base_url: http://s1:8080/v1\n"
+                "    slots: 4\n"
+                "    api_key: direct-speedy-key\n"
+                "  m:\n"
+                "    base_url: http://s2:8081/v1\n"
+                "    slots: 6\n"
+                "  q:\n"
+                "    base_url: http://s2:8080/v1\n"
+                "    slots: 6\n"
+                "    api_key_env: CUSTOM_Q_KEY\n",
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {}, clear=False):
+                for k in ("SPEEDY_API_KEY", "M_API_KEY", "Q_API_KEY", "CUSTOM_Q_KEY", "FERMION_API_KEY"):
+                    os.environ.pop(k, None)
+                ypool = lp.ResilientEndpointPool.from_models_yaml(myaml)
+            keys_by_name = {e["name"]: e["api_key"] for e in ypool.endpoints}
+            self.assertEqual(keys_by_name["speedy"], "direct-speedy-key")
+            self.assertEqual(keys_by_name["m"], "key-for-m")
+            self.assertEqual(keys_by_name["q"], "key-for-q")
+
+        # 4. _ordered_candidates pins affinity_key consistently and keeps fallbacks for work-stealing
+        aff_pool = lp.ResilientEndpointPool([
+            {"name": "speedy", "base_url": "http://s1:8080/v1", "slots": 4, "api_key": None, "timeout": 30},
+            {"name": "m", "base_url": "http://s2:8081/v1", "slots": 6, "api_key": None, "timeout": 30},
+        ])
+        c1 = [e["name"] for e in aff_pool._ordered_candidates(set(), affinity_key="case_C24")]
+        c2 = [e["name"] for e in aff_pool._ordered_candidates(set(), affinity_key="case_C24")]
+        self.assertEqual(c1, c2)
+        self.assertEqual(set(c1), {"speedy", "m"})
+
+    def test_25_phase2_safety_regression_guards(self):
+        # 1. P0.4 currency guard allows surviving-mechanics statements while blocking vacated $8/2024/carve-out claims
+        warns = [{"authority_id": "12cfr:1026.52(b)", "status": "vacated", "summary": "2024 $8 late fee rule vacated"}]
+        allowed_surviving = [
+            "The pre-existing safe-harbor mechanics remain operative under § 1026.52(b)(1)(ii).",
+            "Safe-harbor mechanics and the 3% charge-card delinquency safe harbor remain operative.",
+            "The charge-card safe harbor (notwithstanding the late-fee limitation) remains operative.",
+            "The pre-existing CPI-adjusted safe-harbor threshold remains operative.",
+            "The $8 cap was vacated with the 2024 rule; the pre-existing CPI-adjusted mechanics remain operative.",
+        ]
+        for txt in allowed_surviving:
+            self.assertIsNone(lp._check_repair_currency_guard([txt], warns), f"Should allow: {txt}")
+
+        blocked_vacated = [
+            "The $8 safe harbor remains operative for larger card issuers.",
+            "The 2024 final rule remains in effect for late fees.",
+            "The smaller-issuer carve-out continues to apply to accounts under 1 million.",
+            "The safe-harbor cap remains operative at $8.",
+        ]
+        for txt in blocked_vacated:
+            self.assertIsNotNone(lp._check_repair_currency_guard([txt], warns), f"Should block: {txt}")
+
+        # 2. P0.2 group_summary_override_paragraphs pairs cross-section Model Form A-3 summary vs Appendix A-7(b) override
+        memo = (
+            "## Issue 3: Account History Alternative\n"
+            "When a financial institution uses the § 1005.18(c)(1) periodic-statement alternative, it must provide "
+            "the modified error-resolution notice in Appendix A-7(b) instead of Model Form A-3.\n\n"
+            "## Issue 4: Error Resolution Summary\n"
+            "Bottom line: Provide the standard error-resolution notice using Model Form A-3 annually.\n"
+        )
+        prov = [
+            {"issue_id": "issue_3", "start_line": 1, "end_line": 2, "authority_ids": ["12cfr:1005.18(c)"]},
+            {"issue_id": "issue_4", "start_line": 4, "end_line": 5, "authority_ids": ["12cfr:1005.18(d)"]},
+        ]
+        pairs = parsers.group_summary_override_paragraphs(memo, prov, max_candidates=2)
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0]["nominated_by"], "summary_override_grouper")
+        self.assertEqual(pairs[0]["paragraphs"], [2, 4])
+
+        # 3. P0.3 _scope_verifier_excerpt preserves commentary bodies even with internal `### Section ...` headings
+        big_primary = "### 12cfr:1005.31(b) | § 1005.31 Disclosures. (b)\n" + ("Primary disclosure text. " * 1800)
+        tail_comm = (
+            "### 12cfr:1005.31#supp-i:e | Section 1005.31—Disclosures\n"
+            "### Section 1005.31—Disclosures\n"
+            "31(e) Timing\n"
+            "5. Statement about rights. The statement about the rights of the sender regarding error resolution "
+            "must be disclosed pursuant to the timing requirements of § 1005.31(e)(2)."
+        )
+        other_blk = "### 12cfr:1005.30(b) | § 1005.30 Definitions. (b)\n" + ("Unrelated definition text. " * 800)
+        combined = big_primary + "\n\n" + other_blk + "\n\n" + tail_comm
+        self.assertGreater(len(combined), 60000)
+        scoped = lp._scope_verifier_excerpt(combined, ["§ 1005.31(e)(2) error-resolution"], max_chars=24000)
+        self.assertIn("regarding error resolution", scoped)
+        self.assertNotIn("Unrelated definition text", scoped)
+
+        # 4. P0.1 VERIFY_REPAIR_SYSTEM includes check 8 reversal guard
+        self.assertIn("8. Governing-rule, mandatory-obligation, and multi-component integrity", lp.VERIFY_REPAIR_SYSTEM)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
