@@ -1144,8 +1144,23 @@ def _narrow_definitions_body(
     """
     if not def_body or not def_body.strip():
         return def_body, False
-    # Split at top-level lettered definitions when present so nested (1)/(2) exclusions stay attached.
-    lettered_matches = list(LETTERED_DEF_START_RE.finditer(def_body))
+    # Split at top-level lettered definitions when present so nested (1)/(2) and Roman-numeral
+    # (i)/(ii)/(iii) exclusions stay attached to their parent definition.
+    raw_lettered = list(LETTERED_DEF_START_RE.finditer(def_body))
+    lettered_matches: list[re.Match[str]] = []
+    prev_lbl = ""
+    for m in raw_lettered:
+        lbl_m = re.search(r"\(([a-z]{1,2})\)", m.group(0))
+        lbl = lbl_m.group(1) if lbl_m else ""
+        is_roman_sub = (
+            lbl in ("ii", "iii", "iv", "vi", "vii", "viii", "ix", "xi", "xii")
+            or (lbl == "i" and prev_lbl != "h")
+            or (lbl == "v" and prev_lbl == "iv")
+        )
+        if is_roman_sub:
+            continue
+        lettered_matches.append(m)
+        prev_lbl = lbl
     matches = lettered_matches if lettered_matches else list(DEF_ITEM_START_RE.finditer(def_body))
     if not matches:
         return def_body, False
@@ -1931,13 +1946,29 @@ def reconcile_scope_disclaimers_with_coverage_map(
                 for sec in cited_secs
             )
             if no_risky_sec and any_answered_elsewhere:
+                # Strip ONLY the redundant disclaimer sentence(s); preserve substantive instructions on the same line.
+                lead_ws = ln[: len(ln) - len(ln.lstrip())] 
+                body = ln.lstrip()
+                sentences = re.split(r"(?<=[.!?])\s+", body)
+                kept_sents = [s for s in sentences if s.strip() and not LOCAL_DISCLAIMER_RE.search(s)]
                 changed = True
-                removed_disclaimers.append({
-                    "issue_id": iid,
-                    "line": lineno,
-                    "sections": cited_secs,
-                    "text": ln.strip()[:200],
-                })
+                if kept_sents:
+                    new_lines.append(lead_ws + " ".join(kept_sents))
+                    removed_disclaimers.append({
+                        "issue_id": iid,
+                        "line": lineno,
+                        "sections": cited_secs,
+                        "partial_sentence_strip": True,
+                        "text": ln.strip()[:200],
+                    })
+                else:
+                    removed_disclaimers.append({
+                        "issue_id": iid,
+                        "line": lineno,
+                        "sections": cited_secs,
+                        "partial_sentence_strip": False,
+                        "text": ln.strip()[:200],
+                    })
             else:
                 preserved_disclaimers.append({
                     "issue_id": iid,
@@ -1960,7 +1991,7 @@ def group_same_subsection_paragraphs(
     memo: str,
     issue_provenance: list[dict[str, Any]],
     *,
-    max_candidates: int = 3,
+    max_candidates: int = 5,
 ) -> list[dict[str, Any]]:
     """Group non-empty memo paragraphs from distinct sub-issues citing the exact
     same CFR subsection (e.g. `1005.18(b)(2)(ix)`) when they express contrasting
@@ -2021,7 +2052,7 @@ def group_same_subsection_paragraphs(
         explicit_subs: list[str] = []
         for m in SEC_SUBSEC_CITE_RE.finditer(text):
             sub = m.group(1).lower()
-            if sub.count("(") < 2 or sub in seen_in_para:
+            if sub.count("(") < 1 or sub in seen_in_para:
                 continue
             seen_in_para.add(sub)
             explicit_subs.append(sub)
@@ -2061,42 +2092,69 @@ def group_same_subsection_paragraphs(
                 parent_stack.pop()
             parent_stack.append((indent, explicit_subs[0]))
 
+    summary_para_re = re.compile(r"\b(?:bottom\s+line|conclusion|in\s+short|summary|overall)\b", re.IGNORECASE)
+    exception_para_re = re.compile(
+        r"\b(?:no\s+disclosure|not\s+required|fewer\s+than|may\s+not|does\s+not\s+apply|do\s+not\s+apply|except|only\s+if|unless|excluding|held\s+by\s+the)\b",
+        re.IGNORECASE,
+    )
     # Rank subsections with cross-issue occurrences and contrasting/conditional language
     scored: list[tuple[int, str, list[int]]] = []
     for sub, entries in by_subsec.items():
         distinct_issues = {iid for _, iid, _ in entries if iid}
         if len(distinct_issues) < 2:
             continue
-        # Pick up to 1 highest-signal paragraph per distinct issue (cap 4 paras)
+        # Pick up to 1 highest-signal paragraph per distinct issue (prefer summary/exception paragraphs)
         chosen: list[tuple[int, str]] = []
         seen_iids: set[str] = set()
-        for p_idx, iid, text in entries:
+        ordered_entries = sorted(
+            entries,
+            key=lambda e: (
+                0 if summary_para_re.search(e[2]) else (1 if exception_para_re.search(e[2]) else 2),
+                e[0],
+            ),
+        )
+        for p_idx, iid, text in ordered_entries:
             if iid in seen_iids:
                 continue
-            if CONTRAST_SIGNAL_RE.search(text):
+            if CONTRAST_SIGNAL_RE.search(text) or summary_para_re.search(text):
                 chosen.append((p_idx, text))
                 seen_iids.add(iid)
         if len(chosen) < 2:
             continue
-        # Higher score for deeper subsection specificity and negative vs affirmative contrast
-        has_neg = any(
-            re.search(r"\b(?:no\s+disclosure|not\s+required|fewer\s+than|may\s+not|does\s+not\s+apply)\b", t, re.I)
-            for _, t in chosen
-        )
+        has_summary = any(summary_para_re.search(t) for _, t in chosen)
+        has_neg = any(exception_para_re.search(t) for _, t in chosen)
         has_pos = any(
-            re.search(r"\b(?:must|disclose\s+that|required\s+to|only\s+one)\b", t, re.I)
+            re.search(r"\b(?:must|disclose\s+that|required\s+to|only\s+one|may\s+reject)\b", t, re.I)
             for _, t in chosen
         )
-        score = (sub.count("(") * 10) + (20 if (has_neg and has_pos) else 0) + len(chosen)
-        scored.append((score, sub, [p for p, _ in chosen[:4]]))
+        # Depth-1 subsections (e.g. 1026.9(h), 1005.18(d)) are nominated only when pairing a
+        # Bottom-Line/Summary paragraph against a governing exception/limitation paragraph.
+        if sub.count("(") < 2 and not (has_summary and has_neg):
+            continue
+        summary_count = sum(1 for _, t in chosen if summary_para_re.search(t))
+        score = (
+            (sub.count("(") * 10)
+            + (50 if (has_summary and has_neg) else 0)
+            + (35 if summary_count >= 2 else 0)
+            + (20 if (has_neg and has_pos) else 0)
+            + len(chosen)
+        )
+        chosen_sorted = sorted(chosen[:4], key=lambda x: x[0])
+        scored.append((score, sub, [p for p, _ in chosen_sorted]))
 
     scored.sort(key=lambda x: (-x[0], x[1]))
     nominated: list[dict[str, Any]] = []
     seen_para_sets: set[tuple[int, ...]] = set()
+    family_counts: dict[str, int] = {}
     for _score, sub, paras in scored:
         key = tuple(sorted(paras))
         if key in seen_para_sets:
             continue
+        fam_m = re.match(r"^(\d+\.\d+\([^)]+\))", sub)
+        fam = fam_m.group(1) if fam_m else sub
+        if family_counts.get(fam, 0) >= 1:
+            continue
+        family_counts[fam] = family_counts.get(fam, 0) + 1
         seen_para_sets.add(key)
         nominated.append({
             "paragraphs": sorted(paras),

@@ -747,9 +747,17 @@ def _check_repair_currency_guard(
     )
     if not has_vac_or_stay:
         return None
+    predating_re = re.compile(
+        r"\b(?:pre[- ]?dat\w*|prior\s+to|before|preceding|unrelated\s+to|not\s+affected\s+by)\s+(?:the\s+)?$",
+        re.IGNORECASE,
+    )
     for txt in texts:
-        m = VACATED_OPERATIVE_ASSERTION_RE.search(txt or "")
-        if m:
+        s = txt or ""
+        for m in VACATED_OPERATIVE_ASSERTION_RE.finditer(s):
+            if m.group(0).lstrip().startswith("2024"):
+                prefix = s[max(0, m.start() - 35) : m.start()]
+                if predating_re.search(prefix):
+                    continue
             return f"currency_guard_violation: edit asserts vacated/stayed provision remains operative ({m.group(0)[:100]!r})"
     return None
 
@@ -2335,25 +2343,76 @@ def run_local_pipeline(
                         "insertions_count": len(ins_res["insertions"]),
                     })
                 else:
-                    local_unresolved.append(iss["issue_id"])
-                    if om_vparsed["verdict"] == "indeterminate":
-                        local_indeterminate = True
-                    local_repairs.append({
-                        "issue_id": iss["issue_id"],
-                        "repair_type": "omission_insertion",
-                        "insertions_attempted": ins_res["insertions"],
-                        "reason": f"post-insertion verification returned {om_vparsed['verdict']}",
-                        "remaining_unsafe_findings": om_rem_unsafe,
-                        "accepted": False,
-                        "verified": False,
-                        "rolled_back": True,
-                    })
-                    local_cov.append({
-                        "stage": f"omission_{iss['issue_id']}",
-                        "status": "indeterminate",
-                        "verdict": "repair_rolled_back",
-                        "reason": om_vparsed.get("reason") or om_vparsed["verdict"],
-                    })
+                    # Partial per-bullet acceptance: if verification flagged only a strict subset of
+                    # inserted lines, retain the clean unflagged bullets instead of batch-rolling back.
+                    flagged_lines = {
+                        int(ln) for f in om_rem_unsafe for ln in (f.get("lines") or [])
+                    }
+                    clean_omissions = (
+                        [
+                            {
+                                "rule": ins["rule"],
+                                "insert_after": ins["insert_after"],
+                                "missing_element": ins["missing_element"],
+                                "add_text": ins["add_text"],
+                            }
+                            for ins in ins_res["insertions"]
+                            if int(ins["inserted_line"]) not in flagged_lines
+                        ]
+                        if (om_vparsed["verdict"] == "needs_fix" and flagged_lines and len(ins_res["insertions"]) > 1)
+                        else []
+                    )
+                    partial_applied = False
+                    if 0 < len(clean_omissions) < len(ins_res["insertions"]):
+                        part_res = parsers.apply_guarded_line_insertion(
+                            iss["draft"],
+                            omr["draft_hash"],
+                            clean_omissions,
+                            lambda txt: _lint_error_keys(txt, corpus_dir, known_corpus_text=iss["slice_text"])[0],
+                        )
+                        if part_res["accepted"]:
+                            partial_applied = True
+                            iss["draft"] = part_res["draft"]
+                            for ins in part_res["insertions"]:
+                                local_repairs.append({
+                                    "issue_id": iss["issue_id"],
+                                    "repair_type": "omission_insertion",
+                                    "line": ins["inserted_line"],
+                                    "insert_after": ins["insert_after"],
+                                    "original": "",
+                                    "replacement": ins["add_text"],
+                                    "reason": f"Missing obligation ({ins['rule']}): {ins['missing_element']}",
+                                    "accepted": True,
+                                    "verified": True,
+                                    "rolled_back": False,
+                                })
+                            local_cov.append({
+                                "stage": f"omission_{iss['issue_id']}",
+                                "status": "completed",
+                                "verdict": "partially_inserted_and_verified",
+                                "insertions_count": len(part_res["insertions"]),
+                                "dropped_count": len(ins_res["insertions"]) - len(part_res["insertions"]),
+                            })
+                    if not partial_applied:
+                        local_unresolved.append(iss["issue_id"])
+                        if om_vparsed["verdict"] == "indeterminate":
+                            local_indeterminate = True
+                        local_repairs.append({
+                            "issue_id": iss["issue_id"],
+                            "repair_type": "omission_insertion",
+                            "insertions_attempted": ins_res["insertions"],
+                            "reason": f"post-insertion verification returned {om_vparsed['verdict']}",
+                            "remaining_unsafe_findings": om_rem_unsafe,
+                            "accepted": False,
+                            "verified": False,
+                            "rolled_back": True,
+                        })
+                        local_cov.append({
+                            "stage": f"omission_{iss['issue_id']}",
+                            "status": "indeterminate",
+                            "verdict": "repair_rolled_back",
+                            "reason": om_vparsed.get("reason") or om_vparsed["verdict"],
+                        })
                 return {
                     "cov": local_cov,
                     "repairs": local_repairs,

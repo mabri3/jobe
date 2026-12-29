@@ -13,6 +13,7 @@ PROCEDURE AUDIT_OMISSIONS(EXCERPT, DRAFT):
      SEARCH DRAFT for that exact concrete requirement.
      - IF DRAFT omits the item -> MARK = MISSING.
      - IF DRAFT only cites the section number WITHOUT stating the concrete requirement -> MARK = MISSING.
+     - IF DRAFT already states a different date, number, threshold, or condition for that same rule -> MARK = PRESENT (do NOT insert a competing line next to an existing rule; Stage 4/5 handles corrections).
      - IF DRAFT explicitly states the concrete requirement -> MARK = PRESENT.
   4. DEDUPLICATE MISSING items by RULE: keep at most ONE `OMISSION` block per distinct rule/pinpoint (max 5 total, prioritizing operational prerequisites, intake channels, compliance-alternative sub-items, and mandatory labels).
   5. OUTPUT:
