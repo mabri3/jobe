@@ -213,6 +213,7 @@ class ResilientEndpointPool:
         self._slot_cond = threading.Condition(self._lock)
         self._cycle = itertools.cycle(self.endpoints) if self.endpoints else None
         self._affinity_map: dict[str, str] = {}
+        self._cooldown_until: dict[str, float] = {}
 
     @classmethod
     def from_models_yaml(
@@ -373,17 +374,22 @@ class ResilientEndpointPool:
         affinity_key: str | None = None,
     ) -> list[dict[str, Any]]:
         candidates = [e for e in self.endpoints if e["name"] not in failed_eps] or list(self.endpoints)
-        if not affinity_key or len(candidates) <= 1:
-            return candidates
+        now = time.monotonic()
+        warm = [e for e in candidates if self._cooldown_until.get(e["name"], 0.0) <= now]
+        cooling = [e for e in candidates if self._cooldown_until.get(e["name"], 0.0) > now]
+        ordered = warm + cooling if warm else candidates
+        if not affinity_key or len(ordered) <= 1:
+            return ordered
         with self._lock:
             pref_name = self._affinity_map.get(affinity_key)
             if not pref_name or not any(e["name"] == pref_name for e in self.endpoints):
                 digest = int(hashlib.sha256(affinity_key.encode("utf-8")).hexdigest()[:8], 16)
                 pref_name = self.endpoints[digest % len(self.endpoints)]["name"]
                 self._affinity_map[affinity_key] = pref_name
-        preferred = [e for e in candidates if e["name"] == pref_name]
-        others = [e for e in candidates if e["name"] != pref_name]
-        return preferred + others
+        # Keep warm endpoints ahead of cooling endpoints even with affinity
+        warm_pref = [e for e in warm if e["name"] == pref_name]
+        warm_rest = [e for e in warm if e["name"] != pref_name]
+        return (warm_pref + warm_rest + cooling) if warm else ordered
 
     def _resolve_model(self, ep: dict[str, Any]) -> str:
         name = ep["name"]
@@ -483,6 +489,8 @@ class ResilientEndpointPool:
             except Exception as exc:
                 last_err = exc
                 failed_eps.add(ep["name"])
+                if "timed out" in str(exc).lower() or isinstance(exc, TimeoutError):
+                    self._cooldown_until[ep["name"]] = time.monotonic() + 120.0
                 sys.stderr.write(
                     f"[pool] FAIL {ep['name']} on stage {stage!r} (attempt {attempt + 1}): {exc}\n"
                 )
@@ -635,6 +643,7 @@ def _scope_verifier_excerpt(
     *,
     assigned_aids: list[str] | None = None,
     max_chars: int = 24000,
+    enforce_max_chars: bool = False,
 ) -> str:
     """Deterministically narrow a multi-block authority slice for pointed verification.
 
@@ -696,9 +705,30 @@ def _scope_verifier_excerpt(
         if keep:
             selected.append(blk)
 
-    if not selected or len(selected) == len(blocks):
-        return slice_text
+    if not selected:
+        selected = blocks
     scoped = "\n\n".join(selected)
+    if enforce_max_chars and len(scoped) > max_chars:
+        # Block-level cap only (never slice mid-block): prioritize #supp-i commentary and primary blocks.
+        def _blk_prio(b: str) -> tuple[int, int]:
+            h = b.splitlines()[0].lower()
+            if "#supp-i" in h:
+                return (0, len(b))
+            if "definition" in h:
+                return (2, len(b))
+            return (1, len(b))
+        kept_blocks: list[str] = []
+        used = 0
+        for b in sorted(selected, key=_blk_prio):
+            add_len = len(b) + (2 if kept_blocks else 0)
+            if kept_blocks and used + add_len > max_chars:
+                continue
+            kept_blocks.append(b)
+            used += add_len
+        if kept_blocks:
+            return "\n\n".join(kept_blocks)
+    if len(selected) == len(blocks):
+        return slice_text
     return scoped if len(scoped) < len(slice_text) else slice_text
 
 
@@ -3038,11 +3068,13 @@ def run_local_pipeline(
                 if s5_auth_lines:
                     s5_hash = hashlib.sha256(memo_md.encode("utf-8")).hexdigest()
                     all_slice_for_s5 = "\n".join(item["slice_text"] for item in issue_drafts)
+                    s5_rules_budget = max(24000, min(60000, 115000 - len(memo_md)))
                     s5_rules_joined = "\n\n".join(s5_rules)
                     s5_rules_excerpt = _scope_verifier_excerpt(
                         s5_rules_joined,
                         s5_finding_blocks,
-                        max_chars=60000,
+                        max_chars=s5_rules_budget,
+                        enforce_max_chars=True,
                     )
                     s5_preserve_note = (
                         "IMPORTANT: When editing a line to resolve a contradiction, preserve ALL valid, unaffected "
