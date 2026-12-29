@@ -1442,20 +1442,19 @@ class TestPhase2LocalPipeline(unittest.TestCase):
         self.assertFalse(noop_res["accepted"])
         self.assertIn("no-op", noop_res["reason"])
 
-        # 2c. Currency guard blocks vacated carve-out operative assertion, allows vacated-notice prose
+        # 2c. Currency guard blocks vacated carve-out and bare $8 / safe harbor operative assertions, allows vacated-notice prose
         vac_warns = [{"authority_id": "12cfr:1026.52", "subsection": "(b)", "status": "vacated", "summary": "Vacated."}]
-        self.assertIsNotNone(
-            lp._check_repair_currency_guard(
-                ["The pre-existing smaller-issuer carve-out remains operative under § 1026.52(b)."],
-                vac_warns,
-            )
-        )
-        self.assertIsNone(
-            lp._check_repair_currency_guard(
-                ["Under 12 CFR § 1026.52(b), the 2024 rule was vacated and pre-existing rules apply."],
-                vac_warns,
-            )
-        )
+        for bad_txt in (
+            "The pre-existing smaller-issuer carve-out remains operative under § 1026.52(b).",
+            "The $8 late-fee safe harbor is operative.",
+            "The $8 late-fee safe harbor remains in effect.",
+        ):
+            self.assertIsNotNone(lp._check_repair_currency_guard([bad_txt], vac_warns), bad_txt)
+        for ok_txt in (
+            "Under 12 CFR § 1026.52(b), the 2024 rule was vacated and pre-existing rules apply.",
+            "The pre-existing framework pre-dating the 2024 rule remains operative.",
+        ):
+            self.assertIsNone(lp._check_repair_currency_guard([ok_txt], vac_warns), ok_txt)
 
         # 3a. Memo-wide coverage map strips redundant answered local disclaimers while preserving unavailable/vacated warnings
         drafts_cov = [

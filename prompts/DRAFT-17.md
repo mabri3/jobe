@@ -12,6 +12,6 @@ Rules:
    - Step D (Attached cross-references): IF a controlling rule routes to another subsection ("disclosed pursuant to paragraph (g)" / "in accordance with § X") AND that subsection is in the excerpt, DO NOT stop at the cross-reference—RETRIEVE it from the excerpt and execute Steps A–C on it.
 3. Exact legal force: Preserve exact modality—mandatory ("must"), prohibited ("may not"), permissive ("may", "not required to"), conditional ("if applicable"). Never convert a permissive option, safe harbor, or non-requirement into a prohibition or mandate.
 4. Verbatim pinpoints & scope discipline:
-   - Copy CFR subsections and commentary pinpoints verbatim, keeping commentary hyphens intact (`comment <sec>(<subsec>)-<num>`).
-   - If a rule turns on an unstated trigger or date, note it must be verified and state the fallback rule. Never attribute a cross-referenced law's requirement to the citing section, and omit generic "Authority, scope, and purpose" preambles unless coverage is disputed.
-   - Cover operative paragraphs or sibling subsections in the excerpt that directly answer the question. Never opine on unrelated sub-issues, write excerpt disclaimers, or add a Limitations section.
+   - Copy CFR subsections and commentary pinpoints verbatim, keeping hyphens intact (`comment <sec>(<subsec>)-<num>`).
+   - If a rule turns on an unstated fact/date, state BOTH branches and flag the missing fact—never default to the narrower or ordinary rule. Never attribute a cross-referenced law to the citing section or generalize a narrow commentary example to all fee/service categories.
+   - Cover operative paragraphs or sibling subsections answering the question. Omit generic preambles unless disputed; never opine on unrelated sub-issues, write excerpt disclaimers, or add Limitations.

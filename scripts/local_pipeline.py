@@ -723,7 +723,7 @@ def _lint_error_keys(
 
 
 VACATED_OPERATIVE_ASSERTION_RE = re.compile(
-    r"\b(?:carve[- ]?out|smaller[- ]issuer|safe[- ]harbor\s+(?:amount|threshold|cap|fee)|\$\s*8\b|2024\s+(?:rule|amendment|final\s+rule))\b"
+    r"(?:\b(?:carve[- ]?out|smaller[- ]issuer|safe[- ]?harbor(?:\s+(?:amount|threshold|cap|fee))?|2024\s+(?:rule|amendment|final\s+rule))\b|(?<!\w)\$\s*8\b)"
     r"[^.\n]{0,80}\b(?:remains?\s+(?:operative|in\s+effect|applicable|valid|binding)|is\s+(?:currently\s+)?(?:operative|in\s+effect)|continues?\s+to\s+(?:apply|govern))",
     re.IGNORECASE,
 )
@@ -1645,6 +1645,7 @@ def run_local_pipeline(
                 "issue_id": item["issue_id"],
                 "title": item["title"],
                 "question": item["question"],
+                "sections": item.get("sections") or {},
                 "slice_text": item["slice"]["text"],
                 "slice_chars": item["slice"]["chars"],
                 "truncated": item["slice"]["truncated"],
@@ -2101,8 +2102,17 @@ def run_local_pipeline(
 
             def _check_omissions_one(item: dict[str, Any]) -> dict[str, Any]:
                 draft_hash = hashlib.sha256(item["draft"].encode("utf-8")).hexdigest()
+                sec_map = item.get("sections") or {}
+                assigned_aids = [
+                    f"{aid}({ltr})" if ltr else aid
+                    for aid, ltrs in sec_map.items()
+                    for ltr in (ltrs if ltrs else [None])
+                ]
+                xref_set = set(item.get("xref_authority_ids") or [])
+                primary_aids = assigned_aids or [a for a in item["authority_ids"] if a not in xref_set] or item["authority_ids"]
+                primary_warns = _matching_status_warnings(primary_aids, status_entries)
                 item_warns = _matching_status_warnings(item["authority_ids"], status_entries)
-                if any(str(w.get("status") or "").lower() in ("vacated", "stayed") for w in item_warns):
+                if any(str(w.get("status") or "").lower() in ("vacated", "stayed") for w in primary_warns):
                     return {
                         "issue": item,
                         "draft_hash": draft_hash,
@@ -2112,10 +2122,16 @@ def run_local_pipeline(
                         "status_note": "",
                     }
                 status_note = _format_status_note(item_warns)
+                primary_note = (
+                    f"\nPrimary Assigned Authority (audit these blocks and their official commentary FIRST): "
+                    f"{', '.join(assigned_aids)}"
+                    if assigned_aids
+                    else ""
+                )
                 xref_note = _format_attached_xref_note(item.get("xref_authority_ids"))
                 om_user = (
                     f"Client Facts:\n{question}\n\n"
-                    f"Assigned Sub-Issue ({item['title']}):\n{item['question']}{xref_note}\n\n"
+                    f"Assigned Sub-Issue ({item['title']}):\n{item['question']}{primary_note}{xref_note}\n\n"
                     f"Numbered Sub-Issue Draft:\n{_number_lines(item['draft'])}\n\n"
                     f"Supplied Authority Excerpt:\n{item['slice_text']}{status_note}"
                 )
@@ -2681,50 +2697,75 @@ def run_local_pipeline(
                     all_slice_for_s5 = "\n".join(item["slice_text"] for item in issue_drafts)
                     s5_rules_budget = max(16000, min(60000, 90000 - len(memo_md)))
                     s5_rules_excerpt = "\n\n".join(s5_rules)[:s5_rules_budget]
-                    s5_patch_text, s5_pmeta = pool.chat(
-                        "stage5_patch",
-                        REPAIR_SYSTEM,
+                    s5_preserve_note = (
+                        "IMPORTANT: When editing a line to resolve a contradiction, preserve ALL valid, unaffected "
+                        "obligations already present in that line (such as separate change-in-terms, fee, or timing "
+                        "duties); modify ONLY the contradicting clause."
+                    )
+                    s5_patch_base_user = (
                         f"Client Facts:\n{question}\n\n"
                         f"Authorized Lines: {sorted(s5_auth_lines)}\n\n"
                         f"Verified Contradictions to Fix:\n" + "\n\n".join(s5_finding_blocks) + "\n\n"
+                        f"{s5_preserve_note}\n\n"
                         f"Numbered Memo:\n{_number_lines(memo_md)}\n\n"
-                        f"Supplied Excerpt:\n{s5_rules_excerpt}{s5_status_note}",
-                        temperature=0.0,
-                        max_tokens=4096,
-                        reasoning_effort="low",
+                        f"Supplied Excerpt:\n{s5_rules_excerpt}{s5_status_note}"
                     )
-                    s5_patch_res = parsers.apply_guarded_line_patch(
-                        memo_md,
-                        s5_hash,
-                        s5_auth_lines,
-                        s5_patch_text,
-                        lambda txt: _lint_error_keys(txt, corpus_dir, known_corpus_text=all_slice_for_s5)[0],
-                        finish_reason=s5_pmeta.get("finish_reason"),
-                    )
-                    s5_curr_err = (
-                        _check_repair_currency_guard(
-                            [ed["replacement"] for ed in s5_patch_res["edits"]],
-                            authority_status_warnings,
+                    s5_feedback = ""
+                    for s5_attempt in range(2):
+                        s5_user_msg = (
+                            s5_patch_base_user
+                            if not s5_feedback
+                            else (
+                                f"{s5_patch_base_user}\n\n"
+                                f"Prior Patch Verification Feedback (fix these issues while preserving all valid obligations from the original line):\n"
+                                f"{s5_feedback}"
+                            )
                         )
-                        if s5_patch_res["accepted"]
-                        else None
-                    )
-                    if s5_curr_err:
-                        repairs_log.append({
-                            "issue_id": "stage5_contradiction",
-                            "edits_attempted": s5_patch_res["edits"],
-                            "reason": s5_curr_err,
-                            "accepted": False,
-                            "verified": False,
-                            "rolled_back": True,
-                        })
-                    elif s5_patch_res["accepted"]:
+                        s5_patch_text, s5_pmeta = pool.chat(
+                            "stage5_patch" if s5_attempt == 0 else "stage5_patch_retry",
+                            REPAIR_SYSTEM,
+                            s5_user_msg,
+                            temperature=0.0,
+                            max_tokens=4096,
+                            reasoning_effort="low" if s5_attempt == 0 else "medium",
+                        )
+                        s5_patch_res = parsers.apply_guarded_line_patch(
+                            memo_md,
+                            s5_hash,
+                            s5_auth_lines,
+                            s5_patch_text,
+                            lambda txt: _lint_error_keys(txt, corpus_dir, known_corpus_text=all_slice_for_s5)[0],
+                            finish_reason=s5_pmeta.get("finish_reason"),
+                        )
+                        s5_curr_err = (
+                            _check_repair_currency_guard(
+                                [ed["replacement"] for ed in s5_patch_res["edits"]],
+                                authority_status_warnings,
+                            )
+                            if s5_patch_res["accepted"]
+                            else None
+                        )
+                        if s5_curr_err:
+                            repairs_log.append({
+                                "issue_id": "stage5_contradiction",
+                                "edits_attempted": s5_patch_res["edits"],
+                                "reason": s5_curr_err,
+                                "accepted": False,
+                                "verified": False,
+                                "rolled_back": True,
+                            })
+                            break
+                        if not s5_patch_res["accepted"]:
+                            if s5_attempt == 0:
+                                s5_feedback = f"Patch rejected by guard: {s5_patch_res.get('reason', 'unknown')}"
+                                continue
+                            break
                         s5_edited_txt = "\n\n".join(
                             f"LINE {ed['line']}:\n  BEFORE: {ed['original']}\n  AFTER:  {ed['replacement']}"
                             for ed in s5_patch_res["edits"]
                         )
                         s5_vtext, s5_vmeta = pool.chat(
-                            "stage5_verify_patch",
+                            "stage5_verify_patch" if s5_attempt == 0 else "stage5_verify_patch_retry",
                             VERIFY_REPAIR_SYSTEM,
                             f"Client Facts:\n{question}\n\n"
                             f"Targeted Findings:\n" + "\n\n".join(s5_finding_blocks) + "\n\n"
@@ -2762,15 +2803,18 @@ def run_local_pipeline(
                                     "verified": True,
                                     "rolled_back": False,
                                 })
-                        else:
-                            repairs_log.append({
-                                "issue_id": "stage5_contradiction",
-                                "edits_attempted": s5_patch_res["edits"],
-                                "reason": f"stage5 post-patch verification returned {s5_vparsed['verdict']}",
-                                "accepted": False,
-                                "verified": False,
-                                "rolled_back": True,
-                            })
+                            break
+                        if s5_attempt == 0:
+                            s5_feedback = s5_vtext
+                            continue
+                        repairs_log.append({
+                            "issue_id": "stage5_contradiction",
+                            "edits_attempted": s5_patch_res["edits"],
+                            "reason": f"stage5 post-patch verification returned {s5_vparsed['verdict']}",
+                            "accepted": False,
+                            "verified": False,
+                            "rolled_back": True,
+                        })
             review_coverage.append({
                 "stage": "stage5_verifier",
                 "status": "completed",
