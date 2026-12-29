@@ -2131,6 +2131,20 @@ def run_local_pipeline(
                 om_parsed = parsers.parse_omission_findings(
                     om_text, finish_reason=om_meta.get("finish_reason")
                 )
+                if om_parsed["verdict"] == "indeterminate" and om_meta.get("finish_reason") != "length":
+                    om_text, om_meta = pool.chat(
+                        f"omission_{item['issue_id']}_format_retry",
+                        omission_prompt,
+                        om_user + "\n\nFORMAT REMINDER: Output EXACTLY ONE `VERDICT: COMPLETE` or `VERDICT: MISSING_OBLIGATIONS` line. Every `OMISSION` block MUST include `RULE:`, `INSERT_AFTER:`, `MISSING_ELEMENT:`, and `ADD_TEXT:`. Output AT MOST 5 `OMISSION` blocks.",
+                        temperature=0.0,
+                        max_tokens=8192,
+                        reasoning_effort="low",
+                    )
+                    om_parsed = parsers.parse_omission_findings(
+                        om_text, finish_reason=om_meta.get("finish_reason")
+                    )
+                if om_parsed.get("omissions"):
+                    om_parsed["omissions"] = om_parsed["omissions"][:5]
                 return {
                     "issue": item,
                     "draft_hash": draft_hash,
@@ -2281,6 +2295,18 @@ def run_local_pipeline(
                 om_vparsed = parsers.parse_review_findings(
                     om_vtext, finish_reason=om_vmeta.get("finish_reason")
                 )
+                if om_vparsed["verdict"] == "indeterminate" and om_vmeta.get("finish_reason") != "length":
+                    om_vtext, om_vmeta = pool.chat(
+                        f"verify_omission_{iss['issue_id']}_format_retry",
+                        VERIFY_REPAIR_SYSTEM,
+                        om_vuser + "\n\nFORMAT REMINDER: Output EXACTLY ONE `VERDICT: CLEAN` or `VERDICT: NEEDS_FIX` line.",
+                        temperature=0.0,
+                        max_tokens=4096,
+                        reasoning_effort="none",
+                    )
+                    om_vparsed = parsers.parse_review_findings(
+                        om_vtext, finish_reason=om_vmeta.get("finish_reason")
+                    )
                 om_rem_unsafe = [
                     f for f in (om_vparsed.get("findings") or []) if f.get("severity") == "unsafe"
                 ]
