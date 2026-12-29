@@ -245,6 +245,9 @@ def _chat(
     max_tokens: int,
     reasoning_effort: str,
     timeout_s: int,
+    top_p: float | None = None,
+    presence_penalty: float | None = None,
+    repeat_penalty: float | None = None,
 ) -> tuple[str, dict[str, Any]]:
     endpoint = f"{url}/chat/completions"
     payload: dict[str, Any] = {
@@ -258,6 +261,12 @@ def _chat(
     }
     if reasoning_effort and reasoning_effort != "none":
         payload["reasoning_effort"] = reasoning_effort
+    if top_p is not None:
+        payload["top_p"] = top_p
+    if presence_penalty is not None:
+        payload["presence_penalty"] = presence_penalty
+    if repeat_penalty is not None:
+        payload["repeat_penalty"] = repeat_penalty
 
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -390,6 +399,9 @@ def _run_stage_with_pause(
     reasoning_effort: str,
     timeout_s: int,
     pause: bool,
+    top_p: float | None = None,
+    presence_penalty: float | None = None,
+    repeat_penalty: float | None = None,
 ) -> tuple[str, dict[str, Any], str]:
     """Run a stage turn, optionally pausing for Enter/next, 'redo <fix>', 's' (skip to lint), or 'q' (quit)."""
     feedback = ""
@@ -405,6 +417,9 @@ def _run_stage_with_pause(
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,
             timeout_s=timeout_s,
+            top_p=top_p,
+            presence_penalty=presence_penalty,
+            repeat_penalty=repeat_penalty,
         )
         out_path.write_text(out_text + "\n", encoding="utf-8")
         print(
@@ -445,7 +460,10 @@ def main() -> int:
     parser.add_argument("--api-key", default=None, help="Optional Bearer API key (overrides --endpoint/.env)")
     parser.add_argument("--model", default="local", help="Model name passed in API payload (default: local)")
     parser.add_argument("--reasoning-effort", choices=["none", "low", "medium", "high"], default="medium", help="Reasoning effort (default: medium)")
-    parser.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature (default: 0.0)")
+    parser.add_argument("--temperature", type=float, default=None, help="Sampling temperature (default: 0.5 for high reasoning effort, 0.0 otherwise)")
+    parser.add_argument("--top-p", type=float, default=None, help="Nucleus sampling top_p (default: 0.95 for high reasoning effort, unset otherwise)")
+    parser.add_argument("--presence-penalty", type=float, default=None, help="Presence penalty to deter loops (default: 0.3 for high reasoning effort, unset otherwise)")
+    parser.add_argument("--repeat-penalty", type=float, default=None, help="llama.cpp repeat_penalty (default: 1.05 for high reasoning effort, unset otherwise)")
     parser.add_argument("--max-tokens", type=int, default=16384, help="Max completion tokens per turn (default: 16384)")
     parser.add_argument("--max-context-chars", type=int, default=180000, help="Max corpus context characters injected (default: 180000)")
     parser.add_argument("--timeout", type=int, default=900, help="Per-request HTTP timeout in seconds (default: 900)")
@@ -455,6 +473,18 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, default=None, help="Output directory (default: evals/runs/speedy_<mode>_<case>_<ts>)")
     parser.add_argument("--dry-run", action="store_true", help="Print retrieved authorities and token estimate without calling the LLM")
     args = parser.parse_args()
+
+    if args.reasoning_effort == "high":
+        eff_temp = 0.5 if args.temperature is None else args.temperature
+        eff_top_p = 0.95 if args.top_p is None else args.top_p
+        eff_pres = 0.3 if args.presence_penalty is None else args.presence_penalty
+        eff_rep = 1.05 if args.repeat_penalty is None else args.repeat_penalty
+    else:
+        eff_temp = 0.0 if args.temperature is None else args.temperature
+        eff_top_p = args.top_p
+        eff_pres = args.presence_penalty
+        eff_rep = args.repeat_penalty
+    low_stage_temp = 0.0 if args.temperature is None else args.temperature
 
     case_id, question = _load_question(args)
     url, api_key = _resolve_endpoint(args)
@@ -482,6 +512,10 @@ def main() -> int:
         print(f"Case:       {case_id}")
         print(f"Mode:       {args.mode}")
         print(f"Endpoint:   {url}")
+        print(
+            f"Sampling:   effort={args.reasoning_effort} | temp={eff_temp} | "
+            f"top_p={eff_top_p} | presence_penalty={eff_pres} | repeat_penalty={eff_rep}"
+        )
         print(f"Authorities ({len(loaded_ids)}): {', '.join(loaded_ids)}")
         print(f"Corpus:     {len(corpus_text):,} chars (~{len(corpus_text)//4:,} tokens)")
 
@@ -498,6 +532,13 @@ def main() -> int:
             "case_id": case_id,
             "mode": args.mode,
             "endpoint": url,
+            "sampling": {
+                "reasoning_effort": args.reasoning_effort,
+                "temperature": eff_temp,
+                "top_p": eff_top_p,
+                "presence_penalty": eff_pres,
+                "repeat_penalty": eff_rep,
+            },
             "question": question,
             "stages": {},
         }
@@ -511,10 +552,13 @@ def main() -> int:
             print("Running single-shot multi-stage prompt...", flush=True)
             reply, meta = _chat(
                 url, api_key, args.model, sys_prompt, user_msg,
-                temperature=args.temperature,
+                temperature=eff_temp,
                 max_tokens=args.max_tokens,
                 reasoning_effort=args.reasoning_effort,
                 timeout_s=args.timeout,
+                top_p=eff_top_p,
+                presence_penalty=eff_pres,
+                repeat_penalty=eff_rep,
             )
             (out_dir / "single_shot_raw.md").write_text(reply, encoding="utf-8")
             memo = _extract_memo_section(reply)
@@ -549,7 +593,7 @@ def main() -> int:
                 "1", s1_path, SEQ_PROMPTS["1"],
                 f"Client Question:\n{question}\n\nCandidate Authorities:\n{cand_text}",
                 url=url, api_key=api_key, model=args.model,
-                temperature=args.temperature, max_tokens=2048,
+                temperature=low_stage_temp, max_tokens=2048,
                 reasoning_effort="low", timeout_s=args.timeout, pause=args.pause,
             )
             selected_ids = _extract_selected_ids(s1_out, candidates)
@@ -573,7 +617,7 @@ def main() -> int:
             "2", out_dir / "stage2_subissues.md", SEQ_PROMPTS["2"],
             f"Client Question:\n{question}\n\nSelected Authorities: {', '.join(seq_loaded_ids)}\n\nStage 1 Notes:\n{s1_out}",
             url=url, api_key=api_key, model=args.model,
-            temperature=args.temperature, max_tokens=2048,
+            temperature=low_stage_temp, max_tokens=2048,
             reasoning_effort="low", timeout_s=args.timeout, pause=args.pause,
         )
         summary["stages"]["2"] = s2_meta
@@ -587,8 +631,9 @@ def main() -> int:
             "3", out_dir / "stage3_draft.md", SEQ_PROMPTS["3"],
             f"Client Question:\n{question}\n\nStage 2 Sub-Issues:\n{s2_out}\n\nVerbatim Authorities:\n{seq_corpus_text}",
             url=url, api_key=api_key, model=args.model,
-            temperature=args.temperature, max_tokens=args.max_tokens,
+            temperature=eff_temp, max_tokens=args.max_tokens,
             reasoning_effort=args.reasoning_effort, timeout_s=args.timeout, pause=args.pause,
+            top_p=eff_top_p, presence_penalty=eff_pres, repeat_penalty=eff_rep,
         )
         summary["stages"]["3"] = s3_meta
         current_memo = s3_out
@@ -604,8 +649,9 @@ def main() -> int:
                 "4", out_dir / "stage4_review_repair.md", SEQ_PROMPTS["4"],
                 f"Client Question:\n{question}\n\nStage 3 Draft:\n{current_memo}\n\nVerbatim Authorities:\n{seq_corpus_text}",
                 url=url, api_key=api_key, model=args.model,
-                temperature=args.temperature, max_tokens=args.max_tokens,
+                temperature=eff_temp, max_tokens=args.max_tokens,
                 reasoning_effort=args.reasoning_effort, timeout_s=args.timeout, pause=args.pause,
+                top_p=eff_top_p, presence_penalty=eff_pres, repeat_penalty=eff_rep,
             )
             summary["stages"]["4"] = s4_meta
             current_memo = _extract_memo_section(s4_out)
@@ -621,8 +667,9 @@ def main() -> int:
                 "4.5", out_dir / "stage4_5_omissions.md", SEQ_PROMPTS["4.5"],
                 f"Client Question:\n{question}\n\nStage 4 Memorandum:\n{current_memo}\n\nVerbatim Authorities:\n{seq_corpus_text}",
                 url=url, api_key=api_key, model=args.model,
-                temperature=args.temperature, max_tokens=args.max_tokens,
+                temperature=eff_temp, max_tokens=args.max_tokens,
                 reasoning_effort=args.reasoning_effort, timeout_s=args.timeout, pause=args.pause,
+                top_p=eff_top_p, presence_penalty=eff_pres, repeat_penalty=eff_rep,
             )
             summary["stages"]["4.5"] = s45_meta
             current_memo = _extract_memo_section(s45_out)
@@ -638,8 +685,9 @@ def main() -> int:
                 "5", out_dir / "stage5_contradictions.md", SEQ_PROMPTS["5"],
                 f"Client Question:\n{question}\n\nStage 4.5 Memorandum:\n{current_memo}\n\nVerbatim Authorities:\n{seq_corpus_text}",
                 url=url, api_key=api_key, model=args.model,
-                temperature=args.temperature, max_tokens=args.max_tokens,
+                temperature=eff_temp, max_tokens=args.max_tokens,
                 reasoning_effort=args.reasoning_effort, timeout_s=args.timeout, pause=args.pause,
+                top_p=eff_top_p, presence_penalty=eff_pres, repeat_penalty=eff_rep,
             )
             summary["stages"]["5"] = s5_meta
             current_memo = _extract_memo_section(s5_out)
