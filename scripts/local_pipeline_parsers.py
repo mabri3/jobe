@@ -2197,7 +2197,7 @@ def group_summary_override_paragraphs(
         return ""
 
     summary_re = re.compile(
-        r"\b(?:bottom\s+line|conclusion|in\s+short|summary|overall)\b",
+        r"\b(?:bottom\s+line|conclusion|in\s+short|summary|overall|answer\s+to\s+the\b|the\s+only\s+(?:fee|error|disclosure)\w*\s+(?:disclosure|rule|notice)(?:\s+\w+)?\s+in\s+the\s+excerpt)\b",
         re.IGNORECASE,
     )
     form_ref_re = re.compile(

@@ -1773,5 +1773,85 @@ class TestPhase2LocalPipeline(unittest.TestCase):
         self.assertIn("8. Governing-rule, mandatory-obligation, and multi-component integrity", lp.VERIFY_REPAIR_SYSTEM)
 
 
+    def test_26_phase2c_controls_and_resume(self) -> None:
+        import tempfile
+
+        # 1. C39 L52 currency guard blocks semicolon "the operative condition is" on vacated carve-out
+        warns = [{"authority_id": "12cfr:1026.52(b)", "status": "vacated", "summary": "2024 $8 late fee rule vacated"}]
+        self.assertIsNotNone(
+            lp._check_repair_currency_guard(
+                ["Smaller-issuer carve-out (b)(1)(ii)(E): no notice channel; the operative condition is fewer than 1 million accounts."],
+                warns,
+            )
+        )
+
+        # 2. C24 summary_override_grouper catches "the only fee disclosure ... in the excerpt" (L424)
+        memo_c24 = (
+            "## Issue 3: Prepaid Account History Alternative\n"
+            "When using the § 1005.18(c)(1) periodic-statement alternative, provide the modified error-resolution notice in Appendix A-7(b).\n\n"
+            "## Issue 6: Initial Disclosures\n"
+            "Under § 1005.7(b)(5), the only fee disclosure requirement in the excerpt is Model Form A-3.\n"
+        )
+        prov_c24 = [
+            {"issue_id": "issue_3", "start_line": 1, "end_line": 2, "authority_ids": ["12cfr:1005.18(c)"]},
+            {"issue_id": "issue_6", "start_line": 4, "end_line": 5, "authority_ids": ["12cfr:1005.7(b)"]},
+        ]
+        pairs = parsers.group_summary_override_paragraphs(memo_c24, prov_c24, max_candidates=4)
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0]["paragraphs"], [2, 4])
+
+        # 3. Stage 3 checkpoint resume skips Stages 1-3 and replays Stages 4-6 cleanly
+        with tempfile.TemporaryDirectory() as td:
+            ckpt_dir = Path(td) / "stages_orig"
+            replay_save_dir = Path(td) / "stages_replay"
+
+            def mock_initial(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+                meta = {"finish_reason": "stop"}
+                if stage == "select_authorities":
+                    return json.dumps({"selected": ["12cfr:1005.17"], "missing_authorities": []}), meta
+                if stage == "split":
+                    return json.dumps({
+                        "issues": [{
+                            "title": "Overdraft Opt-In",
+                            "question": "Opt-in consent rules",
+                            "sections": {"12cfr:1005.17": ["b"]},
+                        }]
+                    }), meta
+                if stage == "draft_issue_1":
+                    return "Under 12 CFR § 1005.17(b)(1), affirmative consent is required before assessing ATM or one-time debit overdraft fees.", meta
+                return "VERDICT: CLEAN", meta
+
+            res1 = lp.run_local_pipeline(
+                "Overdraft opt-in consent",
+                lp.ResilientEndpointPool(chat_fn=mock_initial),
+                corpus_dir=CORPUS_DIR,
+                embed_url="",
+                save_stages_dir=ckpt_dir,
+            )
+            self.assertEqual(res1["disposition"], "ready_for_counsel")
+
+            replay_stages: list[str] = []
+
+            def mock_replay(stage: str, system: str, user: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+                replay_stages.append(stage)
+                if stage in ("select_authorities", "split") or stage.startswith("draft_"):
+                    raise AssertionError(f"Resume must skip Stages 1-3, but called {stage}")
+                return "VERDICT: CLEAN", {"finish_reason": "stop"}
+
+            res2 = lp.run_local_pipeline(
+                "Overdraft opt-in consent",
+                lp.ResilientEndpointPool(chat_fn=mock_replay),
+                corpus_dir=CORPUS_DIR,
+                embed_url="",
+                resume_from_stage3_dir=ckpt_dir,
+                save_stages_dir=replay_save_dir,
+            )
+            self.assertEqual(res2["disposition"], "ready_for_counsel")
+            self.assertIn("review_issue_1", replay_stages)
+            self.assertIn("stage5_spotter", replay_stages)
+            self.assertTrue(any(c.get("stage") == "resume_from_stage3" for c in res2["review_coverage"]))
+            self.assertTrue((replay_save_dir / "stage2_slices.json").is_file())
+            self.assertTrue((replay_save_dir / "stage3_drafts.json").is_file())
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
