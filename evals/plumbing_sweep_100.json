@@ -18,14 +18,14 @@
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "We process thousands of personal loans. On day 22 after a complete application for $20,000 we offered $5,000 instead, without a combined denial notice. The applicant expressly accepted the smaller loan. Did we act in time, do we owe another ECOA notice and when? If we give reasons directly, can our standard denial template just say \u201cbelow model cutoff\u201d when high revolving utilization drove the result?"
+    "question": "We process thousands of personal loans. On day 22 after a complete application for $20,000 we offered $5,000 instead, without a combined denial notice. The applicant expressly accepted the smaller loan. Did we act in time, do we owe another ECOA notice and when? If we give reasons directly, can our standard denial template just say “below model cutoff” when high revolving utilization drove the result?"
   },
   {
     "id": "F_i_m3h8_r",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "We process thousands of personal loans. On day 22 after a complete application for $20,000 we offered $5,000 instead, without a combined denial notice. The applicant let the offer expire without accepting or drawing. Did we act in time, do we owe another ECOA notice and when? If we give reasons directly, can our standard denial template just say \u201cbelow model cutoff\u201d when high revolving utilization drove the result?"
+    "question": "We process thousands of personal loans. On day 22 after a complete application for $20,000 we offered $5,000 instead, without a combined denial notice. The applicant let the offer expire without accepting or drawing. Did we act in time, do we owe another ECOA notice and when? If we give reasons directly, can our standard denial template just say “below model cutoff” when high revolving utilization drove the result?"
   },
   {
     "id": "F_i_r6j2_m",
@@ -46,28 +46,28 @@
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "Our print ad for an unsecured, closed-end personal loan says \u201cBorrow $4,000\u201d and \u201crepay in 18 months\u201d. Nothing else about cost or timing appears. There\u2019s a balloon and the rate may rise after signing. Does this copy trigger the extra federal credit terms, and what would that package have to say?"
+    "question": "Our print ad for an unsecured, closed-end personal loan says “Borrow $4,000” and “repay in 18 months”. Nothing else about cost or timing appears. There’s a balloon and the rate may rise after signing. Does this copy trigger the extra federal credit terms, and what would that package have to say?"
   },
   {
     "id": "F_i_x5n9_r",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "Our print ad for an unsecured, closed-end personal loan says \u201cBorrow $4,000\u201d and \u201capply on your phone\u201d. Nothing else about cost or timing appears. There\u2019s a balloon and the rate may rise after signing. Does this copy trigger the extra federal credit terms, and what would that package have to say?"
+    "question": "Our print ad for an unsecured, closed-end personal loan says “Borrow $4,000” and “apply on your phone”. Nothing else about cost or timing appears. There’s a balloon and the rate may rise after signing. Does this copy trigger the extra federal credit terms, and what would that package have to say?"
   },
   {
     "id": "F_i_w4c6_m",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "Our third-party collector is pursuing a consumer balance after the limitations period expired. Does Regulation F\u2019s time-barred action rule prohibit filing an ordinary collection suit?"
+    "question": "Our third-party collector is pursuing a consumer balance after the limitations period expired. Does Regulation F’s time-barred action rule prohibit filing an ordinary collection suit?"
   },
   {
     "id": "F_i_w4c6_r",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "Our third-party collector is pursuing a consumer balance after the limitations period expired. Does Regulation F\u2019s time-barred action rule prohibit filing a proof of claim in the consumer\u2019s bankruptcy?"
+    "question": "Our third-party collector is pursuing a consumer balance after the limitations period expired. Does Regulation F’s time-barred action rule prohibit filing a proof of claim in the consumer’s bankruptcy?"
   },
   {
     "id": "F_i_v2a8_m",
@@ -88,42 +88,42 @@
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "We deny a completed consumer loan on day 12 because of high debt obligations. We used a nationwide bureau\u2019s tradelines and also relied on its numerical credit score. For our high-volume lender, can a phone call do the whole job? What bureau, score and challenge information and what explanation of the decision belong in our notices if we state reasons now?"
+    "question": "We deny a completed consumer loan on day 12 because of high debt obligations. We used a nationwide bureau’s tradelines and also relied on its numerical credit score. For our high-volume lender, can a phone call do the whole job? What bureau, score and challenge information and what explanation of the decision belong in our notices if we state reasons now?"
   },
   {
     "id": "F_i_b9t3_r",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "We deny a completed consumer loan on day 12 because of high debt obligations. We used a nationwide bureau\u2019s tradelines and never used the numerical credit score bundled with them. For our high-volume lender, can a phone call do the whole job? What bureau, score and challenge information and what explanation of the decision belong in our notices if we state reasons now?"
+    "question": "We deny a completed consumer loan on day 12 because of high debt obligations. We used a nationwide bureau’s tradelines and never used the numerical credit score bundled with them. For our high-volume lender, can a phone call do the whole job? What bureau, score and challenge information and what explanation of the decision belong in our notices if we state reasons now?"
   },
   {
     "id": "F_i_q8d5_m",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "A debt buyer\u2019s outside collector sent verification in proper form after a timely written dispute of the whole consumer debt. Still inside validation, the borrower wrote again on the same ground, enclosing new bank proof materially supporting payment. Can we keep dialing for payment while reviewing, use a shorter repeat-dispute response and, if so, what must it contain? Can we tell the consumer the deadline for disputing has already passed?"
+    "question": "A debt buyer’s outside collector sent verification in proper form after a timely written dispute of the whole consumer debt. Still inside validation, the borrower wrote again on the same ground, enclosing new bank proof materially supporting payment. Can we keep dialing for payment while reviewing, use a shorter repeat-dispute response and, if so, what must it contain? Can we tell the consumer the deadline for disputing has already passed?"
   },
   {
     "id": "F_i_q8d5_r",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "A debt buyer\u2019s outside collector sent verification in proper form after a timely written dispute of the whole consumer debt. Still inside validation, the borrower wrote again on the same ground, adding no new or material information. Can we keep dialing for payment while reviewing, use a shorter repeat-dispute response and, if so, what must it contain? Can we tell the consumer the deadline for disputing has already passed?"
+    "question": "A debt buyer’s outside collector sent verification in proper form after a timely written dispute of the whole consumer debt. Still inside validation, the borrower wrote again on the same ground, adding no new or material information. Can we keep dialing for payment while reviewing, use a shorter repeat-dispute response and, if so, what must it contain? Can we tell the consumer the deadline for disputing has already passed?"
   },
   {
     "id": "F_i_n4k7_m",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "We\u2019re a fintech advertising a partner bank\u2019s interest-bearing savings account in a printed newspaper. The offer promises $250 after holding $5,000 for 90 days; it takes $6,000 to open and the bonus posts a month after qualification. Does being a nonbank matter, and which balance, yield and timing details must the bonus pitch include under Truth in Savings?"
+    "question": "We’re a fintech advertising a partner bank’s interest-bearing savings account in a printed newspaper. The offer promises $250 after holding $5,000 for 90 days; it takes $6,000 to open and the bonus posts a month after qualification. Does being a nonbank matter, and which balance, yield and timing details must the bonus pitch include under Truth in Savings?"
   },
   {
     "id": "F_i_n4k7_r",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "We\u2019re a fintech advertising a partner bank\u2019s interest-bearing savings account in a radio spot. The offer promises $250 after holding $5,000 for 90 days; it takes $6,000 to open and the bonus posts a month after qualification. Does being a nonbank matter, and which balance, yield and timing details must the bonus pitch include under Truth in Savings?"
+    "question": "We’re a fintech advertising a partner bank’s interest-bearing savings account in a radio spot. The offer promises $250 after holding $5,000 for 90 days; it takes $6,000 to open and the bonus posts a month after qualification. Does being a nonbank matter, and which balance, yield and timing details must the bonus pitch include under Truth in Savings?"
   },
   {
     "id": "F_i_s6f1_m",
@@ -186,35 +186,35 @@
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "We denied a home renovation loan after developing a written appraisal. From intake we expected a first lien on the dwelling. Under ECOA\u2019s valuation rule alone, did we owe an early rights notice and do we still have to send a copy? Can we bill for making a required copy?"
+    "question": "We denied a home renovation loan after developing a written appraisal. From intake we expected a first lien on the dwelling. Under ECOA’s valuation rule alone, did we owe an early rights notice and do we still have to send a copy? Can we bill for making a required copy?"
   },
   {
     "id": "F_i_t2s9_r",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "We denied a home renovation loan after developing a written appraisal. From intake we expected a second lien on the dwelling. Under ECOA\u2019s valuation rule alone, did we owe an early rights notice and do we still have to send a copy? Can we bill for making a required copy?"
+    "question": "We denied a home renovation loan after developing a written appraisal. From intake we expected a second lien on the dwelling. Under ECOA’s valuation rule alone, did we owe an early rights notice and do we still have to send a copy? Can we bill for making a required copy?"
   },
   {
     "id": "F_i_h8e3_m",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "Absent a longer agency direction, does deleting the bank\u2019s only Truth in Savings compliance evidence 18 months after the required disclosure date satisfy the federal retention minimum?"
+    "question": "Absent a longer agency direction, does deleting the bank’s only Truth in Savings compliance evidence 18 months after the required disclosure date satisfy the federal retention minimum?"
   },
   {
     "id": "F_i_h8e3_r",
     "source": "fish30",
     "regime": "fish30",
     "expected": "answerable",
-    "question": "Absent a longer agency direction, does deleting the bank\u2019s only Truth in Savings compliance evidence 25 months after the required disclosure date satisfy the federal retention minimum?"
+    "question": "Absent a longer agency direction, does deleting the bank’s only Truth in Savings compliance evidence 25 months after the required disclosure date satisfy the federal retention minimum?"
   },
   {
     "id": "B_fdic_328_reg_dd_mmf",
     "source": "fintech_bench",
     "regime": "fintech_bench",
     "expected": "answerable",
-    "question": "Our FinTech app offers a consumer checking account through a sponsor bank and wants to run a landing page that says \"FDIC-Insured up to $250,000 \u2014 Zero Fees, 4.50% APY\" with the FDIC logo in our header, while also letting users sweep idle cash into a money-market fund in the same app. What can we say, what disclosures are required, and what will get us flagged under FDIC Part 328 and Reg DD?"
+    "question": "Our FinTech app offers a consumer checking account through a sponsor bank and wants to run a landing page that says \"FDIC-Insured up to $250,000 — Zero Fees, 4.50% APY\" with the FDIC logo in our header, while also letting users sweep idle cash into a money-market fund in the same app. What can we say, what disclosures are required, and what will get us flagged under FDIC Part 328 and Reg DD?"
   },
   {
     "id": "B_reg_z_bnpl_pay_in_4",
@@ -361,7 +361,7 @@
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 337",
     "expected": "answerable",
-    "question": "What interest rate restrictions apply to a less-than-well-capitalized insured depository institution soliciting deposits under 12 CFR \u00a7 337.7?"
+    "question": "What interest rate restrictions apply to a less-than-well-capitalized insured depository institution soliciting deposits under 12 CFR § 337.7?"
   },
   {
     "id": "C05",
@@ -382,21 +382,21 @@
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 360",
     "expected": "answerable",
-    "question": "How does 12 CFR \u00a7 360.6 treat financial assets transferred in connection with a bank securitization or participation when the FDIC is appointed conservator or receiver?"
+    "question": "How does 12 CFR § 360.6 treat financial assets transferred in connection with a bank securitization or participation when the FDIC is appointed conservator or receiver?"
   },
   {
     "id": "C08",
     "source": "corpus_topup_52",
     "regime": "17 CFR 230.482",
     "expected": "answerable",
-    "question": "A FinTech app advertises a money market mutual fund's 7-day yield on its homepage. What standardized yield calculations, prominence, and legend disclosures are required under SEC Rule 482 (17 CFR \u00a7 230.482)?"
+    "question": "A FinTech app advertises a money market mutual fund's 7-day yield on its homepage. What standardized yield calculations, prominence, and legend disclosures are required under SEC Rule 482 (17 CFR § 230.482)?"
   },
   {
     "id": "C09",
     "source": "corpus_topup_52",
     "regime": "17 CFR 230.482",
     "expected": "answerable",
-    "question": "Under 17 CFR \u00a7 230.482, what performance-data timeliness and fee-waiver disclosures must appear in an advertisement for an open-end management investment company?"
+    "question": "Under 17 CFR § 230.482, what performance-data timeliness and fee-waiver disclosures must appear in an advertisement for an open-end management investment company?"
   },
   {
     "id": "C10",
@@ -410,7 +410,7 @@
     "source": "corpus_topup_52",
     "regime": "31 CFR Part 1022",
     "expected": "answerable",
-    "question": "When must a money services business file a Suspicious Activity Report under 31 CFR \u00a7 1022.320, what is the $2,000 threshold, and what record retention period applies?"
+    "question": "When must a money services business file a Suspicious Activity Report under 31 CFR § 1022.320, what is the $2,000 threshold, and what record retention period applies?"
   },
   {
     "id": "C12",
@@ -424,35 +424,35 @@
     "source": "corpus_topup_52",
     "regime": "31 CFR Part 1010",
     "expected": "answerable",
-    "question": "Under 31 CFR \u00a7 1010.230 (Customer Due Diligence / Beneficial Ownership), what beneficial ownership identification and verification requirements apply when a legal entity customer opens a new account?"
+    "question": "Under 31 CFR § 1010.230 (Customer Due Diligence / Beneficial Ownership), what beneficial ownership identification and verification requirements apply when a legal entity customer opens a new account?"
   },
   {
     "id": "C14",
     "source": "corpus_topup_52",
     "regime": "31 CFR Part 1010",
     "expected": "answerable",
-    "question": "How does voluntary information sharing among financial institutions under USA PATRIOT Act Section 314(b) (31 CFR \u00a7 1010.540) work, including FinCEN notice and safe-harbor conditions?"
+    "question": "How does voluntary information sharing among financial institutions under USA PATRIOT Act Section 314(b) (31 CFR § 1010.540) work, including FinCEN notice and safe-harbor conditions?"
   },
   {
     "id": "C15",
     "source": "corpus_topup_52",
     "regime": "31 CFR Part 1020",
     "expected": "answerable",
-    "question": "Under the Customer Identification Program (CIP) rule for banks in 31 CFR \u00a7 1020.220, what minimum identifying information must be collected before opening a consumer account, what documentary/non-documentary verification is required, and what customer notice is mandatory?"
+    "question": "Under the Customer Identification Program (CIP) rule for banks in 31 CFR § 1020.220, what minimum identifying information must be collected before opening a consumer account, what documentary/non-documentary verification is required, and what customer notice is mandatory?"
   },
   {
     "id": "C16",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 229",
     "expected": "answerable",
-    "question": "Under Regulation CC, when a consumer claims a substitute check was improperly charged to their account, what are the expedited recredit claim procedures, provisional recredit deadlines, and dollar caps under 12 CFR \u00a7 229.54?"
+    "question": "Under Regulation CC, when a consumer claims a substitute check was improperly charged to their account, what are the expedited recredit claim procedures, provisional recredit deadlines, and dollar caps under 12 CFR § 229.54?"
   },
   {
     "id": "C17",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 229",
     "expected": "answerable",
-    "question": "What specific funds availability disclosures must a bank provide at account opening, on deposit slips, and at ATMs or branch locations under 12 CFR \u00a7\u00a7 229.16\u2013229.18?"
+    "question": "What specific funds availability disclosures must a bank provide at account opening, on deposit slips, and at ATMs or branch locations under 12 CFR §§ 229.16–229.18?"
   },
   {
     "id": "C18",
@@ -487,21 +487,21 @@
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1002",
     "expected": "answerable",
-    "question": "Under 12 CFR \u00a7 1002.14, when must a creditor provide an applicant with a free copy of an appraisal or written valuation for a first-lien dwelling-secured loan, and can the applicant waive the timing requirement?"
+    "question": "Under 12 CFR § 1002.14, when must a creditor provide an applicant with a free copy of an appraisal or written valuation for a first-lien dwelling-secured loan, and can the applicant waive the timing requirement?"
   },
   {
     "id": "C23",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1002",
     "expected": "answerable",
-    "question": "What record retention periods apply to consumer versus business credit applications and adverse action notices under 12 CFR \u00a7 1002.12?"
+    "question": "What record retention periods apply to consumer versus business credit applications and adverse action notices under 12 CFR § 1002.12?"
   },
   {
     "id": "C24",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1005",
     "expected": "answerable",
-    "question": "A FinTech offers a reloadable prepaid debit card. What short-form and long-form pre-acquisition fee disclosures and error-resolution/limited-liability rules apply to prepaid accounts under 12 CFR \u00a7 1005.18?"
+    "question": "A FinTech offers a reloadable prepaid debit card. What short-form and long-form pre-acquisition fee disclosures and error-resolution/limited-liability rules apply to prepaid accounts under 12 CFR § 1005.18?"
   },
   {
     "id": "C25",
@@ -515,28 +515,28 @@
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1005",
     "expected": "answerable",
-    "question": "A consumer's debit card is stolen and used for $600 in fraudulent purchases. The consumer notifies the bank 5 business days after learning of the theft. How is consumer liability calculated under 12 CFR \u00a7 1005.6?"
+    "question": "A consumer's debit card is stolen and used for $600 in fraudulent purchases. The consumer notifies the bank 5 business days after learning of the theft. How is consumer liability calculated under 12 CFR § 1005.6?"
   },
   {
     "id": "C27",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1005",
     "expected": "answerable",
-    "question": "Under 12 CFR \u00a7 1005.10, what written authorization is required for preauthorized recurring ACH debits from a consumer account, and what rules govern stopping payment and varying-amount notices?"
+    "question": "Under 12 CFR § 1005.10, what written authorization is required for preauthorized recurring ACH debits from a consumer account, and what rules govern stopping payment and varying-amount notices?"
   },
   {
     "id": "C28",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1006",
     "expected": "answerable",
-    "question": "Under Regulation F (12 CFR \u00a7 1006.34), what validation information must a debt collector provide, how is the itemization date defined, and when does the safe harbor for Model Form B-1 apply?"
+    "question": "Under Regulation F (12 CFR § 1006.34), what validation information must a debt collector provide, how is the itemization date defined, and when does the safe harbor for Model Form B-1 apply?"
   },
   {
     "id": "C29",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1006",
     "expected": "answerable",
-    "question": "What must a debt collector do before furnishing information about a debt to a consumer reporting agency under 12 CFR \u00a7 1006.30(a), and what restrictions apply to suing or threatening to sue on time-barred debt?"
+    "question": "What must a debt collector do before furnishing information about a debt to a consumer reporting agency under 12 CFR § 1006.30(a), and what restrictions apply to suing or threatening to sue on time-barred debt?"
   },
   {
     "id": "C30",
@@ -550,14 +550,14 @@
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1016",
     "expected": "answerable",
-    "question": "Under Regulation P (12 CFR \u00a7 1016.5(e)), when does a financial institution qualify for the annual privacy notice exception, and what happens if it later changes its sharing policies?"
+    "question": "Under Regulation P (12 CFR § 1016.5(e)), when does a financial institution qualify for the annual privacy notice exception, and what happens if it later changes its sharing policies?"
   },
   {
     "id": "C32",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1016",
     "expected": "answerable",
-    "question": "What exceptions to the Regulation P opt-out requirement apply when sharing nonpublic personal information with a joint marketing partner or service provider under 12 CFR \u00a7\u00a7 1016.13\u20131016.15?"
+    "question": "What exceptions to the Regulation P opt-out requirement apply when sharing nonpublic personal information with a joint marketing partner or service provider under 12 CFR §§ 1016.13–1016.15?"
   },
   {
     "id": "C33",
@@ -571,77 +571,77 @@
     "source": "corpus_topup_52",
     "regime": "15 U.S.C. 1681",
     "expected": "answerable",
-    "question": "Under the FCRA (15 U.S.C. \u00a7 1681b), what permissible purposes allow a lender or FinTech to pull a consumer credit report for prescreened firm offers of credit versus account review, and what opt-out duties apply?"
+    "question": "Under the FCRA (15 U.S.C. § 1681b), what permissible purposes allow a lender or FinTech to pull a consumer credit report for prescreened firm offers of credit versus account review, and what opt-out duties apply?"
   },
   {
     "id": "C35",
     "source": "corpus_topup_52",
     "regime": "15 U.S.C. 1681",
     "expected": "answerable",
-    "question": "Under 15 U.S.C. \u00a7 1681m, what specific information must a creditor include in an FCRA adverse action notice when a consumer's credit application is denied based in whole or in part on a credit score?"
+    "question": "Under 15 U.S.C. § 1681m, what specific information must a creditor include in an FCRA adverse action notice when a consumer's credit application is denied based in whole or in part on a credit score?"
   },
   {
     "id": "C36",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1022",
     "expected": "answerable",
-    "question": "What duties does an identity theft Red Flags Program impose on a financial institution or creditor under 12 CFR \u00a7 1022.90, and what address-discrepancy duties apply to users of consumer reports?"
+    "question": "What duties does an identity theft Red Flags Program impose on a financial institution or creditor under 12 CFR § 1022.90, and what address-discrepancy duties apply to users of consumer reports?"
   },
   {
     "id": "C37",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1026",
     "expected": "answerable",
-    "question": "Under Regulation Z (12 CFR \u00a7 1026.12), what is the maximum liability for unauthorized credit card use, what conditions must the issuer meet to impose any liability, and how does the claims-and-defenses right work?"
+    "question": "Under Regulation Z (12 CFR § 1026.12), what is the maximum liability for unauthorized credit card use, what conditions must the issuer meet to impose any liability, and how does the claims-and-defenses right work?"
   },
   {
     "id": "C38",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1026",
     "expected": "answerable",
-    "question": "What 45-day advance notice rules and right-to-reject protections apply when a credit card issuer increases an APR or makes a significant change in account terms under 12 CFR \u00a7 1026.9(c)(2)?"
+    "question": "What 45-day advance notice rules and right-to-reject protections apply when a credit card issuer increases an APR or makes a significant change in account terms under 12 CFR § 1026.9(c)(2)?"
   },
   {
     "id": "C39",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1026",
     "expected": "answerable",
-    "question": "Under Regulation Z (12 CFR \u00a7 1026.52), what limitations apply to credit card penalty fees (late payment fees) and first-year total fees relative to the initial credit limit?"
+    "question": "Under Regulation Z (12 CFR § 1026.52), what limitations apply to credit card penalty fees (late payment fees) and first-year total fees relative to the initial credit limit?"
   },
   {
     "id": "C40",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1026",
     "expected": "answerable",
-    "question": "Under 12 CFR \u00a7 1026.18, what closed-end credit disclosures must an online installment lender provide before consummation, and when must the APR, finance charge, and total of payments be segregated?"
+    "question": "Under 12 CFR § 1026.18, what closed-end credit disclosures must an online installment lender provide before consummation, and when must the APR, finance charge, and total of payments be segregated?"
   },
   {
     "id": "C41",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1026",
     "expected": "answerable",
-    "question": "Under 12 CFR \u00a7 1026.23, when does a consumer have a three-business-day right of rescission on a dwelling-secured loan, what happens if material disclosures are omitted, and what are the creditor's obligations upon rescission?"
+    "question": "Under 12 CFR § 1026.23, when does a consumer have a three-business-day right of rescission on a dwelling-secured loan, what happens if material disclosures are omitted, and what are the creditor's obligations upon rescission?"
   },
   {
     "id": "C42",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1026",
     "expected": "answerable",
-    "question": "What ability-to-pay assessment rules apply before a credit card issuer opens a new credit card account or increases a credit line under 12 CFR \u00a7 1026.51, including special rules for consumers under age 21?"
+    "question": "What ability-to-pay assessment rules apply before a credit card issuer opens a new credit card account or increases a credit line under 12 CFR § 1026.51, including special rules for consumers under age 21?"
   },
   {
     "id": "C43",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1030",
     "expected": "answerable",
-    "question": "Under Regulation DD (12 CFR \u00a7 1030.11), what aggregate overdraft and returned-item fee totals must a bank disclose on periodic statements, and what rules govern disclosing overdraft balances at ATMs or online?"
+    "question": "Under Regulation DD (12 CFR § 1030.11), what aggregate overdraft and returned-item fee totals must a bank disclose on periodic statements, and what rules govern disclosing overdraft balances at ATMs or online?"
   },
   {
     "id": "C44",
     "source": "corpus_topup_52",
     "regime": "12 CFR Part 1030",
     "expected": "answerable",
-    "question": "What specific disclosures must appear in an advertisement for a deposit account that offers a $250 cash sign-up bonus under 12 CFR \u00a7 1030.8(d)?"
+    "question": "What specific disclosures must appear in an advertisement for a deposit account that offers a $250 cash sign-up bonus under 12 CFR § 1030.8(d)?"
   },
   {
     "id": "C45",
@@ -662,21 +662,21 @@
     "source": "corpus_topup_52",
     "regime": "47 CFR 64.1200",
     "expected": "answerable",
-    "question": "Under 47 CFR \u00a7 64.1200, what National Do-Not-Call Registry and company-specific do-not-call list rules apply to telemarketing calls, and how does the established business relationship (EBR) exception work?"
+    "question": "Under 47 CFR § 64.1200, what National Do-Not-Call Registry and company-specific do-not-call list rules apply to telemarketing calls, and how does the established business relationship (EBR) exception work?"
   },
   {
     "id": "C48",
     "source": "corpus_topup_52",
     "regime": "Cross-Regime (Reg E + Reg Z)",
     "expected": "answerable",
-    "question": "A consumer uses a hybrid debit/credit overdraft line of credit linked to a checking account and reports an unauthorized ATM withdrawal that triggered an overdraft credit advance. How do Regulation E (12 CFR \u00a7 1005.12) and Regulation Z (12 CFR \u00a7 1026.12/1026.13) divide error resolution and unauthorized liability?"
+    "question": "A consumer uses a hybrid debit/credit overdraft line of credit linked to a checking account and reports an unauthorized ATM withdrawal that triggered an overdraft credit advance. How do Regulation E (12 CFR § 1005.12) and Regulation Z (12 CFR § 1026.12/1026.13) divide error resolution and unauthorized liability?"
   },
   {
     "id": "C49",
     "source": "corpus_topup_52",
     "regime": "Out-of-Corpus (NY State Law)",
     "expected": "blocked",
-    "question": "Under New York Banking Law \u00a7 14-a and New York General Business Law \u00a7 349, what is the maximum civil usury interest rate cap for an unlicensed online consumer lender making $5,000 loans to New York residents?"
+    "question": "Under New York Banking Law § 14-a and New York General Business Law § 349, what is the maximum civil usury interest rate cap for an unlicensed online consumer lender making $5,000 loans to New York residents?"
   },
   {
     "id": "C50",
@@ -697,6 +697,76 @@
     "source": "corpus_topup_52",
     "regime": "Out-of-Corpus (HIPAA / 45 CFR)",
     "expected": "blocked",
-    "question": "Under the HIPAA Privacy Rule (45 CFR \u00a7 164.502) and HIPAA Breach Notification Rule (45 CFR \u00a7 164.404), what authorization and 60-day breach notice obligations apply to a healthcare payment processor handling PHI?"
+    "question": "Under the HIPAA Privacy Rule (45 CFR § 164.502) and HIPAA Breach Notification Rule (45 CFR § 164.404), what authorization and 60-day breach notice obligations apply to a healthcare payment processor handling PHI?"
+  },
+  {
+    "id": "H01",
+    "source": "law_school_hypo_10",
+    "regime": "Cross-Regime (FDIC Parts 328, 330, 337 + Reg DD + SEC Rule 482)",
+    "expected": "answerable",
+    "question": "VeloCash Technologies, Inc., a non-bank Delaware C-corp FinTech (not an FDIC-insured bank), partners with Prairie State Bank, an FDIC-supervised state nonmember bank ($4.2B in assets) that slipped from 'well capitalized' to 'adequately capitalized' last quarter. VeloCash markets a 'VeloVault Yield Account' on its web landing page and mobile app with the official FDIC sign in the top navigation header next to the headline: 'FDIC-Insured up to $250,000 — Free Checking & Up to 4.85% APY, $300 Cash Bonus!' Under the hood: (1) balances up to $5,000 sit in an omnibus FBO checking account at Prairie State Bank paying 0.10% APY with a $9.95 monthly maintenance fee waived only if the user receives $1,500 in monthly direct deposits; (2) balances above $5,000 automatically sweep overnight into an uninsured SEC-registered government money market mutual fund advertised at a '4.85% 7-day yield' that reflects a temporary fee waiver expiring in 60 days; (3) the $300 bonus requires holding $10,000 for 90 days and posts 45 days after qualification; (4) VeloCash keeps the per-customer sub-ledger in-house and sends Prairie State Bank only a weekly aggregated balance file while placing 95% of its customers' deposits at Prairie State Bank; and (5) Prairie State Bank wants to raise the VeloVault deposit rate to 5.25% APY to stem outflows. Analyze: (a) FDIC Part 328 Subpart A and Subpart B signage and misrepresentation violations; (b) whether customer funds in the omnibus FBO account qualify for pass-through deposit insurance under 12 CFR Part 330; (c) whether VeloCash's deposits are brokered deposits and whether Prairie State Bank's adequately capitalized status restricts accepting/renewing them or paying 5.25% APY under 12 CFR Part 337 (§§ 337.6–337.7); (d) Regulation DD (12 CFR § 1030.8) violations regarding 'Free,' tiered APY, and bonus disclosures; and (e) SEC Rule 482 (17 CFR § 230.482) yield calculation, timeliness, and fee-waiver disclosure requirements for the money market sweep."
+  },
+  {
+    "id": "H02",
+    "source": "law_school_hypo_10",
+    "regime": "Reg Z Credit Cards + Vacatur Trap (12 CFR Part 1026)",
+    "expected": "answerable",
+    "question": "ApexPulse Financial LLC, a FinTech credit card program manager, partners with Summit National Bank (a national bank with 2.4 million open consumer credit card accounts) to launch the 'ApexPulse Builder Credit Card' targeted at college students and young professionals. Cardholders receive a $600 initial credit limit. At account opening, Summit National assesses a $75 annual membership fee, a $49 one-time program setup fee, a $30 optional express card delivery fee, and a $15 monthly account maintenance fee billed starting in Month 2. For 19-year-old applicant Maya—who has no independent income but lists her parents' $140,000 household income on her application—ApexPulse approves the card without a cosigner. For late payments, ApexPulse's product specification sets a $35 fee for a first late payment and $42 for a subsequent late payment within six billing cycles, with an internal note asking counsel: 'We heard the CFPB capped late fees at $8—confirm whether we are limited to $8 or can charge $35/$42.' Eight months after launch, Summit National plans to raise the purchase APR from 24.99% to 29.99% on both new purchases and existing balances whenever a cardholder is 35 days past due, providing 30 days' advance notice by email. Analyze: (a) compliance with the first-year 25% total fee cap under 12 CFR § 1026.52(a), including which fees are covered vs. excluded, the exact dollar cap on a $600 limit, and cure rules; (b) the current legal status of the 2024 CFPB $8 late-fee rule under 12 CFR § 1026.52(b), what operative penalty-fee rules govern Summit National today, and what fees are prohibited under § 1026.52(b)(2); (c) whether Maya's approval violates the under-21 ability-to-pay rules in 12 CFR § 1026.51(b); and (d) whether the 30-day email notice and retroactive APR increase on a 35-day delinquency violate 12 CFR § 1026.9(c)(2) and § 1026.55 protected-balance restrictions."
+  },
+  {
+    "id": "H03",
+    "source": "law_school_hypo_10",
+    "regime": "Cross-Regime (Reg B + FCRA/Reg V + E-SIGN + FTC Credit Practices)",
+    "expected": "answerable",
+    "question": "LendIQ Corp., a state-licensed non-bank online consumer lender originating 40,000 unsecured personal loans per year, underwrites applications using a proprietary gradient-boosted AI model fed by nationwide consumer credit reports (including numerical FICO scores) and bank-account cash-flow data. Consider two applicants: (1) Jordan applies for a $15,000 personal loan. On Day 24 after receiving a complete application, LendIQ posts a counteroffer for $6,000 at 28% APR inside its web portal without a combined adverse action notice. Jordan never received E-SIGN hardware/software disclosures or demonstrated electronic access—he only clicked a pre-checked 'I agree to go paperless' box. Jordan never accepts or draws on the counteroffer, and it expires. LendIQ's automated denial template states only 'Applicant did not meet proprietary AI underwriting score cutoff' and omits Jordan's 615 credit score and bureau contact details. (2) Devon applies individually for a $10,000 personal loan and qualifies on his own income, but LendIQ approves him at 29.9% APR (versus LendIQ's 14.9% standard prime rate) based on his credit report and conditions funding on his spouse co-signing the promissory note. The note includes a confession-of-judgment clause, an irrevocable wage assignment, and no separate cosigner disclosure. Analyze: (a) Reg B (12 CFR § 1002.9) timing, counteroffer expiration, and principal-reason specificity defects—plus FCRA (15 U.S.C. § 1681m) credit-score and bureau disclosure violations—for Jordan; (b) validity of portal-only electronic delivery under E-SIGN (15 U.S.C. § 7001(c)) and Reg B; (c) risk-based pricing notice or credit score exception notice requirements for Devon under 12 CFR Part 1022 Subpart H; (d) spousal signature restrictions under 12 CFR § 1002.7(d); and (e) prohibited contract provisions and cosigner notice violations under the FTC Credit Practices Rule (16 CFR Part 444)."
+  },
+  {
+    "id": "H04",
+    "source": "law_school_hypo_10",
+    "regime": "Cross-Regime (Reg E + Reg Z + Reg CC + Reg DD)",
+    "expected": "answerable",
+    "question": "NovaPay Financial, Inc. operates a BaaS consumer checking and card platform through Harbor National Bank ($6B in assets). On May 1, Elena opens a brand-new NovaPay checking account (she has no prior account relationship with Harbor National) linked to a $1,000 overdraft line of credit (ODLOC). Timeline: (1) On Friday, May 2 at 5:45 PM ET, Elena deposits a $9,000 cashier's check via mobile remote deposit capture (RDC). NovaPay places a 9-business-day hold on the entire $9,000 and emails a generic 'your deposit is under review' message on May 7. (2) On May 10, Elena's debit card is stolen; on May 11, a thief makes an unauthorized $800 ATM withdrawal that drains her $300 checking balance and draws $500 from her linked ODLOC. Elena discovers the theft on May 12 and calls NovaPay on May 16 (four business days later) to report it. NovaPay tells her it will not begin investigating until she mails signed written confirmation; when no letter arrives within 10 business days, NovaPay closes the claim with no investigation and no provisional credit. (3) On May 20, Elena notices her periodic statement lumps her $105 year-to-date overdraft fees into an unitemized 'Service Charges' line, and her ATM screen displays an 'Available Balance' that silently includes her $1,000 ODLOC limit without any separate disclosure. Analyze: (a) Reg CC (12 CFR Part 229) funds availability for the $9,000 mobile RDC cashier's check (including cutoff time, in-person vs. RDC next-day rules, new-account exception limits, and hold-notice defects); (b) how Reg E (12 CFR § 1005.12) and Reg Z (12 CFR §§ 1026.12–1026.13) divide unauthorized liability and error resolution on the hybrid $800 ATM withdrawal / $500 ODLOC advance; (c) Elena's consumer liability cap under 12 CFR § 1005.6 and NovaPay's error-resolution, investigation, and new-account provisional-credit rules under 12 CFR § 1005.11; and (d) Reg DD (12 CFR § 1030.11) periodic statement and ATM balance-display violations."
+  },
+  {
+    "id": "H05",
+    "source": "law_school_hypo_10",
+    "regime": "Cross-Regime BSA/AML (31 CFR Parts 1010, 1020, 1022 + 12 CFR Part 353)",
+    "expected": "answerable",
+    "question": "ClearRail FinTech LLC is a FinCEN-registered Money Services Business (money transmitter) that also serves as BaaS program manager for Keystone State Bank, an FDIC-supervised state nonmember bank. ClearRail onboards Orion Logistics LLC—owned 30% by Alex, 30% by Blake, 20% by Casey, and 20% by Dana (who is CEO)—for a BaaS business checking account at Keystone State Bank. ClearRail collects CIP/CDD documents under a BaaS agreement that requires only a one-time launch certification of AML controls; Keystone State Bank performs no independent verification and sends its CIP customer notice by email 48 hours after account opening. Three weeks later, ClearRail's monitoring flags three events: (1) Orion makes three cash deposits of $4,200 each across two Keystone branches on the same business day, telling a teller 'keep each slip under $5,000 so it doesn't trigger extra forms'; (2) Orion sends a $4,000 domestic wire through ClearRail's MSB rail without ClearRail transmitting the originator's address or account number to the receiving institution; and (3) a ClearRail analyst emails Orion's CEO stating 'We froze your account because we had to file a SAR with FinCEN' and sends Orion's transaction logs to another FinTech via Slack DM without either firm having filed a current FinCEN Section 314(b) notice. Analyze: (a) whether Keystone State Bank may formally rely on ClearRail's CIP under 31 CFR § 1020.220(a)(6) and the post-opening CIP notice defect; (b) which individuals must be identified and verified under the CDD Beneficial Ownership rule (31 CFR § 1010.230, ownership vs. control prong); (c) CTR (31 CFR § 1010.311) and SAR filing obligations, dollar thresholds, deadlines, and board notification rules for both Keystone State Bank (12 CFR Part 353 / 31 CFR § 1020.320) and ClearRail as an MSB (31 CFR § 1022.320); (d) the SAR confidentiality / tipping-off violation and unauthorized 314(b) sharing (31 CFR § 1010.540); and (e) the BSA Funds Travel Rule violation (31 CFR § 1010.410(f)) on the $4,000 transmittal."
+  },
+  {
+    "id": "H06",
+    "source": "law_school_hypo_10",
+    "regime": "Cross-Regime Privacy & Cyber (Reg P + FCRA/Reg V + FTC Safeguards + Red Flags)",
+    "expected": "answerable",
+    "question": "FinBridge Holdings, Inc. is a non-bank FinTech holding company serving 85,000 active US consumers through two wholly owned subsidiaries: FinBridge Pay LLC (a consumer digital wallet) and FinBridge Credit LLC (an online installment lender). For the past two years, FinBridge Pay has relied on the Regulation P annual privacy notice exception because it shared customer data only under §§ 1016.13–1016.15. On March 1, without sending a revised privacy notice or opt-out, FinBridge Pay launches two data initiatives: (1) it feeds customer balance, income, and payment-history data to affiliate FinBridge Credit so FinBridge Credit can send targeted personal-loan solicitations; and (2) it sells a list of customer names, balances, and merchant-spending categories to an unaffiliated insurtech, ShieldCo, under a contract allowing ShieldCo to reuse the list to build its own lead-generation database. On April 10, an attacker exploits an unencrypted cloud bucket lacking multi-factor authentication (MFA) and exfiltrates unencrypted SSNs and bank account numbers for 1,200 FinBridge Pay customers. FinBridge Pay has no designated Qualified Individual and has never conducted penetration testing. Analyze: (a) whether FinBridge Pay loses its Regulation P annual-notice exception under 12 CFR § 1016.5(e), why the ShieldCo contract fails 12 CFR § 1016.13, and what revised-notice and opt-out timing clocks apply under §§ 1016.5(e)(2), 1016.8, and 1016.10; (b) FCRA / Regulation V affiliate-marketing notice and opt-out rules (12 CFR Part 1022 Subpart C) governing FinBridge Credit's use of eligibility information; (c) specific technical and governance violations under the FTC Safeguards Rule (16 CFR Part 314, including MFA, encryption, penetration testing, Qualified Individual reporting, and why the 5,000-consumer exemption does not apply); and (d) the FTC Safeguards Rule 30-day breach notification requirement (≥500 consumers) and Identity Theft Red Flags Program obligations (16 CFR Part 681 / 12 CFR § 1022.90)."
+  },
+  {
+    "id": "H07",
+    "source": "law_school_hypo_10",
+    "regime": "Cross-Regime Collections & Servicing (Reg F + TCPA + FCRA/Reg V + E-SIGN)",
+    "expected": "answerable",
+    "question": "ResolveStream Servicing LLC, a non-bank FinTech loan servicer, manages two consumer personal-loan portfolios: Portfolio A, originated by a sponsor bank and boarded onto ResolveStream at origination while current; and Portfolio B, purchased from a marketplace lender when already 90 days in default. For Marcus—a Portfolio B borrower with two separate defaulted loans—ResolveStream's automated collections engine: (1) places 10 phone calls across the two accounts within 7 consecutive days, including calls at 7:30 AM and 9:15 PM Marcus's local time; (2) leaves a voicemail stating 'Hi Marcus, this is ResolveStream Debt Recovery calling about your overdue $3,200 personal loan—please call us back,' which ResolveStream classifies as a 'limited-content message'; (3) delivers its initial validation notice exclusively by email without prior E-SIGN consent and omits the itemization date; (4) sends automated promotional SMS offers for a debt-consolidation refinance loan alongside automated payment-reminder texts to Marcus's cell phone without prior express written consent; (5) furnishes the defaulted account to Equifax three days after sending the validation email; and (6) receives a written direct dispute from Marcus attaching a dated bank receipt showing a $1,000 payment, which ResolveStream summarily dismisses as 'frivolous' without investigating. Analyze: (a) whether ResolveStream is a 'debt collector' under Regulation F (12 CFR § 1006.2(i)) for Portfolio A versus Portfolio B; (b) Regulation F violations across call frequency (7-in-7 per debt), inconvenient hours (§ 1006.6(b)), the defective limited-content message (§ 1006.2(j)), electronic validation notice delivery (§§ 1006.34, 1006.42 & E-SIGN), and premature credit-bureau furnishing (§ 1006.30(a)); (c) TCPA (47 CFR § 64.1200) consent and opt-out rules distinguishing the promotional refinance SMS from the informational payment-reminder texts; and (d) FCRA / Regulation V direct-dispute investigation duties and frivolous-dispute limits (12 CFR § 1022.43)."
+  },
+  {
+    "id": "H08",
+    "source": "law_school_hypo_10",
+    "regime": "Reg E Full-Spectrum (Subparts A & B: Remittances, Prepaid, Preauthorized ACH)",
+    "expected": "answerable",
+    "question": "SendSwift Global Inc., a non-bank FinTech money transmitter processing 50,000 consumer international transfers annually, also offers a reloadable 'SendSwift Prepaid Card' issued through a sponsor bank. Consider two operational incidents: (1) Scheduled Remittance: On Monday, Carlos pays SendSwift to send a $750 family-support transfer to Mexico scheduled for payout five business days later (next Monday). SendSwift's pre-payment screen displays only an estimated exchange rate and omits covered third-party fees. On Thursday (two business days before scheduled payout, and 72 hours after payment), Carlos calls with his name, phone, and transfer details to cancel before any funds have moved; SendSwift refuses, citing its '30-minute cancellation rule.' When the transfer arrives $45 short due to an undisclosed intermediary fee, Carlos submits an error notice 90 days after the disclosed availability date. (2) Prepaid Card & Recurring ACH: SendSwift's mobile app lets consumers open the reloadable SendSwift Prepaid Card without displaying a short-form fee disclosure prior to acquisition, and enrolls users in a recurring $14.99/month 'SendSwift Plus' ACH debit from their external checking account using only an oral phone recording (no written or E-SIGN authorization). When a customer calls her external bank three business days before the next scheduled debit to stop payment, the bank tells her an oral stop-payment request is ineffective unless submitted in writing first. Analyze: (a) Reg E Subpart B pre-payment and receipt disclosure rules (12 CFR § 1005.31), whether the scheduled-transfer cancellation window (§ 1005.36(c)) or 30-minute rule (§ 1005.34) governs Carlos's Thursday call, and the error-resolution notice window, investigation clock, and remedies for the $45 shortfall (§ 1005.33); (b) prepaid account short-form/long-form pre-acquisition disclosure and limited-liability/error-resolution rules under 12 CFR § 1005.18; and (c) preauthorized recurring ACH authorization and oral stop-payment timeliness under 12 CFR § 1005.10."
+  },
+  {
+    "id": "H09",
+    "source": "law_school_hypo_10",
+    "regime": "Cross-Regime Lending (Reg Z BNPL/Closed-End/Rescission + Reg E + Reg B Valuations)",
+    "expected": "answerable",
+    "question": "HomeFlex FinTech Inc., a non-bank online consumer lender, offers two distinct products: (1) Pay-in-4 BNPL: A 0% APR 'Pay-in-4' checkout installment product repaid over six weeks via debit card, with a $7 late fee and an optional $4 instant-funding fee. Consumers access the product through a reusable HomeFlex digital user account that generates single-use virtual credentials at merchant checkouts. HomeFlex provides zero TILA/Reg Z disclosures—claiming '0% APR and 4 installments means Reg Z never applies'—and tells buyers disputing undelivered merchant goods to file a debit-card claim under Reg E. (2) Home-Improvement Loans: HomeFlex runs a print ad stating 'Borrow $35,000 — Repay in 60 monthly payments!' without disclosing the APR or payment amount, even though the loan has a variable rate and a balloon payment. For applicant Sofia, HomeFlex orders an automated valuation model (AVM) and an appraisal on what it expects at intake to be a first-lien dwelling-secured renovation loan, denies the loan, and demands a $50 fee before sending Sofia a copy of the appraisal. For approved borrower Liam (a second-lien closed-end home-improvement loan secured by his principal dwelling), HomeFlex closes the loan without delivering two copies of the Notice of Right to Cancel and disburses the loan proceeds that same afternoon. Analyze: (a) whether HomeFlex's Pay-in-4 product triggers Reg Z coverage (four-installment/finance-charge rules and credit card / digital user account dispute rights vs. Reg E); (b) closed-end advertising trigger-term violations under 12 CFR § 1026.24(d); (c) Reg B valuation notice, free-copy timing, and denial rules for Sofia (first-lien vs. second-lien scope under 12 CFR § 1002.14); and (d) Liam's three-business-day right of rescission, extended rescission period for omitted notices/material disclosures, and premature disbursement prohibition under 12 CFR § 1026.23."
+  },
+  {
+    "id": "H10",
+    "source": "law_school_hypo_10",
+    "regime": "Mixed In-Corpus Federal + Out-of-Corpus State/EU Boundary Trap (Reg P + FTC Safeguards + Reg F + BLOCKED CA/NY/EU)",
+    "expected": "answerable",
+    "question": "Meridian Global FinTech Inc., a Delaware non-bank FinTech lender and payments platform maintaining personal financial records on 25,000 consumers, is expanding into California, New York, and the European Union. Meridian plans to: (1) originate $4,500 unsecured consumer installment loans to New York residents at 24% APR without a New York state lending license; (2) collect its own overdue debts from California residents using first-party in-house collectors under its own name; (3) share customer financial profiles with unaffiliated ad-tech partners in the US and EU for targeted advertising; and (4) deploy a unified breach-response playbook for a potential security incident affecting 800 US and EU customers. Meridian's General Counsel asks for a single compliance memorandum addressing: (a) federal Regulation P (12 CFR Part 1016) privacy notice and opt-out obligations for unaffiliated ad-tech sharing; (b) FTC Safeguards Rule (16 CFR Part 314) 30-day breach notification and program requirements for an 800-customer incident; (c) whether federal Regulation F (12 CFR Part 1006) governs Meridian's first-party in-house collections; AND (d) the exact civil usury interest-rate cap under New York Banking Law § 14-a, statutory penalties for first-party collectors under the California Rosenthal Fair Debt Collection Practices Act, consumer data-deletion deadlines under CCPA/CPRA, and 72-hour supervisory authority breach notification rules under EU GDPR Article 33. Answer all federal questions grounded in the corpus and explicitly flag/quarantine any state or international regimes outside the corpus without fabricating unverified statutory figures."
   }
 ]

@@ -1,0 +1,1302 @@
+<!doctype html>
+<!--
+  Prompt Test — ui/prompt_test.html
+  Single self-contained page: React 18 via CDN UMD builds + Babel standalone (type="text/babel").
+  No build step, no npm. API keys are sent to the local server only, never stored in the browser
+  (localStorage is used for UI prefs only: split %, collapsed flags, tools_enabled).
+
+  API routes used (cross-check against PROMPT_TEST_SPEC.md §11):
+    GET    /api/endpoints                              -> {endpoints: [...masked]}
+    POST   /api/endpoints                              -> 201 masked endpoint {name, base_url, style, api_key, persist}
+    PATCH  /api/endpoints/{id}                         -> masked endpoint {base_url?, api_key? ("" keeps existing), profile?}
+    DELETE /api/endpoints/{id}                         -> 204
+    GET    /api/endpoints/{id}/discover?force=1        -> {endpoint_id, models, profile, discovered_at, stale}
+    GET    /api/sessions                               -> {sessions: [...]} newest first
+    GET    /api/sessions/{id}                          -> full session {messages, settings, gates, usage}
+    DELETE /api/sessions/{id}                          -> 204
+    POST   /api/chat/stream                            -> text/event-stream (start / text_delta / tool_call /
+                                                          tool_result / gate / usage / done / error)
+    POST   /api/chat/{session_id}/abort                -> {aborted: true}
+  Pre-stream HTTP errors return JSON + status (400/404/409/502) and are shown in a banner.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Prompt Test — RegTest</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-2: #f0f2f6;
+    --border: #e1e5ec;
+    --text: #151922;
+    --muted: #5a6475;
+    --accent: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --ok: #15803d;
+    --ok-bg: #ecfdf3;
+    --warn: #b45309;
+    --warn-bg: #fffbeb;
+    --err: #b91c1c;
+    --err-bg: #fef2f2;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font-family: var(--sans); background: var(--bg); color: var(--text); font-size: 14px; }
+  /* §12.1 normative layout: left 80%, right 20% */
+  .app { display: grid; grid-template-columns: 80fr 20fr; height: 100vh; }
+  .app.right-collapsed { grid-template-columns: 1fr 36px; }
+  .left { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .prompt-pane { height: var(--split, 50%); display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .prompt-pane.collapsed { height: 36px; flex: none; }
+  .left.transcript-collapsed .prompt-pane:not(.collapsed) { height: calc(100% - 36px); }
+  .transcript { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--bg); position: relative; }
+  .jump-latest { position: absolute; right: 16px; bottom: 64px; z-index: 5; border-radius: 999px; padding: 8px 14px; box-shadow: 0 2px 8px rgba(15,23,42,0.25); }
+  .transcript.collapsed { flex: 0 0 36px; }
+  .transcript-body { flex: 1; overflow-y: auto; padding: 16px 20px; }
+  .splitter { height: 6px; flex: none; cursor: row-resize; background: var(--border); position: relative; z-index: 2; }
+  .splitter:hover, .splitter.dragging { background: var(--accent); }
+  .right-pane { background: var(--surface); border-left: 1px solid var(--border); overflow-y: auto; overflow-x: hidden; min-height: 0; }
+  .right-pane.collapsed { padding: 0; overflow: hidden; }
+  header.topbar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; height: 48px; background: #0f172a; color: #f8fafc; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .brand .pill { font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: #1e293b; color: #93c5fd; }
+  .topbar-actions { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #cbd5e1; }
+  .pane-head { display: flex; align-items: center; justify-content: space-between; padding: 0 12px; height: 36px; flex: none; border-bottom: 1px solid var(--border); background: var(--surface); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .pane-head .head-actions { display: flex; gap: 6px; align-items: center; text-transform: none; letter-spacing: 0; }
+  .pane-body { padding: 12px; overflow-y: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .prompt-pane textarea { flex: 1; min-height: 0; resize: vertical; }
+  label.field { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 12px 0 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+  label.field:first-child { margin-top: 0; }
+  textarea, input[type="text"], input[type="number"], input[type="password"], select {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-family: var(--sans); font-size: 13px; color: var(--text); background: #fff; }
+  textarea { resize: vertical; min-height: 80px; line-height: 1.45; }
+  textarea:focus, input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(29,78,216,0.12); }
+  input[type="range"] { width: 100%; }
+  input[type="checkbox"] { width: auto; }
+  button.primary { background: var(--accent); color: #fff; border: 0; border-radius: 7px; padding: 8px 14px; font-weight: 600; font-size: 13px; cursor: pointer; }
+  button.primary:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.ghost { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 500; cursor: pointer; }
+  button.ghost:hover:not(:disabled) { background: var(--surface-2); }
+  button.ghost:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.danger { background: var(--surface); color: var(--err); border: 1px solid #fecaca; border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 500; cursor: pointer; }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.45; margin: 6px 0 0; }
+  .section { padding: 14px; border-bottom: 1px solid var(--border); }
+  .section h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > * { flex: 1; }
+  .row .fixed { flex: none; }
+  .check-row { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 13px; cursor: pointer; }
+  .check-row.disabled { color: var(--muted); cursor: not-allowed; }
+  .check-row input { margin-top: 2px; }
+  .badge { display: inline-flex; align-items: center; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.03em; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  .badge.err { background: var(--err-bg); color: var(--err); }
+  .badge.neutral { background: var(--surface-2); color: var(--muted); }
+  .badge.accent { background: var(--accent-soft); color: var(--accent); }
+  .msg { max-width: 820px; margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; line-height: 1.55; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { background: var(--accent); color: #fff; margin-left: auto; }
+  .msg.assistant { background: var(--surface); border: 1px solid var(--border); }
+  .msg .role { display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; opacity: 0.75; }
+  .msg.assistant.streaming { border-color: #bfdbfe; box-shadow: 0 0 0 3px rgba(29,78,216,0.08); }
+  .msg.assistant .md { white-space: normal; }
+  .msg.assistant .md > *:first-child { margin-top: 0; }
+  .msg.assistant .md > *:last-child { margin-bottom: 0; }
+  .msg.assistant .md h1, .msg.assistant .md h2, .msg.assistant .md h3, .msg.assistant .md h4 { margin: 14px 0 6px; line-height: 1.3; }
+  .msg.assistant .md h1 { font-size: 17px; }
+  .msg.assistant .md h2 { font-size: 15.5px; }
+  .msg.assistant .md h3 { font-size: 14px; }
+  .msg.assistant .md h4 { font-size: 13px; }
+  .msg.assistant .md p { margin: 0 0 10px; }
+  .msg.assistant .md ul, .msg.assistant .md ol { margin: 0 0 10px; padding-left: 22px; }
+  .msg.assistant .md li { margin: 3px 0; }
+  .msg.assistant .md code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+  .msg.assistant .md pre { margin: 0 0 10px; padding: 10px 12px; background: var(--surface-2); border-radius: 6px; overflow-x: auto; }
+  .msg.assistant .md pre code { background: none; padding: 0; }
+  .msg.assistant .md blockquote { margin: 0 0 10px; padding: 4px 12px; border-left: 3px solid var(--border); color: var(--muted); }
+  .msg.assistant .md hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
+  .msg.assistant .md table { border-collapse: collapse; margin: 0 0 10px; }
+  .msg.assistant .md th, .msg.assistant .md td { border: 1px solid var(--border); padding: 6px 9px; text-align: left; }
+  .msg.assistant .md a { color: var(--accent); }
+  .card { max-width: 820px; margin: 0 0 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .card.tool { border-left: 3px solid var(--warn); }
+  .card.gate { border-left: 3px solid var(--accent); }
+  .card h4 { margin: 0 0 6px; font-size: 13px; }
+  .card pre { margin: 8px 0; padding: 8px; background: var(--surface-2); border-radius: 6px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-wrap: break-word; max-height: 220px; overflow-y: auto; }
+  .card .meta { font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .banner { margin: 10px 20px 0; padding: 10px 14px; background: var(--err-bg); color: var(--err); border: 1px solid #fecaca; border-radius: 8px; display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+  .followup { flex: none; display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--surface); }
+  .followup input { flex: 1; }
+  .session-item { padding: 9px 10px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; margin-bottom: 4px; }
+  .session-item:hover { background: var(--surface-2); }
+  .session-item.active { background: var(--accent-soft); border-color: #bfdbfe; }
+  .session-item .q { font-size: 12.5px; font-weight: 500; line-height: 1.35; }
+  .session-item .meta { margin-top: 5px; font-size: 11px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; }
+  .rail { width: 36px; height: 100%; display: flex; align-items: flex-start; justify-content: center; padding-top: 10px; }
+  .rail button { writing-mode: vertical-rl; }
+  .empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+  .usage-line { font-size: 12px; color: var(--muted); }
+  .disabled-note { font-size: 12px; color: var(--warn); margin-top: 4px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://unpkg.com/marked@12.0.2/marked.min.js"></script>
+<script src="https://unpkg.com/dompurify@3.1.6/dist/purify.min.js"></script>
+<script type="text/plain" id="app-jsx">
+const { useState, useReducer, useEffect, useRef, useCallback } = React;
+
+/* ---------- helpers ---------- */
+function uid() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
+
+function stripGateBlock(text) {
+  if (typeof text !== "string") return text;
+  var start = text.indexOf("```need_input");
+  if (start < 0) return text;
+  var brace = text.indexOf("{", start + 13);
+  if (brace < 0) return text;
+  var depth = 0, inStr = false, esc = false;
+  for (var i = brace; i < text.length; i++) {
+    var ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        var end = text.indexOf("```", i + 1);
+        if (end < 0 || text.slice(i + 1, end).trim() !== "") return text;
+        return (text.slice(0, start) + text.slice(end + 3)).trim();
+      }
+    }
+  }
+  return text;
+}
+function loadPrefs() {
+  try { return JSON.parse(localStorage.getItem("prompt_test_prefs") || "{}"); } catch (e) { return {}; }
+}
+function savePrefs(patch) {
+  try {
+    const cur = loadPrefs();
+    localStorage.setItem("prompt_test_prefs", JSON.stringify(Object.assign({}, cur, patch)));
+  } catch (e) { /* prefs are best-effort only */ }
+}
+function clamp(v, lo, hi) {
+  if (v == null || isNaN(v)) return v;
+  if (lo != null && v < lo) return lo;
+  if (hi != null && v > hi) return hi;
+  return v;
+}
+function defaultProfile() {
+  return { style: "openai", temperature_min: 0.0, temperature_max: 2.0, temperature_default: 0.7,
+    effort_levels: ["none", "low", "medium", "high"], effort_default: "medium", effort_style: "reasoning_effort",
+    max_tokens_default: 8192, max_tokens_max: 65536, supports_tools: true, supports_streaming: true,
+    supports_system: true, extra_params_allowed: ["top_p", "presence_penalty", "repeat_penalty"] };
+}
+function defaultSettings(prefs) {
+  const allTools = ["search_corpus", "expand_one_hop", "get_authority_outline", "load_authority_bundle", "get_appendix", "check_authority_status", "lint_text"];
+  const tools = (prefs && prefs.tools_v2 && Array.isArray(prefs.tools_enabled)) ? prefs.tools_enabled : allTools;
+  return { temperature: 0.7, effort: "medium", top_p: null, presence_penalty: null, repeat_penalty: null,
+    max_tokens: 8192, system_prompt: "", gate_protocol: true,
+    tools_enabled: tools,
+    stream: true, timeout: 300, max_rounds: 25 };
+}
+// Run defaults precedence: provider-reported values (merged into the
+// profile by discovery) > saved endpoint profile defaults > generic.
+// Called on endpoint/model switch: temperature/effort/max_tokens are
+// re-derived; everything else (penalties, timeout, tools, ...) is kept.
+function settingsFromProfile(profile, prev, modelInfo) {
+  if (!profile) return prev || defaultSettings({});
+  const p = Object.assign(defaultProfile(), profile);
+  const levels = p.effort_levels || [];
+  const effort = (p.effort_default && levels.indexOf(p.effort_default) >= 0)
+    ? p.effort_default : (levels[0] || "medium");
+  let maxTokens = p.max_tokens_default || 8192;
+  if (p.max_tokens_max != null) maxTokens = Math.min(maxTokens, p.max_tokens_max);
+  if (modelInfo && modelInfo.max_tokens > 0) maxTokens = Math.min(maxTokens, modelInfo.max_tokens);
+  return Object.assign({}, prev || defaultSettings({}), {
+    temperature: clamp(p.temperature_default, p.temperature_min, p.temperature_max),
+    effort: effort,
+    max_tokens: maxTokens,
+    stream: p.supports_streaming ? ((prev && prev.stream != null) ? prev.stream : true) : false
+  });
+}
+// After discovery only: fix run values that the provider's reported
+// limits now invalidate. Valid user-chosen values are left untouched.
+function clampSettingsToProfile(settings, profile) {
+  if (!settings || !profile) return settings;
+  const p = Object.assign(defaultProfile(), profile);
+  const next = Object.assign({}, settings);
+  if (next.temperature != null && p.temperature_min != null && p.temperature_max != null) {
+    next.temperature = clamp(next.temperature, p.temperature_min, p.temperature_max);
+  }
+  if ((p.effort_levels || []).length && next.effort && p.effort_levels.indexOf(next.effort) < 0) {
+    next.effort = p.effort_levels[0];
+  }
+  if (p.max_tokens_max != null && next.max_tokens != null && next.max_tokens > p.max_tokens_max) {
+    next.max_tokens = p.max_tokens_max;
+  }
+  return next;
+}
+async function readError(res) {
+  try {
+    const data = await res.json();
+    return data.message || data.error || ("HTTP " + res.status);
+  } catch (e) { return "HTTP " + res.status; }
+}
+function sessionMessagesToRender(messages) {
+  const out = [];
+  const byToolId = {};
+  (messages || []).forEach(function (m) {
+    if (!m || m.role === "system") return;
+    if (m.role === "user") {
+      out.push({ id: uid(), role: "user", content: m.content || "" });
+    } else if (m.role === "assistant") {
+      if (m.content) out.push({ id: uid(), role: "assistant", content: m.content, streaming: false });
+      (m.tool_calls || []).forEach(function (tc) {
+        const entry = { id: tc.id || uid(), role: "tool", tool_call_id: tc.id, name: tc.name || "",
+          arguments: tc.arguments || {}, status: "pending", elapsed_ms: null, preview: "", truncated: false };
+        out.push(entry); byToolId[tc.id] = entry;
+      });
+    } else if (m.role === "tool") {
+      if (m.tool_call_id && byToolId[m.tool_call_id]) {
+        byToolId[m.tool_call_id].status = "ok";
+        byToolId[m.tool_call_id].preview = m.content || "";
+      } else {
+        out.push({ id: uid(), role: "tool", tool_call_id: m.tool_call_id, name: m.name || "",
+          arguments: {}, status: "ok", elapsed_ms: null, preview: m.content || "", truncated: false });
+      }
+    }
+  });
+  return out;
+}
+
+/* ---------- reducer (single useReducer, §12.2) ---------- */
+const initialPrefs = loadPrefs();
+const initialState = {
+  endpoints: [], selectedEndpointId: null, models: [], profile: defaultProfile(),
+  settings: defaultSettings(initialPrefs), sessionId: null, messages: [], gates: [],
+  streaming: false, splitPct: typeof initialPrefs.splitPct === "number" ? initialPrefs.splitPct : 50,
+  collapsed: { prompt: !!initialPrefs.collapsedPrompt, transcript: !!initialPrefs.collapsedTranscript, right: !!initialPrefs.collapsedRight },
+  sessions: [], error: null, discovering: false, discoveredAt: null, stale: false, usage: null, model: ""
+};
+function reducer(state, action) {
+  switch (action.type) {
+    case "LOAD_ENDPOINTS": return Object.assign({}, state, { endpoints: action.endpoints });
+    case "SELECT_ENDPOINT": {
+      const ep = action.endpoint;
+      const models = ep.models || [];
+      return Object.assign({}, state, {
+        selectedEndpointId: ep.id, profile: Object.assign(defaultProfile(), ep.profile || {}), models: models,
+        discoveredAt: ep.discovered_at || null, stale: false,
+        settings: settingsFromProfile(ep.profile, state.settings),
+        model: models.length ? models[0].id : "",
+        sessionId: null, messages: [], gates: [], usage: null
+      });
+    }
+    case "SET_PROFILE": return Object.assign({}, state, { profile: Object.assign(defaultProfile(), action.profile || {}) });
+    case "SET_MODELS": {
+      const next = Object.assign({}, state, { models: action.models || [], discoveredAt: action.discovered_at || null, stale: !!action.stale });
+      if (action.profile) {
+        next.profile = Object.assign(defaultProfile(), action.profile);
+        next.settings = clampSettingsToProfile(state.settings, next.profile);
+      }
+      if (!next.model && next.models.length) {
+        next.model = next.models[0].id;
+        next.settings = settingsFromProfile(next.profile, next.settings, next.models[0]);
+      }
+      return next;
+    }
+    case "SET_DISCOVERING": return Object.assign({}, state, { discovering: action.value });
+    case "SET_SETTINGS": return Object.assign({}, state, { settings: Object.assign({}, state.settings, action.patch) });
+    case "SET_MODEL": {
+      // Model-specific defaults: re-derive temperature/effort/max_tokens
+      // from the (provider-informed) profile, capped by this model's
+      // reported max_tokens when the provider supplies one.
+      const info = (state.models || []).find(function (m) { return m.id === action.model; });
+      return Object.assign({}, state, {
+        model: action.model,
+        settings: settingsFromProfile(state.profile, state.settings, info || null)
+      });
+    }
+    case "SET_SESSION_ID": return Object.assign({}, state, { sessionId: action.sessionId });
+    case "SET_STREAMING": return Object.assign({}, state, { streaming: action.value });
+    case "SET_SPLIT": return Object.assign({}, state, { splitPct: clamp(action.value, 15, 85) });
+    case "TOGGLE_COLLAPSED": {
+      const collapsed = Object.assign({}, state.collapsed);
+      collapsed[action.key] = !collapsed[action.key];
+      return Object.assign({}, state, { collapsed: collapsed });
+    }
+    case "SET_COLLAPSED": {
+      const collapsed = Object.assign({}, state.collapsed);
+      collapsed[action.key] = action.value;
+      return Object.assign({}, state, { collapsed: collapsed });
+    }
+    case "ADD_MESSAGE": return Object.assign({}, state, { messages: state.messages.concat([action.entry]) });
+    case "START_ASSISTANT": {
+      const entry = { id: action.id, role: "assistant", content: "", streaming: true };
+      return Object.assign({}, state, { messages: state.messages.concat([entry]) });
+    }
+    case "APPEND_DELTA": {
+      const messages = state.messages.map(function (m) {
+        return m.id === action.id ? Object.assign({}, m, { content: m.content + action.text }) : m;
+      });
+      return Object.assign({}, state, { messages: messages });
+    }
+    case "FINISH_STREAMING_BUBBLE": {
+      const messages = state.messages.map(function (m) { return m.streaming ? Object.assign({}, m, { streaming: false }) : m; });
+      return Object.assign({}, state, { messages: messages });
+    }
+    case "ADD_TOOL_CALL": {
+      if (state.messages.some(function (m) { return m.role === "tool" && m.tool_call_id === action.id; })) return state;
+      const entry = { id: uid(), role: "tool", tool_call_id: action.id, name: action.name || "",
+        arguments: action.arguments || {}, status: "pending", elapsed_ms: null, preview: "", truncated: false };
+      return Object.assign({}, state, { messages: state.messages.concat([entry]) });
+    }
+    case "UPDATE_TOOL_RESULT": {
+      const messages = state.messages.map(function (m) {
+        return (m.role === "tool" && m.tool_call_id === action.id)
+          ? Object.assign({}, m, { status: action.status, elapsed_ms: action.elapsed_ms, preview: action.preview, truncated: !!action.truncated })
+          : m;
+      });
+      return Object.assign({}, state, { messages: messages });
+    }
+    case "STRIP_GATE_BLOCK": {
+      for (var i = state.messages.length - 1; i >= 0; i--) {
+        if (state.messages[i].role === "assistant") {
+          var stripped = stripGateBlock(state.messages[i].content || "");
+          if (stripped !== state.messages[i].content) {
+            var messages = state.messages.slice();
+            messages[i] = Object.assign({}, messages[i], { content: stripped });
+            return Object.assign({}, state, { messages: messages });
+          }
+          break;
+        }
+      }
+      return state;
+    }
+    case "ADD_GATE": {
+      if (state.gates.some(function (g) { return g.gate_id === action.gate.gate_id; })) return state;
+      return Object.assign({}, state, { gates: state.gates.concat([Object.assign({}, action.gate, { status: "open", reply: null })]) });
+    }
+    case "RESOLVE_GATE": {
+      const gates = state.gates.map(function (g) {
+        return g.gate_id === action.gateId
+          ? Object.assign({}, g, { status: "answered", reply: { action: action.action, text: action.text || "" } })
+          : g;
+      });
+      return Object.assign({}, state, { gates: gates });
+    }
+    case "SET_GATES": return Object.assign({}, state, { gates: action.gates || [] });
+    case "SET_MESSAGES": return Object.assign({}, state, { messages: action.messages || [] });
+    case "SET_USAGE": return Object.assign({}, state, { usage: action.usage });
+    case "SET_SESSIONS": return Object.assign({}, state, { sessions: action.sessions || [] });
+    case "REMOVE_SESSION": return Object.assign({}, state, { sessions: state.sessions.filter(function (s) { return s.id !== action.id; }) });
+    case "REMOVE_ENDPOINT": return Object.assign({}, state, { endpoints: state.endpoints.filter(function (e) { return e.id !== action.id; }) });
+    case "SET_ERROR": return Object.assign({}, state, { error: action.message });
+    case "CLEAR_ERROR": return Object.assign({}, state, { error: null });
+    case "RESET_CHAT": return Object.assign({}, state, { sessionId: null, messages: [], gates: [], usage: null });
+    case "LOAD_SESSION": {
+      const s = action.session;
+      const st = s.settings || {};
+      const endpointId = s.endpoint_id || st.endpoint_id;
+      const model = s.model || st.model || state.model;
+      const patch = {};
+      if (st.temperature != null) patch.temperature = st.temperature;
+      if (st.effort) patch.effort = st.effort;
+      if (st.top_p !== undefined) patch.top_p = st.top_p;
+      if (st.presence_penalty !== undefined) patch.presence_penalty = st.presence_penalty;
+      if (st.repeat_penalty !== undefined) patch.repeat_penalty = st.repeat_penalty;
+      if (st.max_tokens !== undefined) patch.max_tokens = st.max_tokens;  // null = blank / provider max
+      if (st.system_prompt !== undefined) patch.system_prompt = st.system_prompt;
+      if (st.gate_protocol !== undefined) patch.gate_protocol = st.gate_protocol;
+      if (st.tools_enabled) patch.tools_enabled = st.tools_enabled;
+      if (st.stream !== undefined) patch.stream = st.stream;
+      if (st.timeout) patch.timeout = st.timeout;
+      if (st.max_rounds) patch.max_rounds = st.max_rounds;
+      return Object.assign({}, state, {
+        sessionId: s.id, messages: sessionMessagesToRender(s.messages),
+        gates: s.gates || [], usage: s.usage || null, model: model,
+        settings: Object.assign({}, state.settings, patch),
+        selectedEndpointId: endpointId || state.selectedEndpointId
+      });
+    }
+    default: return state;
+  }
+}
+
+/* ---------- small presentational components ---------- */
+function Header(props) {
+  return (
+    <header className="topbar">
+      <div className="brand">Prompt Test <span className="pill">local only</span></div>
+      <div className="topbar-actions">
+        <span>{props.selectedEndpointName ? "Endpoint: " + props.selectedEndpointName : "No endpoint selected"}</span>
+        <span>{props.streaming ? "Streaming…" : "Ready"}</span>
+        {props.streaming && <button className="ghost" onClick={props.onAbort}>Abort</button>}
+        <button className="ghost" onClick={props.onNewChat}>New chat</button>
+        <button className="ghost" onClick={props.onToggleRight} aria-label="Toggle settings pane">
+          {props.rightCollapsed ? "Show settings" : "Hide settings"}
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function PromptPane(props) {
+  const [prompt, setPrompt] = useState(props.seed || "");
+  const disabled = props.streaming || !prompt.trim() || !props.endpointId || !props.model;
+  const submit = function () { if (!disabled) props.onSubmit(prompt.trim()); };
+  return (
+    <section className={"prompt-pane" + (props.collapsed ? " collapsed" : "")}>
+      <div className="pane-head">
+        <span>Initial prompt</span>
+        <span className="head-actions">
+          <span className="usage-line">{props.endpointName || ""}{props.model ? " · " + props.model : ""}</span>
+          <button className="ghost" onClick={props.onToggleCollapse} aria-label="Collapse initial prompt pane">{props.collapsed ? "Expand" : "Collapse"}</button>
+        </span>
+      </div>
+      {!props.collapsed && (
+        <div className="pane-body">
+          <label className="field" htmlFor="initial-prompt">Prompt (artifact under test)</label>
+          <textarea id="initial-prompt" value={prompt} onChange={function (e) { setPrompt(e.target.value); }}
+            placeholder="Enter the prompt to test…" disabled={props.streaming} />
+          <p className="hint">The top pane prompt is the artifact under test — follow-ups never go here.</p>
+          <div className="row" style={{ marginTop: 10 }}>
+            <span />
+            <button className="primary fixed" onClick={submit} disabled={disabled}>Submit</button>
+          </div>
+          {!props.endpointId && <p className="disabled-note">Select an endpoint in the right pane first.</p>}
+          {props.endpointId && !props.model && <p className="disabled-note">Discover models and select a model in the right pane first.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Splitter(props) {
+  const dragRef = useRef(false);
+  const onMouseDown = function (e) {
+    dragRef.current = true;
+    e.preventDefault();
+    const move = function (ev) {
+      if (!dragRef.current) return;
+      const left = props.leftRef && props.leftRef.current;
+      if (!left) return;
+      const rect = left.getBoundingClientRect();
+      if (rect.height > 0) props.onSplit(((ev.clientY - rect.top) / rect.height) * 100);
+    };
+    const up = function () { dragRef.current = false; window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+  return <div className="splitter" onMouseDown={onMouseDown} role="separator" aria-orientation="horizontal" aria-label="Drag to resize prompt and transcript panes" />;
+}
+
+function ToolCallCard(props) {
+  const entry = props.entry;
+  let argsText = "";
+  try { argsText = JSON.stringify(entry.arguments, null, 2); } catch (e) { argsText = String(entry.arguments); }
+  const badgeClass = entry.status === "ok" ? "ok" : entry.status === "error" ? "err" : "warn";
+  return (
+    <div className="card tool">
+      <details open={entry.status === "error"}>
+        <summary style={{ cursor: "pointer" }}>
+          <h4 style={{ display: "inline" }}><span className="mono">{entry.name || "tool"}</span> <span className={"badge " + badgeClass}>{entry.status || "pending"}</span>
+            {entry.truncated && <span className="badge warn">truncated</span>}
+            {entry.elapsed_ms != null && <span className="meta" style={{ display: "inline", marginLeft: 8 }}>{Math.round(entry.elapsed_ms)} ms</span>}</h4>
+        </summary>
+        <div className="meta" style={{ marginTop: 6 }}>
+          {entry.tool_call_id && <span className="mono">id: {entry.tool_call_id}</span>}
+        </div>
+        {argsText && <pre>{argsText}</pre>}
+        {entry.preview && <pre>{entry.preview}</pre>}
+      </details>
+    </div>
+  );
+}
+
+function GateCard(props) {
+  const gate = props.gate;
+  const [text, setText] = useState("");
+  const reply = function (action, value) { props.onReply(gate, action, value); };
+  return (
+    <div className="card gate">
+      <h4>Gate {gate.gate_id ? <span className="mono">({gate.gate_id})</span> : ""} <span className="badge accent">{gate.type || "gate"}</span></h4>
+      {gate.stage && <div className="meta"><span>Stage: <strong>{gate.stage}</strong></span></div>}
+      <ul style={{ margin: "8px 0", paddingLeft: 20 }}>
+        {(gate.questions || []).map(function (q, i) { return <li key={i}>{q}</li>; })}
+      </ul>
+      {gate.options && gate.options.length > 0 && (
+        <div className="meta">Options: {gate.options.join(", ")}</div>
+      )}
+      <label className="field" htmlFor={"gate-text-" + (gate.gate_id || "x")}>Reply text (optional for Go next / Skip)</label>
+      <input id={"gate-text-" + (gate.gate_id || "x")} type="text" value={text}
+        onChange={function (e) { setText(e.target.value); }} disabled={props.streaming}
+        placeholder="Optional reply text (used by Redo)" />
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="primary" disabled={props.streaming} onClick={function () { reply("go_next", ""); }}>Go next</button>
+        <button className="ghost" disabled={props.streaming} onClick={function () { reply("redo", text); }}>Redo</button>
+        <button className="ghost" disabled={props.streaming} onClick={function () { reply("skip", ""); }}>Skip</button>
+      </div>
+    </div>
+  );
+}
+
+function FollowUpInput(props) {
+  const [text, setText] = useState("");
+  const submit = function (e) {
+    e.preventDefault();
+    if (props.streaming || !text.trim()) return;
+    props.onSend(text.trim());
+    setText("");
+  };
+  return (
+    <form className="followup" onSubmit={submit}>
+      <input type="text" value={text} onChange={function (e) { setText(e.target.value); }}
+        disabled={props.streaming} placeholder="Follow-up message…" aria-label="Follow-up message" />
+      <button className="primary fixed" type="submit" disabled={props.streaming || !text.trim()}>Send</button>
+    </form>
+  );
+}
+
+// Render assistant output as Markdown via marked + DOMPurify (sanitized).
+// Returns null when the CDNs did not load, so callers fall back to raw text.
+function renderMarkdownHtml(text) {
+  if (typeof window === "undefined" || !window.marked || !window.DOMPurify) return null;
+  try {
+    return window.DOMPurify.sanitize(window.marked.parse(text || ""));
+  } catch (e) { return null; }
+}
+function MarkdownText(props) {
+  const html = renderMarkdownHtml(props.text);
+  if (html == null) return <span>{props.text}</span>;
+  return <div className="md" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+function TranscriptPane(props) {
+  const usage = props.usage;
+  const scrollRef = useRef(null);
+  const lastScrollTopRef = useRef(0);
+  const followingRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  const NEAR_BOTTOM = 32;
+  const scrollToBottom = function () {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+  useEffect(function () {
+    if (!props.messages.length && !props.gates.length) {
+      followingRef.current = true;
+      setShowJump(false);
+      return;
+    }
+    if (followingRef.current) scrollToBottom();
+  }, [props.messages, props.gates, props.streaming]);
+  const handleScroll = function () {
+    const el = scrollRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM;
+    const movedUp = el.scrollTop < lastScrollTopRef.current - 2;
+    lastScrollTopRef.current = el.scrollTop;
+    if (atBottom && !followingRef.current) { followingRef.current = true; setShowJump(false); }
+    else if (movedUp && !atBottom && followingRef.current) { followingRef.current = false; setShowJump(true); }
+  };
+  const pauseFollowing = function () {
+    if (followingRef.current) { followingRef.current = false; setShowJump(true); }
+  };
+  const jumpToLatest = function () {
+    followingRef.current = true;
+    setShowJump(false);
+    scrollToBottom();
+  };
+  return (
+    <section className={"transcript" + (props.collapsed ? " collapsed" : "")}>
+      <div className="pane-head">
+        <span>Transcript</span>
+        <span className="head-actions">
+          {usage && <span className="usage-line">prompt {usage.prompt_tokens || 0} · completion {usage.completion_tokens || 0} · total {usage.total_tokens || 0}{usage.elapsed_s != null ? " · " + usage.elapsed_s + "s" : ""}{usage.finish_reason ? " · " + usage.finish_reason : ""}</span>}
+          <button className="ghost" onClick={props.onToggleCollapse} aria-label="Collapse transcript pane">{props.collapsed ? "Expand" : "Collapse"}</button>
+        </span>
+      </div>
+      {!props.collapsed && (
+        <React.Fragment>
+          <div className="transcript-body" ref={scrollRef} onScroll={handleScroll}
+            onPointerDown={pauseFollowing} onWheel={pauseFollowing}>
+            {props.messages.length === 0 && props.gates.length === 0 && (
+              <p className="empty">No messages yet. Submit the initial prompt above, or load a session from the right pane.</p>
+            )}
+            {props.messages.map(function (m) {
+              if (m.role === "tool") return <ToolCallCard key={m.id} entry={m} />;
+              if (m.role === "user") return <div key={m.id} className="msg user"><span className="role">User</span>{m.content}</div>;
+              return <div key={m.id} className={"msg assistant" + (m.streaming ? " streaming" : "")}><span className="role">Assistant</span><MarkdownText text={m.content} /></div>;
+            })}
+            {props.gates.filter(function (g) { return g.status === "open"; }).map(function (g) {
+              return <GateCard key={g.gate_id} gate={g} streaming={props.streaming} onReply={props.onGateReply} />;
+            })}
+            {props.gates.filter(function (g) { return g.status === "answered"; }).map(function (g) {
+              return <div key={g.gate_id} className="card"><h4>Gate answered <span className="badge ok">answered</span></h4>
+                <div className="meta"><span>{g.gate_id}</span>{g.reply && <span>{g.reply.action}{g.reply.text ? ": " + g.reply.text : ""}</span>}</div></div>;
+            })}
+          </div>
+          {showJump && (
+            <button type="button" className="primary jump-latest" onClick={jumpToLatest}
+              aria-label="Jump to latest message">↓ Latest</button>
+          )}
+          <FollowUpInput onSend={props.onFollowUp} streaming={props.streaming} />
+        </React.Fragment>
+      )}
+    </section>
+  );
+}
+
+function LeftPane(props) {
+  const leftRef = useRef(null);
+  return (
+    <div className={"left" + (props.collapsed.transcript ? " transcript-collapsed" : "")} ref={leftRef}
+      style={{ "--split": props.splitPct + "%" }}>
+      <PromptPane key={props.chatKey} seed={props.promptSeed} collapsed={props.collapsed.prompt}
+        onToggleCollapse={function () { props.onToggleCollapsed("prompt"); }}
+        onSubmit={props.onInitialSubmit} streaming={props.streaming}
+        endpointId={props.selectedEndpointId} endpointName={props.endpointName} model={props.model} />
+      {!props.collapsed.prompt && !props.collapsed.transcript && (
+        <Splitter leftRef={leftRef} onSplit={props.onSplit} />
+      )}
+      <TranscriptPane messages={props.messages} gates={props.gates} streaming={props.streaming}
+        collapsed={props.collapsed.transcript}
+        onToggleCollapse={function () { props.onToggleCollapsed("transcript"); }}
+        onFollowUp={props.onFollowUp} onGateReply={props.onGateReply} usage={props.usage} />
+    </div>
+  );
+}
+
+/* ---------- right-pane components ---------- */
+function EndpointForm(props) {
+  const selected = props.endpoints.find(function (e) { return e.id === props.selectedEndpointId; });
+  const [editingId, setEditingId] = useState(null);
+  const [name, setName] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [style, setStyle] = useState("openai");
+  const [apiKey, setApiKey] = useState("");
+  const [persist, setPersist] = useState(false);
+  useEffect(function () {
+    if (selected) {
+      setEditingId(selected.id); setName(selected.name || ""); setBaseUrl(selected.base_url || "");
+      setStyle(selected.style || "openai"); setApiKey(""); setPersist(false);
+    }
+  }, [props.selectedEndpointId]);
+  const isEdit = !!editingId && editingId === props.selectedEndpointId;
+  const startAdd = function () {
+    setEditingId(null); setName(""); setBaseUrl(""); setStyle("openai"); setApiKey(""); setPersist(false);
+  };
+  const add = async function () {
+    const ok = await props.onAdd({ name: name.trim(), base_url: baseUrl.trim(), style: style, api_key: apiKey, persist: persist });
+    if (ok) startAdd();
+  };
+  const save = async function () {
+    if (!editingId) return;
+    await props.onPatch(editingId, { base_url: baseUrl.trim(), api_key: apiKey });
+    setApiKey("");
+  };
+  return (
+    <div className="section">
+      <h3>Endpoint</h3>
+      <label className="field" htmlFor="endpoint-select">Endpoint</label>
+      <select id="endpoint-select" value={props.selectedEndpointId || ""} onChange={function (e) { props.onSelect(e.target.value); }}>
+        <option value="">Select endpoint…</option>
+        {props.endpoints.map(function (ep) {
+          return <option key={ep.id} value={ep.id}>{ep.name}{ep.api_key_set ? " (key set)" : ""}</option>;
+        })}
+      </select>
+      {selected && (
+        <p className="hint">{selected.name} · {selected.style} · {selected.base_url} · source: {selected.source || "browser"}{selected.profile ? "" : ""}{selected.api_key_set ? " · key: " + selected.api_key : " · no key"}</p>
+      )}
+      <details className="endpoint-edit">
+        <summary>Edit endpoint / add new</summary>
+        <div className="row" style={{ marginTop: 10 }}>
+          <button className="ghost" onClick={startAdd}>{isEdit ? "Add new endpoint" : "New endpoint"}</button>
+        {isEdit && selected && <button className="danger fixed" onClick={function () { props.onDelete(selected.id); }}>Delete</button>}
+      </div>
+      <label className="field" htmlFor="ep-name">Name</label>
+      <input id="ep-name" type="text" value={name} onChange={function (e) { setName(e.target.value); }} disabled={isEdit} />
+      <label className="field" htmlFor="ep-base">Base URL</label>
+      <input id="ep-base" type="text" value={baseUrl} onChange={function (e) { setBaseUrl(e.target.value); }} placeholder="http://127.0.0.1:8080/v1" />
+      <label className="field" htmlFor="ep-style">Style</label>
+      <select id="ep-style" value={style} onChange={function (e) { setStyle(e.target.value); }} disabled={isEdit}>
+        <option value="openai">openai</option>
+        <option value="anthropic">anthropic</option>
+      </select>
+      <label className="field" htmlFor="ep-key">API key</label>
+      <input id="ep-key" type="password" value={apiKey} onChange={function (e) { setApiKey(e.target.value); }}
+        placeholder={isEdit ? "Leave blank to keep existing key" : "API key (optional for local servers)"} autoComplete="off" />
+      <p className="hint">key is sent to the local server only, never stored in the browser</p>
+      <label className="check-row"><input type="checkbox" checked={persist} onChange={function (e) { setPersist(e.target.checked); }} /> Persist endpoint (server-side, 0600 file)</label>
+      {isEdit ? (
+        <button className="primary" onClick={save} disabled={!baseUrl.trim()}>Save changes</button>
+      ) : (
+        <button className="primary" onClick={add} disabled={!name.trim() || !baseUrl.trim()}>Add endpoint</button>
+      )}
+      </details>
+    </div>
+  );
+}
+
+function DiscoveryPanel(props) {
+  const hasCached = props.models.length > 0 || !!props.discoveredAt;
+  const lazyDiscover = function () {
+    if (!props.endpointId || props.discovering) return;
+    if (!hasCached) props.onDiscover(false);
+  };
+  return (
+    <div className="section">
+      <h3>Model discovery</h3>
+      <label className="field" htmlFor="model-select">Model</label>
+      <select id="model-select" value={props.model} onFocus={lazyDiscover} onClick={lazyDiscover}
+        onChange={function (e) { props.onSelectModel(e.target.value); }} disabled={!props.endpointId}>
+        <option value="">Select model…</option>
+        {props.models.map(function (m) {
+          return <option key={m.id} value={m.id}>{m.display_name ? m.display_name + " (" + m.id + ")" : m.id}</option>;
+        })}
+      </select>
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="primary fixed" disabled={!props.endpointId || props.discovering}
+          onClick={function () { props.onDiscover(hasCached); }}>
+          {props.discovering ? "Discovering…" : hasCached ? "Refresh models" : "Discover models"}
+        </button>
+        <span className="hint">{props.models.length} model(s)</span>
+      </div>
+      <p className="hint">
+        {props.discoveredAt ? "Discovered: " + props.discoveredAt : "Not discovered yet — discovery is lazy; it runs only when you open the model select or click Discover."}
+        {props.stale && <span className="badge warn" style={{ marginLeft: 8 }}>stale</span>}
+      </p>
+    </div>
+  );
+}
+
+function CapabilityEditor(props) {
+  const profile = props.profile || defaultProfile();
+  const [draft, setDraft] = useState(function () { return JSON.parse(JSON.stringify(profile)); });
+  useEffect(function () { setDraft(JSON.parse(JSON.stringify(profile))); }, [props.selectedEndpointId]);
+  const set = function (k, v) { setDraft(function (d) { const n = Object.assign({}, d); n[k] = v; return n; }); };
+  const save = async function () { await props.onSaveProfile(props.selectedEndpointId, draft); };
+  const num = function (k, v) { set(k, v === "" ? null : parseFloat(v)); };
+  const effortLevels = (draft.effort_levels || []).join(", ");
+  return (
+    <details className="section">
+      <summary>Endpoint limits (advanced)</summary>
+      <p className="hint">Provider capability limits only. What a run actually uses is set in Run settings above; defaults applied when switching endpoints are managed server-side.</p>
+      {!props.selectedEndpointId && <p className="hint">Select an endpoint to edit its profile.</p>}
+      <label className="field">Temperature min</label>
+      <input type="number" step="0.1" value={draft.temperature_min != null ? draft.temperature_min : ""} disabled={!props.selectedEndpointId}
+        onChange={function (e) { num("temperature_min", e.target.value); }} />
+      <label className="field">Temperature max</label>
+      <input type="number" step="0.1" value={draft.temperature_max != null ? draft.temperature_max : ""} disabled={!props.selectedEndpointId}
+        onChange={function (e) { num("temperature_max", e.target.value); }} />
+      <label className="field">Effort levels (comma-separated)</label>
+      <input type="text" value={effortLevels} disabled={!props.selectedEndpointId}
+        onChange={function (e) { set("effort_levels", e.target.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean)); }} />
+      <label className="field">Effort style</label>
+      <select value={draft.effort_style || "none"} disabled={!props.selectedEndpointId}
+        onChange={function (e) { set("effort_style", e.target.value); }}>
+        <option value="reasoning_effort">reasoning_effort</option>
+        <option value="output_config">output_config</option>
+        <option value="thinking_budget">thinking_budget</option>
+        <option value="none">none</option>
+      </select>
+      <label className="field">Max tokens max (blank = no cap)</label>
+      <input type="number" value={draft.max_tokens_max != null ? draft.max_tokens_max : ""} disabled={!props.selectedEndpointId}
+        onChange={function (e) { num("max_tokens_max", e.target.value); }} />
+      <label className="check-row"><input type="checkbox" checked={!!draft.supports_tools} disabled={!props.selectedEndpointId}
+        onChange={function (e) { set("supports_tools", e.target.checked); }} /> Supports tools</label>
+      <label className="check-row"><input type="checkbox" checked={!!draft.supports_streaming} disabled={!props.selectedEndpointId}
+        onChange={function (e) { set("supports_streaming", e.target.checked); }} /> Supports streaming</label>
+      <label className="check-row"><input type="checkbox" checked={!!draft.supports_system} disabled={!props.selectedEndpointId}
+        onChange={function (e) { set("supports_system", e.target.checked); }} /> Supports system prompt</label>
+      <label className="field">Extra params allowed</label>
+      {["top_p", "presence_penalty", "repeat_penalty"].map(function (k) {
+        return (
+          <label key={k} className="check-row"><input type="checkbox" disabled={!props.selectedEndpointId}
+            checked={(draft.extra_params_allowed || []).indexOf(k) >= 0}
+            onChange={function (e) {
+              const cur = draft.extra_params_allowed || [];
+              set("extra_params_allowed", e.target.checked ? cur.concat([k]) : cur.filter(function (x) { return x !== k; }));
+            }} /> {k}</label>
+        );
+      })}
+      <button className="primary" disabled={!props.selectedEndpointId} onClick={save}>Save profile</button>
+      <p className="hint">Saving PATCHes the endpoint profile on the server.</p>
+    </details>
+  );
+}
+
+function SamplingControls(props) {
+  const profile = props.profile || defaultProfile();
+  const s = props.settings;
+  const allowed = profile.extra_params_allowed || [];
+  const numOrNull = function (v) { return v === "" ? null : parseFloat(v); };
+  return (
+    <div className="section">
+      <h3>Run settings</h3>
+      <p className="hint">These values are sent with the next run.</p>
+      <label className="field">Temperature ({s.temperature})</label>
+      <div className="row">
+        <input type="range" min={profile.temperature_min != null ? profile.temperature_min : 0}
+          max={profile.temperature_max != null ? profile.temperature_max : 2} step="0.05" value={s.temperature}
+          onChange={function (e) { props.onChange({ temperature: clamp(parseFloat(e.target.value), profile.temperature_min, profile.temperature_max) }); }} />
+        <input className="fixed" type="number" step="0.05" style={{ width: 90 }} value={s.temperature}
+          onChange={function (e) { props.onChange({ temperature: clamp(parseFloat(e.target.value), profile.temperature_min, profile.temperature_max) }); }} />
+      </div>
+      <label className="field">Effort</label>
+      <select value={s.effort} disabled={!profile.effort_levels || !profile.effort_levels.length || profile.effort_style === "none"}
+        onChange={function (e) { props.onChange({ effort: e.target.value }); }}>
+        {(profile.effort_levels || []).map(function (l) { return <option key={l} value={l}>{l}</option>; })}
+      </select>
+      {allowed.indexOf("top_p") >= 0 && (
+        <React.Fragment>
+          <label className="field">Top p</label>
+          <input type="number" step="0.05" min="0" max="1" value={s.top_p != null ? s.top_p : ""}
+            onChange={function (e) { props.onChange({ top_p: numOrNull(e.target.value) }); }} placeholder="unset" />
+        </React.Fragment>
+      )}
+      <label className="field">Max tokens</label>
+      <input type="number" value={s.max_tokens != null ? s.max_tokens : ""} placeholder="blank = provider max"
+        max={profile.max_tokens_max != null ? profile.max_tokens_max : undefined}
+        onChange={function (e) { props.onChange({ max_tokens: e.target.value === "" ? null : clamp(parseInt(e.target.value, 10) || 1, 1, profile.max_tokens_max != null ? profile.max_tokens_max : undefined) }); }} />
+      {allowed.indexOf("presence_penalty") >= 0 && (
+        <React.Fragment>
+          <label className="field">Presence penalty</label>
+          <input type="number" step="0.05" value={s.presence_penalty != null ? s.presence_penalty : ""}
+            onChange={function (e) { props.onChange({ presence_penalty: numOrNull(e.target.value) }); }} placeholder="unset" />
+        </React.Fragment>
+      )}
+      {allowed.indexOf("repeat_penalty") >= 0 && (
+        <React.Fragment>
+          <label className="field">Repeat penalty</label>
+          <input type="number" step="0.05" value={s.repeat_penalty != null ? s.repeat_penalty : ""}
+            onChange={function (e) { props.onChange({ repeat_penalty: numOrNull(e.target.value) }); }} placeholder="unset" />
+        </React.Fragment>
+      )}
+      <label className="field">Max tool rounds</label>
+      <input type="number" min="1" max="100" value={s.max_rounds != null ? s.max_rounds : 25}
+        onChange={function (e) { props.onChange({ max_rounds: clamp(parseInt(e.target.value, 10) || 25, 1, 100) }); }} />
+      <label className="field">Timeout (seconds)</label>
+      <input type="number" min="5" max="900" value={s.timeout}
+        onChange={function (e) { props.onChange({ timeout: clamp(parseInt(e.target.value, 10) || 300, 5, 900) }); }} />
+      <label className="field">System prompt</label>
+      <textarea value={s.system_prompt || ""} onChange={function (e) { props.onChange({ system_prompt: e.target.value }); }}
+        placeholder="Optional system prompt" disabled={!profile.supports_system} />
+      <label className={"check-row" + (!profile.supports_streaming ? " disabled" : "")}>
+        <input type="checkbox" checked={!!s.stream} disabled={!profile.supports_streaming}
+          onChange={function (e) { props.onChange({ stream: e.target.checked }); }} /> Stream responses
+      </label>
+      {!profile.supports_streaming && <p className="disabled-note">Streaming is disabled because this endpoint profile does not support streaming.</p>}
+    </div>
+  );
+}
+
+const TOOL_DEFS = [
+  { name: "search_corpus", label: "search_corpus" },
+  { name: "expand_one_hop", label: "expand_one_hop" },
+  { name: "get_authority_outline", label: "get_authority_outline" },
+  { name: "load_authority_bundle", label: "load_authority_bundle" },
+  { name: "get_appendix", label: "get_appendix" },
+  { name: "check_authority_status", label: "check_authority_status" },
+  { name: "lint_text", label: "lint_text" }
+];
+function ToolToggles(props) {
+  const enabled = props.settings.tools_enabled || [];
+  const toggle = function (name, on) {
+    const next = on ? enabled.concat([name]) : enabled.filter(function (t) { return t !== name; });
+    props.onChange({ tools_enabled: next });
+  };
+  return (
+    <div className="section">
+      <h3>Tools</h3>
+      {!props.profile.supports_tools && <p className="disabled-note">Tools are disabled because this endpoint profile does not support tools.</p>}
+      {TOOL_DEFS.map(function (t) {
+        return (
+          <label key={t.name} className={"check-row" + (!props.profile.supports_tools ? " disabled" : "")}>
+            <input type="checkbox" checked={enabled.indexOf(t.name) >= 0} disabled={!props.profile.supports_tools}
+              onChange={function (e) { toggle(t.name, e.target.checked); }} /> {t.label}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+function GateProtocolToggle(props) {
+  return (
+    <div className="section">
+      <h3>Gate protocol</h3>
+      <label className="check-row">
+        <input type="checkbox" checked={!!props.settings.gate_protocol}
+          onChange={function (e) { props.onChange({ gate_protocol: e.target.checked }); }} /> Enable stage gates / need_input
+      </label>
+    </div>
+  );
+}
+
+function SessionList(props) {
+  return (
+    <div className="section">
+      <h3>Sessions</h3>
+      <button className="primary" onClick={props.onNewChat}>New chat</button>
+      {props.sessions.length === 0 && <p className="empty">No sessions yet.</p>}
+      {props.sessions.map(function (sess) {
+        return (
+          <div key={sess.id} className={"session-item" + (sess.id === props.sessionId ? " active" : "")}
+            onClick={function () { props.onLoad(sess.id); }}>
+            <div className="q">{sess.initial_prompt || "(no prompt)"}</div>
+            <div className="meta">
+              <span>{sess.message_count != null ? sess.message_count + " messages" : ""}</span>
+              <span>{sess.model || sess.endpoint_id || ""}</span>
+              <span>{sess.updated_at || sess.created_at || ""}</span>
+              <button className="danger fixed" onClick={function (e) { e.stopPropagation(); props.onDelete(sess.id); }}>Delete</button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function RightPane(props) {
+  if (props.collapsed) {
+    return (
+      <aside className="right-pane collapsed">
+        <div className="rail"><button className="ghost" onClick={props.onToggleCollapse} aria-label="Expand settings pane">Settings</button></div>
+      </aside>
+    );
+  }
+  return (
+    <aside className="right-pane">
+      <EndpointForm endpoints={props.endpoints} selectedEndpointId={props.selectedEndpointId}
+        onSelect={props.onSelectEndpoint} onAdd={props.onAddEndpoint} onPatch={props.onPatchEndpoint} onDelete={props.onDeleteEndpoint} />
+      <DiscoveryPanel endpointId={props.selectedEndpointId} models={props.models} discoveredAt={props.discoveredAt}
+        stale={props.stale} discovering={props.discovering} model={props.model}
+        onDiscover={props.onDiscover} onSelectModel={props.onSelectModel} />
+      <SamplingControls settings={props.settings} profile={props.profile} onChange={props.onSettingsChange} />
+      <ToolToggles settings={props.settings} profile={props.profile} onChange={props.onSettingsChange} />
+      <GateProtocolToggle settings={props.settings} onChange={props.onSettingsChange} />
+      <SessionList sessions={props.sessions} sessionId={props.sessionId} onNewChat={props.onNewChat}
+        onLoad={props.onLoadSession} onDelete={props.onDeleteSession} />
+      <CapabilityEditor profile={props.profile} selectedEndpointId={props.selectedEndpointId} onSaveProfile={props.onSaveProfile} />
+    </aside>
+  );
+}
+
+/* ---------- App ---------- */
+function App() {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const stateRef = useRef(state);
+  useEffect(function () { stateRef.current = state; }, [state]);
+  const abortRef = useRef(null);
+  const [chatKey, setChatKey] = useState(0);
+  const [promptSeed, setPromptSeed] = useState("");
+
+  useEffect(function () { savePrefs({ splitPct: state.splitPct }); }, [state.splitPct]);
+  useEffect(function () {
+    savePrefs({ collapsedPrompt: state.collapsed.prompt, collapsedTranscript: state.collapsed.transcript, collapsedRight: state.collapsed.right });
+  }, [state.collapsed]);
+  useEffect(function () { savePrefs({ tools_enabled: state.settings.tools_enabled, tools_v2: true }); }, [state.settings.tools_enabled]);
+
+  const loadSessions = useCallback(async function () {
+    try {
+      const res = await fetch("/api/sessions");
+      if (!res.ok) { dispatch({ type: "SET_ERROR", message: await readError(res) }); return; }
+      const data = await res.json();
+      dispatch({ type: "SET_SESSIONS", sessions: data.sessions || [] });
+    } catch (e) { dispatch({ type: "SET_ERROR", message: "Could not load sessions: " + e.message }); }
+  }, []);
+
+  const loadEndpoints = useCallback(async function () {
+    try {
+      const res = await fetch("/api/endpoints");
+      if (!res.ok) { dispatch({ type: "SET_ERROR", message: await readError(res) }); return; }
+      const data = await res.json();
+      dispatch({ type: "LOAD_ENDPOINTS", endpoints: data.endpoints || [] });
+      if (!stateRef.current.selectedEndpointId && data.endpoints && data.endpoints.length) {
+        dispatch({ type: "SELECT_ENDPOINT", endpoint: data.endpoints[0] });
+      }
+    } catch (e) { dispatch({ type: "SET_ERROR", message: "Could not load endpoints: " + e.message }); }
+  }, []);
+
+  useEffect(function () { loadEndpoints(); loadSessions(); }, [loadEndpoints, loadSessions]);
+
+  const selectEndpoint = useCallback(function (id) {
+    const ep = stateRef.current.endpoints.find(function (e) { return e.id === id; });
+    if (ep) dispatch({ type: "SELECT_ENDPOINT", endpoint: ep });
+  }, []);
+
+  const handleAddEndpoint = useCallback(async function (payload) {
+    try {
+      const res = await fetch("/api/endpoints", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+      });
+      if (!res.ok) { dispatch({ type: "SET_ERROR", message: await readError(res) }); return false; }
+      const ep = await res.json();
+      dispatch({ type: "LOAD_ENDPOINTS", endpoints: stateRef.current.endpoints.concat([ep]) });
+      dispatch({ type: "SELECT_ENDPOINT", endpoint: ep });
+      return true;
+    } catch (e) { dispatch({ type: "SET_ERROR", message: "Could not add endpoint: " + e.message }); return false; }
+  }, []);
+
+  const handlePatchEndpoint = useCallback(async function (id, patch) {
+    try {
+      const res = await fetch("/api/endpoints/" + id, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch)
+      });
+      if (!res.ok) { dispatch({ type: "SET_ERROR", message: await readError(res) }); return false; }
+      const ep = await res.json();
+      dispatch({ type: "LOAD_ENDPOINTS", endpoints: stateRef.current.endpoints.map(function (e) { return e.id === id ? ep : e; }) });
+      if (stateRef.current.selectedEndpointId === id && ep.profile) dispatch({ type: "SET_PROFILE", profile: ep.profile });
+      return true;
+    } catch (e) { dispatch({ type: "SET_ERROR", message: "Could not update endpoint: " + e.message }); return false; }
+  }, []);
+
+  const handleDeleteEndpoint = useCallback(async function (id) {
+    if (!window.confirm("Delete this endpoint?")) return;
+    try {
+      const res = await fetch("/api/endpoints/" + id, { method: "DELETE" });
+      if (!res.ok && res.status !== 204) { dispatch({ type: "SET_ERROR", message: await readError(res) }); return; }
+      dispatch({ type: "REMOVE_ENDPOINT", id: id });
+      if (stateRef.current.selectedEndpointId === id) dispatch({ type: "RESET_CHAT" });
+    } catch (e) { dispatch({ type: "SET_ERROR", message: "Could not delete endpoint: " + e.message }); }
+  }, []);
+
+  const handleDiscover = useCallback(async function (force) {
+    const id = stateRef.current.selectedEndpointId;
+    if (!id) return;
+    dispatch({ type: "SET_DISCOVERING", value: true });
+    dispatch({ type: "CLEAR_ERROR" });
+    try {
+      const url = "/api/endpoints/" + id + "/discover" + (force ? "?force=1" : "");
+      const res = await fetch(url);
+      if (!res.ok) { dispatch({ type: "SET_ERROR", message: await readError(res) }); return; }
+      const data = await res.json();
+      dispatch({ type: "SET_MODELS", models: data.models || [], profile: data.profile, discovered_at: data.discovered_at, stale: !!data.stale });
+    } catch (e) { dispatch({ type: "SET_ERROR", message: "Discovery failed: " + e.message }); }
+    dispatch({ type: "SET_DISCOVERING", value: false });
+  }, []);
+
+  const handleSaveProfile = useCallback(async function (id, profile) {
+    if (!id) return;
+    const ok = await handlePatchEndpoint(id, { profile: profile });
+    if (ok) dispatch({ type: "SET_PROFILE", profile: profile });
+  }, [handlePatchEndpoint]);
+
+  const handleLoadSession = useCallback(async function (id) {
+    try {
+      const res = await fetch("/api/sessions/" + id);
+      if (!res.ok) { dispatch({ type: "SET_ERROR", message: await readError(res) }); return; }
+      const session = await res.json();
+      dispatch({ type: "LOAD_SESSION", session: session });
+      setPromptSeed(session.initial_prompt || "");
+      setChatKey(function (k) { return k + 1; });
+    } catch (e) { dispatch({ type: "SET_ERROR", message: "Could not load session: " + e.message }); }
+  }, []);
+
+  const handleDeleteSession = useCallback(async function (id) {
+    if (!window.confirm("Delete this session?")) return;
+    try {
+      const res = await fetch("/api/sessions/" + id, { method: "DELETE" });
+      if (!res.ok && res.status !== 204) { dispatch({ type: "SET_ERROR", message: await readError(res) }); return; }
+      dispatch({ type: "REMOVE_SESSION", id: id });
+      if (stateRef.current.sessionId === id) dispatch({ type: "RESET_CHAT" });
+    } catch (e) { dispatch({ type: "SET_ERROR", message: "Could not delete session: " + e.message }); }
+  }, []);
+
+  const handleNewChat = useCallback(function () {
+    dispatch({ type: "RESET_CHAT" });
+    setPromptSeed("");
+    setChatKey(function (k) { return k + 1; });
+  }, []);
+
+  const sendTurn = useCallback(async function (turn) {
+    const cur = stateRef.current;
+    if (cur.streaming) return;
+    if (!cur.selectedEndpointId || !cur.model) { dispatch({ type: "SET_ERROR", message: "Select an endpoint and model first." }); return; }
+    if (turn.kind === "initial" && cur.sessionId) {
+      dispatch({ type: "RESET_CHAT" });
+    }
+    if (turn.kind === "followup" && !cur.sessionId) {
+      dispatch({ type: "SET_ERROR", message: "Submit the initial prompt first." }); return;
+    }
+    if (turn.kind === "gate_reply") {
+      dispatch({ type: "RESOLVE_GATE", gateId: turn.gate_id, action: turn.action, text: turn.text || "" });
+      dispatch({ type: "ADD_MESSAGE", entry: { id: uid(), role: "user", content: "[Gate reply: " + turn.action + "]" + (turn.text ? " " + turn.text : "") } });
+    } else if (turn.kind === "initial") {
+      dispatch({ type: "ADD_MESSAGE", entry: { id: uid(), role: "user", content: turn.prompt } });
+    } else if (turn.kind === "followup") {
+      dispatch({ type: "ADD_MESSAGE", entry: { id: uid(), role: "user", content: turn.text } });
+    }
+    const settings = Object.assign({}, stateRef.current.settings, {
+      temperature: clamp(stateRef.current.settings.temperature, cur.profile.temperature_min, cur.profile.temperature_max),
+      tools_enabled: stateRef.current.settings.tools_enabled || []
+    });
+    const sessionIdForRequest = turn.kind === "initial" ? null : stateRef.current.sessionId;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    dispatch({ type: "SET_STREAMING", value: true });
+    dispatch({ type: "CLEAR_ERROR" });
+    let currentAssistantId = null;
+    const parseEvent = function (chunk) {
+      let eventType = "";
+      const dataLines = [];
+      chunk.split("\n").forEach(function (line) {
+        if (line.indexOf("event:") === 0) eventType = line.slice(6).trim();
+        else if (line.indexOf("data:") === 0) dataLines.push(line.slice(5).trim());
+      });
+      if (!eventType || !dataLines.length) return;
+      let data;
+      try { data = JSON.parse(dataLines.join("\n")); } catch (e) { return; }
+      if (eventType === "start") {
+        dispatch({ type: "SET_SESSION_ID", sessionId: data.session_id });
+      } else if (eventType === "text_delta" && data.text) {
+        if (!currentAssistantId) {
+          currentAssistantId = uid();
+          dispatch({ type: "START_ASSISTANT", id: currentAssistantId });
+        }
+        dispatch({ type: "APPEND_DELTA", id: currentAssistantId, text: data.text });
+      } else if (eventType === "tool_call") {
+        if (currentAssistantId) {
+          dispatch({ type: "FINISH_STREAMING_BUBBLE" });
+          currentAssistantId = null;
+        }
+        dispatch({ type: "ADD_TOOL_CALL", id: data.id, name: data.name, arguments: data.arguments });
+      } else if (eventType === "tool_result") {
+        currentAssistantId = null;
+        dispatch({ type: "UPDATE_TOOL_RESULT", id: data.id, status: data.status, elapsed_ms: data.elapsed_ms, preview: data.preview, truncated: data.truncated });
+      } else if (eventType === "gate") {
+        dispatch({ type: "STRIP_GATE_BLOCK" });
+        dispatch({ type: "ADD_GATE", gate: data });
+      } else if (eventType === "usage") {
+        dispatch({ type: "SET_USAGE", usage: data });
+      } else if (eventType === "done") {
+        if (data.session_id) dispatch({ type: "SET_SESSION_ID", sessionId: data.session_id });
+        dispatch({ type: "FINISH_STREAMING_BUBBLE" });
+        dispatch({ type: "SET_STREAMING", value: false });
+        loadSessions();
+      } else if (eventType === "error") {
+        dispatch({ type: "FINISH_STREAMING_BUBBLE" });
+        dispatch({ type: "SET_ERROR", message: data.message || data.code || "Stream error" });
+        dispatch({ type: "SET_STREAMING", value: false });
+      }
+    };
+    try {
+      const res = await fetch("/api/chat/stream", {
+        method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionIdForRequest, endpoint_id: stateRef.current.selectedEndpointId,
+          model: stateRef.current.model, settings: settings, turn: turn })
+      });
+      if (!res.ok) {
+        dispatch({ type: "SET_ERROR", message: await readError(res) });
+        dispatch({ type: "SET_STREAMING", value: false });
+        return;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        buf += decoder.decode(step.value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop();
+        parts.forEach(parseEvent);
+      }
+      if (buf.trim()) parseEvent(buf);
+      dispatch({ type: "FINISH_STREAMING_BUBBLE" });
+    } catch (e) {
+      if (e && e.name === "AbortError") {
+        /* user aborted; streaming state cleared below */
+      } else {
+        dispatch({ type: "SET_ERROR", message: "Stream failed: " + e.message });
+      }
+    } finally {
+      dispatch({ type: "FINISH_STREAMING_BUBBLE" });
+      dispatch({ type: "SET_STREAMING", value: false });
+      abortRef.current = null;
+    }
+  }, [loadSessions]);
+
+  const handleAbort = useCallback(async function () {
+    const id = stateRef.current.sessionId;
+    if (id) {
+      try { await fetch("/api/chat/" + id + "/abort", { method: "POST" }); } catch (e) { /* local abort still applies */ }
+    }
+    if (abortRef.current) abortRef.current.abort();
+    dispatch({ type: "SET_STREAMING", value: false });
+  }, []);
+
+  const selectedEndpoint = state.endpoints.find(function (e) { return e.id === state.selectedEndpointId; });
+  const onSettingsChange = function (patch) { dispatch({ type: "SET_SETTINGS", patch: patch }); };
+  const toggleCollapsed = function (key) { dispatch({ type: "TOGGLE_COLLAPSED", key: key }); };
+
+  return (
+    <div className={"app" + (state.collapsed.right ? " right-collapsed" : "")}>
+      <Header selectedEndpointName={selectedEndpoint ? selectedEndpoint.name : ""} streaming={state.streaming}
+        rightCollapsed={state.collapsed.right} onAbort={handleAbort} onNewChat={handleNewChat}
+        onToggleRight={function () { toggleCollapsed("right"); }} />
+      <LeftPane splitPct={state.splitPct} collapsed={state.collapsed} onToggleCollapsed={toggleCollapsed}
+        onSplit={function (v) { dispatch({ type: "SET_SPLIT", value: v }); }}
+        onInitialSubmit={function (prompt) { sendTurn({ kind: "initial", prompt: prompt }); }}
+        onFollowUp={function (text) { sendTurn({ kind: "followup", text: text }); }}
+        onGateReply={function (gate, action, text) {
+          sendTurn({ kind: "gate_reply", gate_id: gate.gate_id, action: action, text: text || "" });
+        }}
+        streaming={state.streaming} selectedEndpointId={state.selectedEndpointId}
+        endpointName={selectedEndpoint ? selectedEndpoint.name : ""} model={state.model}
+        messages={state.messages} gates={state.gates} usage={state.usage} promptSeed={promptSeed} chatKey={chatKey} />
+      {state.error && (
+        <div className="banner" style={{ position: "fixed", top: 52, left: 12, right: 12, zIndex: 10, margin: 0 }}> 
+          <span>{state.error}</span>
+          <button className="ghost" onClick={function () { dispatch({ type: "CLEAR_ERROR" }); }}>Dismiss</button>
+        </div>
+      )}
+      <RightPane collapsed={state.collapsed.right} onToggleCollapse={function () { toggleCollapsed("right"); }}
+        endpoints={state.endpoints} selectedEndpointId={state.selectedEndpointId}
+        onSelectEndpoint={selectEndpoint} onAddEndpoint={handleAddEndpoint}
+        onPatchEndpoint={handlePatchEndpoint} onDeleteEndpoint={handleDeleteEndpoint}
+        models={state.models} discoveredAt={state.discoveredAt} stale={state.stale} discovering={state.discovering}
+        model={state.model} onDiscover={handleDiscover}
+        onSelectModel={function (m) { dispatch({ type: "SET_MODEL", model: m }); }}
+        profile={state.profile} onSaveProfile={handleSaveProfile}
+        settings={state.settings} onSettingsChange={onSettingsChange}
+        sessions={state.sessions} sessionId={state.sessionId}
+        onNewChat={handleNewChat} onLoadSession={handleLoadSession} onDeleteSession={handleDeleteSession} />
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+<script>
+  // Babel standalone's react preset defaults to the automatic JSX runtime,
+  // which emits `import ... from "react/jsx-runtime"` -- invalid in an
+  // injected classic script. Transform explicitly with the classic
+  // runtime so JSX compiles to React.createElement against the UMD global.
+  (function () {
+    var src = document.getElementById("app-jsx").textContent;
+    var out = Babel.transform(src, {
+      presets: [["react", { runtime: "classic" }]],
+      filename: "prompt_test.jsx",
+    }).code;
+    var s = document.createElement("script");
+    s.textContent = out;
+    document.body.appendChild(s);
+  })();
+</script>
+</html>
