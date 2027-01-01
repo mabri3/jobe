@@ -91,6 +91,29 @@ class TestLegalLintComments(unittest.TestCase):
         for expected in ("Comment 8(a)(3)(iii)", "Comment 8(c)(9)", "Comment 8(e)(1)(1)"):
             self.assertIn(expected, bad_cites, report_bad["unverified_citations"])
 
+    def test_pipeline_leakage_detection_and_refusal_tag_safety(self):
+        leaky = (
+            "Under 12 CFR § 337.7, live FDIC rates are not in this corpus.\n"
+            "Summary: 28 verified citations. Final — analysis stage complete.\n"
+            "Checked via legal_lint and run_python."
+        )
+        report_bad = legal_lint.lint_text(leaky, "test_leaky", self.corpus_dir, "general")
+        self.assertEqual(report_bad["status"], "FAIL")
+        tokens = [entry["token"].lower() for entry in report_bad["pipeline_leakage"]]
+        self.assertTrue(any("not in this corpus" in t for t in tokens), tokens)
+        self.assertTrue(any("28 verified citations" in t for t in tokens), tokens)
+        self.assertTrue(any("analysis stage complete" in t for t in tokens), tokens)
+        self.assertTrue(any("legal_lint" in t for t in tokens), tokens)
+        self.assertTrue(any("run_python" in t for t in tokens), tokens)
+
+        clean_refusal = (
+            "Under 12 CFR § 1016.10, opt-out notice is required. "
+            "New York state usury law is [OUT-OF-CORPUS / BLOCKED] and requires state-law counsel review."
+        )
+        report_ok = legal_lint.lint_text(clean_refusal, "test_clean_refusal", self.corpus_dir, "general")
+        self.assertEqual(report_ok["status"], "PASS", report_ok)
+        self.assertEqual(report_ok["pipeline_leakage"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

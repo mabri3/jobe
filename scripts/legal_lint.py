@@ -72,6 +72,18 @@ PLACEHOLDER_RE = re.compile(
     r"(\[TBD\]|\[INSERT[^\]]*\]|\bTODO\b|\bFIXME\b|\bXXX\b|<INSERT[^>]*>)",
     re.IGNORECASE,
 )
+PIPELINE_LEAKAGE_RE = re.compile(
+    r"("
+    r"\b(?:not\s+in|absent\s+from|missing\s+from|outside)\s+(?:this|the|our|local)\s+corpus\b"
+    r"|\bin\s+this\s+corpus\b"
+    r"|\b(?:analysis|research|drafting|verification|lint)\s+stage\s+complete\b"
+    r"|\bstage\s+[1-4]\s+(?:complete|output|gate|artifact)\b"
+    r"|\b\d+\s+verified\s+citations?\b"
+    r"|\b(?:legal_lint|lint_text|run_python|check_authority_status|get_primary_text|search_corpus|expand_one_hop)\b"
+    r"|\b(?:linter|lint)\s+pass(?:ed)?\b"
+    r")",
+    re.IGNORECASE,
+)
 COMMENT_CITE_RE = re.compile(
     r"\bcomments?\s+(?:\d+\.)?(?P<prefix>\d+[a-z]?(?:\([a-z0-9]+\))+)-(?P<num>\d+)(?:\.[a-z0-9.]+)?\b",
     re.IGNORECASE,
@@ -465,6 +477,7 @@ def append_lint_trace(corpus_dir: Path, report: dict) -> None:
             "verified_count": report["verified_citations_count"],
             "unverified": [u["citation"] for u in report["unverified_citations"]],
             "placeholders": len(report["placeholders"]),
+            "pipeline_leakage": len(report.get("pipeline_leakage", [])),
         }
         with (corpus_dir / ".lint_trace.jsonl").open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry) + "\n")
@@ -491,11 +504,18 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
     unverified_citations: list[dict] = []
     verified_citations: list[str] = []
     placeholders: list[dict] = []
+    pipeline_leakage: list[dict] = []
     unverified_tagged_count = 0
 
     for idx, line in enumerate(lines, start=1):
         for ph in PLACEHOLDER_RE.finditer(line):
             placeholders.append({"line": idx, "token": ph.group(0)})
+        for leak in PIPELINE_LEAKAGE_RE.finditer(line):
+            pipeline_leakage.append({
+                "line": idx,
+                "token": leak.group(0),
+                "reason": "internal pipeline or corpus meta-language should not appear in client-facing output",
+            })
         all_cites = find_citations(line)
         untagged = untagged_citations(line, all_cites)
         unverified_tagged_count += max(0, len(all_cites) - len(untagged))
@@ -556,7 +576,12 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
             if heading.lower() not in lower_text:
                 missing_sections.append(heading)
 
-    passed = not unverified_citations and not placeholders and not missing_sections
+    passed = (
+        not unverified_citations
+        and not placeholders
+        and not pipeline_leakage
+        and not missing_sections
+    )
     return {
         "target": target_label,
         "mode": mode,
@@ -568,6 +593,7 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
         "unverified_citations": unverified_citations,
         "unverified_tagged_count": unverified_tagged_count,
         "placeholders": placeholders,
+        "pipeline_leakage": pipeline_leakage,
         "missing_sections": missing_sections,
         "status": "PASS" if passed else "FAIL",
     }
