@@ -206,8 +206,8 @@ function defaultProfile() {
     supports_system: true, extra_params_allowed: ["top_p", "presence_penalty", "repeat_penalty"] };
 }
 function defaultSettings(prefs) {
-  const allTools = ["search_corpus", "expand_one_hop", "get_authority_outline", "load_authority_bundle", "get_appendix", "check_authority_status", "lint_text"];
-  const tools = (prefs && prefs.tools_v2 && Array.isArray(prefs.tools_enabled)) ? prefs.tools_enabled : allTools;
+  const allTools = ["search_corpus", "expand_one_hop", "get_authority_outline", "load_authority_bundle", "get_appendix", "check_authority_status", "lint_text", "calculate_reg_timeline"];
+  const tools = (prefs && prefs.tools_v3 && Array.isArray(prefs.tools_enabled)) ? prefs.tools_enabled : allTools;
   return { temperature: 0.7, effort: "medium", top_p: null, presence_penalty: null, repeat_penalty: null,
     max_tokens: 8192, system_prompt: "", gate_protocol: true,
     tools_enabled: tools,
@@ -912,7 +912,8 @@ const TOOL_DEFS = [
   { name: "load_authority_bundle", label: "load_authority_bundle" },
   { name: "get_appendix", label: "get_appendix" },
   { name: "check_authority_status", label: "check_authority_status" },
-  { name: "lint_text", label: "lint_text" }
+  { name: "lint_text", label: "lint_text" },
+  { name: "calculate_reg_timeline", label: "calculate_reg_timeline" }
 ];
 function ToolToggles(props) {
   const enabled = props.settings.tools_enabled || [];
@@ -1010,7 +1011,7 @@ function App() {
   useEffect(function () {
     savePrefs({ collapsedPrompt: state.collapsed.prompt, collapsedTranscript: state.collapsed.transcript, collapsedRight: state.collapsed.right });
   }, [state.collapsed]);
-  useEffect(function () { savePrefs({ tools_enabled: state.settings.tools_enabled, tools_v2: true }); }, [state.settings.tools_enabled]);
+  useEffect(function () { savePrefs({ tools_enabled: state.settings.tools_enabled, tools_v3: true }); }, [state.settings.tools_enabled]);
 
   const loadSessions = useCallback(async function () {
     try {

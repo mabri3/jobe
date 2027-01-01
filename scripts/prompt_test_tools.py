@@ -416,6 +416,49 @@ def _format_currency_banner(entries: List[dict]) -> str:
     return "\n\n".join(blocks)
 
 
+_SIBLING_CARVE_OUT_RE = re.compile(
+    r"\b(?:except\s+as\s+provided\s+in|subject\s+to|pursuant\s+to|governed\s+by|as\s+provided\s+in|required\s+by)\s+"
+    r"paragraphs?\s*\(([a-z])\)",
+    re.IGNORECASE,
+)
+
+
+def _detect_sibling_carve_outs(
+    conn: sqlite3.Connection, base_id: str, top_part: str, primary_body: str
+) -> List[str]:
+    """Return sibling subsection IDs (e.g. '12cfr:1026.9(g)') referenced by carve-out language."""
+    if not top_part or not primary_body or not base_id:
+        return []
+    current_letter = top_part.strip("()").lower()
+    if len(current_letter) != 1 or not current_letter.isalpha():
+        return []
+    candidates: List[str] = []
+    for m in _SIBLING_CARVE_OUT_RE.finditer(primary_body):
+        sib = m.group(1).lower()
+        if sib == current_letter:
+            continue
+        sib_id = f"{base_id}({sib})"
+        if sib_id not in candidates:
+            candidates.append(sib_id)
+    if not candidates:
+        return []
+    try:
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='authorities' LIMIT 1"
+        ).fetchone()
+        if not has_table:
+            return candidates
+        verified: List[str] = []
+        for sib_id in candidates:
+            if conn.execute(
+                "SELECT 1 FROM authorities WHERE authority_id = ? LIMIT 1", (sib_id,)
+            ).fetchone():
+                verified.append(sib_id)
+        return verified
+    except Exception:
+        return candidates
+
+
 def exec_get_authority_outline(args, ctx) -> dict:
     if _missing_db(ctx):
         return {"error": _MISSING_DB_MESSAGE}
@@ -516,6 +559,25 @@ def exec_load_authority_bundle(args, ctx) -> dict:
             if filtered:
                 result["interpretations"] = filtered
 
+        # Detect explicit sibling-paragraph carve-out/routing language (e.g. 'except as provided in paragraph (g)')
+        primary_body_raw = (
+            result["primary"].get("body")
+            if isinstance(result.get("primary"), dict)
+            else ""
+        )
+        carve_out_targets = (
+            _detect_sibling_carve_outs(conn, base_id, parts[0], primary_body_raw or "")
+            if parts
+            else []
+        )
+        carve_out_warning = (
+            f"Loaded subsection contains explicit carve-out/routing language to sibling subsection(s): "
+            f"{', '.join(carve_out_targets)}. Call load_authority_bundle on those sibling subsection(s) "
+            f"if the facts trigger the carve-out."
+            if carve_out_targets
+            else None
+        )
+
         # Automatically inject legal-currency warnings from corpus/authority_status.json
         # so vacated/stayed provisions can NEVER pass through unflagged.
         status_hits = _matching_status_entries(ctx, base_id, subsection)
@@ -541,6 +603,8 @@ def exec_load_authority_bundle(args, ctx) -> dict:
             wrapped: Dict[str, Any] = {}
             if status_hits:
                 wrapped["legal_currency_warnings"] = status_hits
+            if carve_out_warning:
+                wrapped["carve_out_warning"] = carve_out_warning
             wrapped["size_notice"] = (
                 f"Section {base_id} exceeds the single-call payload cap ({raw_len:,} chars). "
                 "Call load_authority_bundle with a specific subsection (e.g., subsection='(b)(2)' or '(e)') "
@@ -551,8 +615,12 @@ def exec_load_authority_bundle(args, ctx) -> dict:
             wrapped.update(bounded)
             return wrapped
 
-        if status_hits:
-            ordered: Dict[str, Any] = {"legal_currency_warnings": status_hits}
+        if status_hits or carve_out_warning:
+            ordered: Dict[str, Any] = {}
+            if status_hits:
+                ordered["legal_currency_warnings"] = status_hits
+            if carve_out_warning:
+                ordered["carve_out_warning"] = carve_out_warning
             ordered.update(result)
             return ordered
         return result
@@ -670,6 +738,12 @@ def exec_lint_text(args, ctx) -> dict:
     )
 
 
+def exec_calculate_reg_timeline(args, ctx) -> dict:
+    import reg_calc
+
+    return reg_calc.dispatch_calculation(args or {})
+
+
 TOOL_REGISTRY: Dict[str, dict] = {
     "search_corpus": {
         "name": "search_corpus",
@@ -773,6 +847,87 @@ TOOL_REGISTRY: Dict[str, dict] = {
             "required": ["text"],
         },
         "executor": exec_lint_text,
+    },
+    "calculate_reg_timeline": {
+        "name": "calculate_reg_timeline",
+        "description": (
+            "Deterministic regulatory calculator for business-day deadlines, cutoff shifts, "
+            "Reg E § 1005.6 tiered consumer liability, Reg Z § 1026.52(a) 25% fee caps, "
+            "arithmetic expressions, and custom multi-step calculations via locked-down "
+            "run_python (no imports needed; pre-loaded with date, timedelta, Decimal, and "
+            "business-day helpers). Use instead of mental math."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "operation": {
+                    "type": "string",
+                    "enum": [
+                        "add_business_days",
+                        "count_business_days",
+                        "reg_e_liability",
+                        "reg_z_fee_cap",
+                        "eval_math",
+                        "run_python",
+                    ],
+                },
+                "start_date": {"type": "string", "description": "YYYY-MM-DD (for add_business_days / count_business_days)"},
+                "end_date": {"type": "string", "description": "YYYY-MM-DD (for count_business_days)"},
+                "days": {"type": "integer", "description": "Number of business days to add (for add_business_days)"},
+                "cutoff_passed": {"type": "boolean", "default": False, "description": "True if received after cutoff hour (rolls to next business day first)"},
+                "include_saturday": {"type": "boolean", "default": False},
+                "discovery_date": {"type": "string", "description": "YYYY-MM-DD when consumer learned of loss/theft (for reg_e_liability)"},
+                "notice_date": {"type": "string", "description": "YYYY-MM-DD when consumer notified FI (for reg_e_liability)"},
+                "statement_date": {"type": "string", "description": "Optional YYYY-MM-DD periodic statement transmittal date (for reg_e_liability)"},
+                "transfers": {
+                    "type": "array",
+                    "description": "Unauthorized transfers for reg_e_liability: [{date: 'YYYY-MM-DD', amount: 800, description?: '...'}]",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "date": {"type": "string"},
+                            "amount": {"type": "number"},
+                            "description": {"type": "string"},
+                        },
+                        "required": ["date", "amount"],
+                    },
+                },
+                "initial_limit": {"type": "number", "description": "Initial credit limit in dollars (for reg_z_fee_cap)"},
+                "fees": {
+                    "type": "array",
+                    "description": (
+                        "Fees for reg_z_fee_cap: [{name: 'Annual fee', amount: 75}] or recurring "
+                        "[{name: 'Monthly fee', monthly_amount: 15, start_month: 2, end_month: 12}]. "
+                        "Set excluded: true for excluded fees."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "amount": {"type": "number"},
+                            "monthly_amount": {"type": "number"},
+                            "start_month": {"type": "integer", "default": 1},
+                            "end_month": {"type": "integer", "default": 12},
+                            "excluded": {"type": "boolean", "default": False},
+                            "reason": {"type": "string"},
+                        },
+                        "required": ["name"],
+                    },
+                },
+                "expression": {"type": "string", "description": "Arithmetic expression for eval_math (e.g. '9000 - 6725')"},
+                "code": {
+                    "type": "string",
+                    "description": (
+                        "Sandboxed Python code for run_python (do NOT use import statements). "
+                        "Pre-loaded: date, timedelta, Decimal, ceil, floor, sqrt, add_business_days, "
+                        "count_business_days, federal_banking_holidays, reg_e_liability, reg_z_fee_cap. "
+                        "Returns both printed stdout and the final expression value."
+                    ),
+                },
+            },
+            "required": ["operation"],
+        },
+        "executor": exec_calculate_reg_timeline,
     },
 }
 

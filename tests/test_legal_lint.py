@@ -1,0 +1,78 @@
+"""Unit tests for scripts/legal_lint.py (including Official Interpretation comment checks)."""
+
+import sys
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import legal_lint  # noqa: E402
+
+
+class TestLegalLintComments(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.corpus_dir = REPO / "corpus"
+
+    def test_valid_official_interpretation_comments_pass(self):
+        sample = (
+            "Under 12 CFR § 1026.52(b) and comment 52(b)-5, historical examples used $25/$35. "
+            "See also comment 52(b)(1)(ii)-2 and comment 52(b)(2)(i)-1. "
+            "Under 12 CFR § 1005.11(c), see comment 11(c)-2. "
+            "Under 12 CFR § 1030.11(c), see comment 11(c)-3."
+        )
+        report = legal_lint.lint_text(sample, "test_valid_comments", self.corpus_dir, "general")
+        self.assertEqual(report["status"], "PASS", report)
+
+    def test_fabricated_official_interpretation_comment_fails(self):
+        sample = (
+            "Under 12 CFR § 1026.52(b) and comment 52(b)-99, the issuer must pay a bonus."
+        )
+        report = legal_lint.lint_text(sample, "test_bad_comment", self.corpus_dir, "general")
+        self.assertEqual(report["status"], "FAIL")
+        self.assertTrue(
+            any("52(b)-99" in u["citation"] for u in report["unverified_citations"]),
+            report["unverified_citations"],
+        )
+
+    def test_unverified_tagged_comment_is_allowed(self):
+        sample = (
+            "Under 12 CFR § 1026.52(b) and comment 52(b)-99 [UNVERIFIED — COUNSEL CHECK], check federal register."
+        )
+        report = legal_lint.lint_text(sample, "test_tagged_comment", self.corpus_dir, "general")
+        self.assertEqual(report["status"], "PASS", report)
+
+    def test_slash_and_comma_comment_lists_catch_fabricated_trailing_numbers(self):
+        bad_slash = "Under 12 CFR § 1026.51(b), see comment 51(b)(1)(i)-1/-99."
+        report_slash = legal_lint.lint_text(bad_slash, "test_bad_slash", self.corpus_dir, "general")
+        self.assertEqual(report_slash["status"], "FAIL")
+        self.assertTrue(
+            any("51(b)(1)(i)-99" in u["citation"] for u in report_slash["unverified_citations"]),
+            report_slash["unverified_citations"],
+        )
+
+        bad_comma = "Under 12 CFR § 1026.51(b), see comments 51(b)(1)(i)-1, -99."
+        report_comma = legal_lint.lint_text(bad_comma, "test_bad_comma", self.corpus_dir, "general")
+        self.assertEqual(report_comma["status"], "FAIL")
+        self.assertTrue(
+            any("51(b)(1)(i)-99" in u["citation"] for u in report_comma["unverified_citations"]),
+            report_comma["unverified_citations"],
+        )
+
+        good_para = (
+            "Under 12 CFR § 1026.51(b)(1)(i), see comment 51(b)(1)(i)-1.iii, "
+            "comment 51(b)(1)(i)-2.i, and comment 51(b)(1)(i)-3."
+        )
+        report_para = legal_lint.lint_text(good_para, "test_good_para", self.corpus_dir, "general")
+        self.assertEqual(report_para["status"], "PASS", report_para)
+
+        good_list = "Under 12 CFR § 1005.11(c), see comments 11(c)-1, -2 and -3."
+        report_good = legal_lint.lint_text(good_list, "test_good_list", self.corpus_dir, "general")
+        self.assertEqual(report_good["status"], "PASS", report_good)
+
+
+if __name__ == "__main__":
+    unittest.main()

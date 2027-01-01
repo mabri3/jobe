@@ -72,6 +72,14 @@ PLACEHOLDER_RE = re.compile(
     r"(\[TBD\]|\[INSERT[^\]]*\]|\bTODO\b|\bFIXME\b|\bXXX\b|<INSERT[^>]*>)",
     re.IGNORECASE,
 )
+COMMENT_CITE_RE = re.compile(
+    r"\bcomments?\s+(?:\d+\.)?(?P<prefix>\d+[a-z]?(?:\([a-z0-9]+\))+)-(?P<num>\d+)(?:\.[a-z0-9.]+)?\b",
+    re.IGNORECASE,
+)
+COMMENT_CONT_RE = re.compile(
+    r"(?:\s*/\s*-?|\s*(?:[,;&]|and\b|or\b)\s*-)(?P<num>\d+)(?:\.[a-z0-9.]+)?\b",
+    re.IGNORECASE,
+)
 REQUIRED_READINESS_HEADINGS = [
     "Ship Blockers",
     "Partner-Bank",
@@ -260,13 +268,61 @@ def primary_sections(path: Path, text: str) -> list[tuple[str, str]]:
     return sections
 
 
-def load_corpus_data(corpus_dir: Path) -> tuple[str, list[str], dict[str, str]]:
-    """Load full corpus text and primary section blocks keyed like "12 CFR 1005.6"."""
+def index_official_comments(text: str) -> set[str]:
+    """Extract valid Official Interpretation comment keys (e.g. '52(b)-5', '51(b)(1)(i)-1')."""
+    keys: set[str] = set()
+    current_sec = ""
+    current_prefix = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            heading = re.sub(r"^#+\s+", "", stripped).strip()
+            sec_m = re.match(r"Section\s+\d+\.(\d+[a-z]?)\b", heading, re.IGNORECASE)
+            if sec_m:
+                current_sec = sec_m.group(1).lower()
+                current_prefix = current_sec
+                continue
+            sub_full = re.match(r"(\d+[a-z]?(?:\([a-z0-9]+\))+)(?=\s|$)", heading, re.IGNORECASE)
+            if sub_full:
+                current_prefix = sub_full.group(1).lower()
+                continue
+            sub_rel = re.match(r"((?:\([a-z0-9]+\))+)(?:\s|$)", heading, re.IGNORECASE)
+            if sub_rel and current_sec:
+                current_prefix = f"{current_sec}{sub_rel.group(1).lower()}"
+                continue
+        else:
+            # Handle Supplement I sub-headings like 'Paragraph 51(b)(1)(i).' or '*Paragraph (a)(2)(i).*'
+            para_full = re.match(
+                r"^\*?Paragraphs?\s+(\d+[a-z]?(?:\([a-z0-9]+\))+)(?=[\s.*]|$)",
+                stripped,
+                re.IGNORECASE,
+            )
+            if para_full:
+                current_prefix = para_full.group(1).lower()
+                continue
+            para_rel = re.match(
+                r"^\*?Paragraphs?\s+((?:\([a-z0-9]+\))+)(?=[\s.*]|$)",
+                stripped,
+                re.IGNORECASE,
+            )
+            if para_rel and current_sec:
+                current_prefix = f"{current_sec}{para_rel.group(1).lower()}"
+                continue
+            if current_prefix:
+                num_m = re.match(r"^(\d+)\.\s+", stripped)
+                if num_m:
+                    keys.add(f"{current_prefix}-{num_m.group(1)}")
+    return keys
+
+
+def load_corpus_data(corpus_dir: Path) -> tuple[str, list[str], dict[str, str], set[str]]:
+    """Load full corpus text, primary section blocks, and Official Interpretation comment keys."""
     if not corpus_dir.exists():
-        return "", [], {}
+        return "", [], {}, set()
     chunks: list[str] = []
     files: list[str] = []
     section_index: dict[str, str] = {}
+    comment_index: set[str] = set()
 
     for path in sorted(corpus_dir.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in {".md", ".txt", ".json", ".xml", ".html"}:
@@ -281,12 +337,14 @@ def load_corpus_data(corpus_dir: Path) -> tuple[str, list[str], dict[str, str]]:
         files.append(str(path.relative_to(corpus_dir)))
 
         if path.suffix.lower() == ".md":
+            if re.search("supplement", path.name, re.IGNORECASE):
+                comment_index.update(index_official_comments(text))
             for key, block in primary_sections(path.relative_to(corpus_dir), text):
                 section_index[key] = (
                     section_index[key] + "\n" + block if key in section_index else block
                 )
 
-    return "\n".join(chunks), files, section_index
+    return "\n".join(chunks), files, section_index, comment_index
 
 
 def slice_top_letter_paragraph(section_text: str, letter: str) -> str | None:
@@ -416,7 +474,7 @@ def untagged_citations(line: str, cites: list[Citation]) -> list[Citation]:
 
 def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict:
     lines = text.splitlines()
-    corpus_text, corpus_files, section_index = load_corpus_data(corpus_dir)
+    corpus_text, corpus_files, section_index, comment_index = load_corpus_data(corpus_dir)
     unverified_citations: list[dict] = []
     verified_citations: list[str] = []
     placeholders: list[dict] = []
@@ -439,6 +497,30 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
                 if reason:
                     entry["reason"] = reason
                 unverified_citations.append(entry)
+        if comment_index:
+            for cm in COMMENT_CITE_RE.finditer(line):
+                prefix_raw = cm.group("prefix")
+                prefix_low = prefix_raw.lower()
+                items = [(f"{prefix_low}-{cm.group('num')}", cm.group(0).strip())]
+                pos = cm.end()
+                while cont := COMMENT_CONT_RE.match(line, pos):
+                    num = cont.group("num")
+                    items.append((f"{prefix_low}-{num}", f"comment {prefix_raw}-{num}"))
+                    pos = cont.end()
+                after = line[pos : pos + 40]
+                if re.match(r"[\s*.,:;)]*\[unverified\b", after, re.IGNORECASE):
+                    unverified_tagged_count += len(items)
+                    continue
+                for key, label in items:
+                    if key in comment_index:
+                        if label not in verified_citations:
+                            verified_citations.append(label)
+                    else:
+                        unverified_citations.append({
+                            "line": idx,
+                            "citation": label,
+                            "reason": f"Official Interpretation comment '{key}' not found in corpus Supplement I",
+                        })
 
     missing_sections: list[str] = []
     if mode == "readiness":

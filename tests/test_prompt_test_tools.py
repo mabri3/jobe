@@ -34,6 +34,7 @@ class TestRegistry(unittest.TestCase):
                 "get_appendix",
                 "check_authority_status",
                 "lint_text",
+                "calculate_reg_timeline",
             },
         )
         search = pt.TOOL_REGISTRY["search_corpus"]
@@ -291,6 +292,24 @@ class TestNewOpenCodeTools(unittest.TestCase):
             )
             self.assertTrue(json.loads(st_clear["payload"])["all_clear"])
 
+    def test_calculate_reg_timeline_tool_dispatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = make_ctx(td)
+            out = pt.execute_tool(
+                "calculate_reg_timeline",
+                {
+                    "operation": "reg_e_liability",
+                    "discovery_date": "2026-05-12",
+                    "notice_date": "2026-05-16",
+                    "transfers": [{"date": "2026-05-11", "amount": 800}],
+                },
+                ctx,
+            )
+            self.assertEqual(out["status"], "ok")
+            parsed = json.loads(out["payload"])
+            self.assertEqual(parsed["max_liability"], 50.0)
+            self.assertEqual(parsed["post_2bd_total"], 0.0)
+
 
 class TestLintExecutor(unittest.TestCase):
     def test_success_and_defaults(self):
@@ -531,6 +550,43 @@ class TestLegalCurrencyAutoInjectionRegression(unittest.TestCase):
                         self.assertEqual(
                             parsed["primary"]["body"], "Clean operative text."
                         )
+
+
+class TestCarveOutWarning(unittest.TestCase):
+    def test_sibling_carve_out_surfaces_warning(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / ".corpus_index.sqlite"
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE authorities (authority_id TEXT PRIMARY KEY, heading TEXT, body TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO authorities VALUES ('12cfr:1026.9(c)', '(c) Change in terms', 'text')"
+            )
+            conn.execute(
+                "INSERT INTO authorities VALUES ('12cfr:1026.9(g)', '(g) Increase in rates due to delinquency', 'text')"
+            )
+            conn.commit()
+            conn.close()
+            ctx = {"corpus_dir": Path(td) / "corpus", "db_path": db_path}
+            stub = types.SimpleNamespace(
+                load_authority_bundle=lambda c, aid: {
+                    "primary": {
+                        "authority_id": aid,
+                        "body": "(c)(2)(i)(A) Except as provided in paragraph (g) of this section, 45 days advance notice is required.",
+                    },
+                    "interpretations": [],
+                }
+            )
+            with mock.patch.dict(sys.modules, {"authority_index": stub}):
+                out = pt.execute_tool(
+                    "load_authority_bundle",
+                    {"authority_id": "12cfr:1026.9(c)"},
+                    ctx,
+                )
+            parsed = json.loads(out["payload"])
+            self.assertIn("carve_out_warning", parsed)
+            self.assertIn("12cfr:1026.9(g)", parsed["carve_out_warning"])
 
 
 if __name__ == "__main__":
