@@ -129,7 +129,7 @@ def _default_profile(style: str) -> Dict[str, Any]:
             "temperature_min": 0.0,
             "temperature_max": 2.0,
             "temperature_default": 0.7,
-            "effort_levels": ["none", "low", "medium", "high"],
+            "effort_levels": ["none", "off", "low", "medium", "high", "xhigh"],
             "effort_default": "medium",
             "effort_style": "reasoning_effort"
             if style != "anthropic"

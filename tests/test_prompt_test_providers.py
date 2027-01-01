@@ -168,7 +168,9 @@ class TestHeadersAndProfiles(unittest.TestCase):
         self.assertEqual(local["temperature_min"], 0.0)
         self.assertEqual(local["temperature_max"], 2.0)
         self.assertEqual(local["temperature_default"], 0.0)
-        self.assertEqual(local["effort_levels"], ["none", "low", "medium", "high"])
+        self.assertEqual(
+            local["effort_levels"], ["none", "off", "low", "medium", "high", "xhigh"]
+        )
         self.assertEqual(local["effort_default"], "medium")
         self.assertEqual(local["max_tokens_default"], 8192)
         self.assertEqual(

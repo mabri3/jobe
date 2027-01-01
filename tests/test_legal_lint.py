@@ -73,6 +73,24 @@ class TestLegalLintComments(unittest.TestCase):
         report_good = legal_lint.lint_text(good_list, "test_good_list", self.corpus_dir, "general")
         self.assertEqual(report_good["status"], "PASS", report_good)
 
+    def test_part_1030_italic_subheadings_and_malformed_comments(self):
+        good_1030 = (
+            "Under 12 CFR § 1030.8, see comment 8(a)-3.iii, comment 8(a)-5, "
+            "comment 8(a)-10.v, comment 8(c)-1, and comment 8(d)-1."
+        )
+        report_good = legal_lint.lint_text(good_1030, "test_1030_good", self.corpus_dir, "general")
+        self.assertEqual(report_good["status"], "PASS", report_good)
+
+        bad_no_hyphen = (
+            "Under 12 CFR § 1030.8, see Comment 8(a)(3)(iii), Comment 8(c)(9), "
+            "and Comment 8(e)(1)(1)."
+        )
+        report_bad = legal_lint.lint_text(bad_no_hyphen, "test_1030_bad", self.corpus_dir, "general")
+        self.assertEqual(report_bad["status"], "FAIL")
+        bad_cites = [u["citation"] for u in report_bad["unverified_citations"]]
+        for expected in ("Comment 8(a)(3)(iii)", "Comment 8(c)(9)", "Comment 8(e)(1)(1)"):
+            self.assertIn(expected, bad_cites, report_bad["unverified_citations"])
+
 
 if __name__ == "__main__":
     unittest.main()

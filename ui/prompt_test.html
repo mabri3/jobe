@@ -201,7 +201,7 @@ function clamp(v, lo, hi) {
 }
 function defaultProfile() {
   return { style: "openai", temperature_min: 0.0, temperature_max: 2.0, temperature_default: 0.7,
-    effort_levels: ["none", "low", "medium", "high"], effort_default: "medium", effort_style: "reasoning_effort",
+    effort_levels: ["none", "off", "low", "medium", "high", "xhigh"], effort_default: "medium", effort_style: "reasoning_effort",
     max_tokens_default: 8192, max_tokens_max: 65536, supports_tools: true, supports_streaming: true,
     supports_system: true, extra_params_allowed: ["top_p", "presence_penalty", "repeat_penalty"] };
 }

@@ -80,6 +80,10 @@ COMMENT_CONT_RE = re.compile(
     r"(?:\s*/\s*-?|\s*(?:[,;&]|and\b|or\b)\s*-)(?P<num>\d+)(?:\.[a-z0-9.]+)?\b",
     re.IGNORECASE,
 )
+MALFORMED_COMMENT_CITE_RE = re.compile(
+    r"\bcomments?\s+(?:\d+\.)?(?P<prefix>\d+[a-z]?(?:\([a-z0-9]+\))+)(?!-\d|\.[a-z0-9])",
+    re.IGNORECASE,
+)
 REQUIRED_READINESS_HEADINGS = [
     "Ship Blockers",
     "Partner-Bank",
@@ -308,6 +312,15 @@ def index_official_comments(text: str) -> set[str]:
             if para_rel and current_sec:
                 current_prefix = f"{current_sec}{para_rel.group(1).lower()}"
                 continue
+            # Handle italic sub-headings like '*(a) Misleading or inaccurate advertisements.*' (Part 1030 Supp. I)
+            italic_rel = re.match(
+                r"^\*((?:\([a-z0-9]+\))+)\s+[^*]+\*$",
+                stripped,
+                re.IGNORECASE,
+            )
+            if italic_rel and current_sec:
+                current_prefix = f"{current_sec}{italic_rel.group(1).lower()}"
+                continue
             if current_prefix:
                 num_m = re.match(r"^(\d+)\.\s+", stripped)
                 if num_m:
@@ -498,6 +511,7 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
                     entry["reason"] = reason
                 unverified_citations.append(entry)
         if comment_index:
+            valid_comment_spans: list[tuple[int, int]] = []
             for cm in COMMENT_CITE_RE.finditer(line):
                 prefix_raw = cm.group("prefix")
                 prefix_low = prefix_raw.lower()
@@ -507,6 +521,7 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
                     num = cont.group("num")
                     items.append((f"{prefix_low}-{num}", f"comment {prefix_raw}-{num}"))
                     pos = cont.end()
+                valid_comment_spans.append((cm.start(), pos))
                 after = line[pos : pos + 40]
                 if re.match(r"[\s*.,:;)]*\[unverified\b", after, re.IGNORECASE):
                     unverified_tagged_count += len(items)
@@ -521,6 +536,18 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
                             "citation": label,
                             "reason": f"Official Interpretation comment '{key}' not found in corpus Supplement I",
                         })
+            for bad in MALFORMED_COMMENT_CITE_RE.finditer(line):
+                if any(s <= bad.start() < e for s, e in valid_comment_spans):
+                    continue
+                after = line[bad.end() : bad.end() + 40]
+                if re.match(r"[\s*.,:;)]*\[unverified\b", after, re.IGNORECASE):
+                    unverified_tagged_count += 1
+                    continue
+                unverified_citations.append({
+                    "line": idx,
+                    "citation": bad.group(0).strip(),
+                    "reason": "malformed Official Interpretation citation (missing '-<num>' comment number, e.g. 'comment 8(a)-3', not 'comment 8(a)(3)')",
+                })
 
     missing_sections: list[str] = []
     if mode == "readiness":

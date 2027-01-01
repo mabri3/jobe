@@ -271,7 +271,7 @@ def default_profile(style) -> dict:
         "temperature_min": 0.0,
         "temperature_max": 2.0,
         "temperature_default": 0.7,
-        "effort_levels": ["none", "low", "medium", "high"],
+        "effort_levels": ["none", "off", "low", "medium", "high", "xhigh"],
         "effort_default": "medium",
         "effort_style": effort_style,
         "max_tokens_default": 8192,
