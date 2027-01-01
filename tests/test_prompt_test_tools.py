@@ -35,6 +35,7 @@ class TestRegistry(unittest.TestCase):
                 "check_authority_status",
                 "lint_text",
                 "calculate_reg_timeline",
+                "apply_memo_patches",
             },
         )
         search = pt.TOOL_REGISTRY["search_corpus"]
@@ -309,6 +310,28 @@ class TestNewOpenCodeTools(unittest.TestCase):
             parsed = json.loads(out["payload"])
             self.assertEqual(parsed["max_liability"], 50.0)
             self.assertEqual(parsed["post_2bd_total"], 0.0)
+
+    def test_apply_memo_patches_tool_dispatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = make_ctx(td)
+            out = pt.execute_tool(
+                "apply_memo_patches",
+                {
+                    "draft_text": "## 1. Summary\nOriginal claim.\n",
+                    "patches": [
+                        {
+                            "id": "P1",
+                            "find": "Original claim.",
+                            "replace": "Conditional claim.",
+                        }
+                    ],
+                },
+                ctx,
+            )
+            self.assertEqual(out["status"], "ok")
+            parsed = json.loads(out["payload"])
+            self.assertEqual(parsed["summary"]["fixed"], 1)
+            self.assertIn("Conditional claim.", parsed["patched_text"])
 
 
 class TestLintExecutor(unittest.TestCase):

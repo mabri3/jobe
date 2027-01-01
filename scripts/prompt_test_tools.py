@@ -744,6 +744,17 @@ def exec_calculate_reg_timeline(args, ctx) -> dict:
     return reg_calc.dispatch_calculation(args or {})
 
 
+def exec_apply_memo_patches(args, ctx) -> dict:
+    import memo_patcher
+
+    return memo_patcher.apply_memo_patches(
+        draft_text=args["draft_text"],
+        patches=args.get("patches") or [],
+        corpus_dir=_corpus_dir(ctx),
+        mode=args.get("mode", "general"),
+    )
+
+
 TOOL_REGISTRY: Dict[str, dict] = {
     "search_corpus": {
         "name": "search_corpus",
@@ -928,6 +939,54 @@ TOOL_REGISTRY: Dict[str, dict] = {
             "required": ["operation"],
         },
         "executor": exec_calculate_reg_timeline,
+    },
+    "apply_memo_patches": {
+        "name": "apply_memo_patches",
+        "description": (
+            "Deterministically apply surgical exact-span JSON patches to a draft legal memo "
+            "without rewriting untouched tables, headings, lists, or valid citations. "
+            "Runs stale_terms propagation grep (FIXED vs PARTLY_FIXED), same-provision "
+            "occurrence scanning, deterministic Citation Diff, Section Coverage Table, "
+            "header status normalization, and legal_lint verification."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "draft_text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Full verbatim draft memo Markdown to patch.",
+                },
+                "patches": {
+                    "type": "array",
+                    "description": "Ordered surgical patches to apply.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "description": "Patch ID such as P1, P2"},
+                            "section": {"type": "string", "description": "Target section heading"},
+                            "find": {"type": "string", "minLength": 1, "description": "Exact verbatim substring in draft_text"},
+                            "replace": {"type": "string", "description": "Replacement text"},
+                            "reason": {"type": "string", "description": "Brief legal reason for the patch"},
+                            "replace_all": {"type": "boolean", "default": False},
+                            "stale_terms": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Phrases that should no longer survive elsewhere in the memo; if found, marks patch PARTLY_FIXED.",
+                            },
+                            "provision": {
+                                "type": "string",
+                                "description": "Provision key (e.g. '328.102(b)(5)(iv)') to scan across the entire memo for cross-section consistency.",
+                            },
+                        },
+                        "required": ["find", "replace"],
+                    },
+                },
+                "mode": {"type": "string", "default": "general"},
+            },
+            "required": ["draft_text", "patches"],
+        },
+        "executor": exec_apply_memo_patches,
     },
 }
 

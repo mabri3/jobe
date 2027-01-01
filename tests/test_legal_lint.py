@@ -114,6 +114,34 @@ class TestLegalLintComments(unittest.TestCase):
         self.assertEqual(report_ok["status"], "PASS", report_ok)
         self.assertEqual(report_ok["pipeline_leakage"], [])
 
+    def test_comment_did_you_mean_suggestions(self):
+        sample = (
+            "Under 12 CFR § 1030.8, see Comment 8(c)(2)(1), Comment 8(c)(5)(1), "
+            "Comment 8(e)(1)(1), Comment 8(a)(3)(iii), and comment 8(e)(1)-1."
+        )
+        report = legal_lint.lint_text(sample, "test_did_you_mean", self.corpus_dir, "general")
+        self.assertEqual(report["status"], "FAIL")
+        by_cite = {u["citation"]: u.get("did_you_mean", []) for u in report["unverified_citations"]}
+        self.assertIn("comment 8(c)(2)-1", by_cite.get("Comment 8(c)(2)(1)", []), by_cite)
+        self.assertIn("comment 8(c)(5)-1", by_cite.get("Comment 8(c)(5)(1)", []), by_cite)
+        self.assertIn("comment 8(e)(1)(i)-1", by_cite.get("Comment 8(e)(1)(1)", []), by_cite)
+        self.assertIn("comment 8(a)-3.iii", by_cite.get("Comment 8(a)(3)(iii)", []), by_cite)
+        self.assertIn("comment 8(e)(1)(i)-1", by_cite.get("comment 8(e)(1)-1", []), by_cite)
+
+    def test_consolidated_unverified_block_covers_inline_mentions(self):
+        sample = (
+            "## Brokered Deposit Waiver\n"
+            "Prairie State Bank must apply under 12 CFR § 303.243 and 12 U.S.C. § 1831f. "
+            "The filing under § 303.243(b) is distinct from the rate cap in 12 CFR § 337.7.\n\n"
+            "## Unverified Authorities Requiring Counsel Check\n"
+            "- 12 CFR § 303.243 [UNVERIFIED — COUNSEL CHECK]\n"
+            "- 12 U.S.C. § 1831f [UNVERIFIED — COUNSEL CHECK]\n"
+        )
+        report = legal_lint.lint_text(sample, "test_consolidated_tags", self.corpus_dir, "general")
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(report["unverified_citations"], [])
+        self.assertGreaterEqual(report["unverified_tagged_count"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

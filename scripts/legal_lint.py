@@ -498,6 +498,78 @@ def untagged_citations(line: str, cites: list[Citation]) -> list[Citation]:
     return untagged
 
 
+def _covered_by_tagged(cite: Citation, tagged_cites: list[Citation]) -> bool:
+    """True if any `[UNVERIFIED...]` tagged citation in the document covers `cite`."""
+    for tagged in tagged_cites:
+        if tagged.covers(cite):
+            return True
+        if not cite.title and tagged._replace(title="").covers(cite):
+            return True
+    return False
+
+
+def suggest_comment_keys(
+    raw_prefix: str,
+    comment_index: set[str],
+    *,
+    explicit_num: str | None = None,
+    max_results: int = 4,
+) -> list[str]:
+    """Return deterministic `comment <key>` suggestions from `comment_index`."""
+    if not comment_index or not raw_prefix:
+        return []
+    m = re.match(r"^(?P<sec>\d+[a-z]?)(?P<pins>(?:\([a-z0-9]+\))+)$", raw_prefix.strip().lower())
+    if not m:
+        return []
+    sec = m.group("sec")
+    pins = re.findall(r"\(([a-z0-9]+)\)", m.group("pins"))
+    suggestions: list[str] = []
+
+    def _add(label: str) -> None:
+        if label not in suggestions:
+            suggestions.append(label)
+
+    # Case 1: Malformed citation with no `-<num>` (e.g., `8(c)(2)(1)` -> `8(c)(2)-1`)
+    if explicit_num is None and len(pins) >= 2:
+        last = pins[-1]
+        if last.isdigit():
+            cand = f"{sec}{''.join(f'({p})' for p in pins[:-1])}-{last}"
+            if cand in comment_index:
+                _add(f"comment {cand}")
+            else:
+                base = f"{sec}{''.join(f'({p})' for p in pins[:-1])}("
+                for key in sorted(comment_index):
+                    if key.startswith(base) and key.endswith(f"-{last}"):
+                        _add(f"comment {key}")
+        elif len(pins) >= 3 and pins[-2].isdigit():
+            cand = f"{sec}{''.join(f'({p})' for p in pins[:-2])}-{pins[-2]}"
+            if cand in comment_index:
+                _add(f"comment {cand}.{last}")
+
+    # Case 2: Well-formed prefix with missing intermediate pin, e.g., `8(e)(1)-1` -> `8(e)(1)(i)-1`
+    if explicit_num is not None:
+        base_child = f"{raw_prefix.lower()}("
+        for key in sorted(comment_index):
+            if key.startswith(base_child) and key.endswith(f"-{explicit_num}"):
+                _add(f"comment {key}")
+
+    # Case 3: Fallback to closest matching keys under the same section/prefix
+    if not suggestions:
+        for depth in range(len(pins), 0, -1):
+            pref = f"{sec}{''.join(f'({p})' for p in pins[:depth])}"
+            matches = sorted(
+                k for k in comment_index if k.startswith(f"{pref}-") or k.startswith(f"{pref}(")
+            )
+            if matches:
+                for key in matches:
+                    _add(f"comment {key}")
+                    if len(suggestions) >= max_results:
+                        break
+                break
+
+    return suggestions[:max_results]
+
+
 def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict:
     lines = text.splitlines()
     corpus_text, corpus_files, section_index, comment_index = load_corpus_data(corpus_dir)
@@ -506,6 +578,28 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
     placeholders: list[dict] = []
     pipeline_leakage: list[dict] = []
     unverified_tagged_count = 0
+
+    # Pre-pass: collect document-level `[UNVERIFIED...]` tagged citations/comments so a
+    # consolidated Verification Block covers repeated inline mentions without tag spam.
+    doc_tagged_cites: list[Citation] = []
+    doc_tagged_comments: set[str] = set()
+    for line in lines:
+        all_cites = find_citations(line)
+        if all_cites:
+            untagged_starts = {c.start for c in untagged_citations(line, all_cites)}
+            for c in all_cites:
+                if c.start not in untagged_starts:
+                    doc_tagged_cites.append(c)
+        if comment_index:
+            for cm in COMMENT_CITE_RE.finditer(line):
+                prefix_low = cm.group("prefix").lower()
+                keys = [f"{prefix_low}-{cm.group('num')}"]
+                pos = cm.end()
+                while cont := COMMENT_CONT_RE.match(line, pos):
+                    keys.append(f"{prefix_low}-{cont.group('num')}")
+                    pos = cont.end()
+                if re.match(r"[\s*.,:;)]*\[unverified\b", line[pos : pos + 40], re.IGNORECASE):
+                    doc_tagged_comments.update(keys)
 
     for idx, line in enumerate(lines, start=1):
         for ph in PLACEHOLDER_RE.finditer(line):
@@ -525,6 +619,8 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
             if ok:
                 if cite not in verified_citations:
                     verified_citations.append(cite)
+            elif _covered_by_tagged(found, doc_tagged_cites):
+                unverified_tagged_count += 1
             else:
                 entry = {"line": idx, "citation": cite}
                 if reason:
@@ -535,27 +631,33 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
             for cm in COMMENT_CITE_RE.finditer(line):
                 prefix_raw = cm.group("prefix")
                 prefix_low = prefix_raw.lower()
-                items = [(f"{prefix_low}-{cm.group('num')}", cm.group(0).strip())]
+                items = [(f"{prefix_low}-{cm.group('num')}", cm.group(0).strip(), cm.group("num"))]
                 pos = cm.end()
                 while cont := COMMENT_CONT_RE.match(line, pos):
                     num = cont.group("num")
-                    items.append((f"{prefix_low}-{num}", f"comment {prefix_raw}-{num}"))
+                    items.append((f"{prefix_low}-{num}", f"comment {prefix_raw}-{num}", num))
                     pos = cont.end()
                 valid_comment_spans.append((cm.start(), pos))
                 after = line[pos : pos + 40]
                 if re.match(r"[\s*.,:;)]*\[unverified\b", after, re.IGNORECASE):
                     unverified_tagged_count += len(items)
                     continue
-                for key, label in items:
+                for key, label, num in items:
                     if key in comment_index:
                         if label not in verified_citations:
                             verified_citations.append(label)
+                    elif key in doc_tagged_comments:
+                        unverified_tagged_count += 1
                     else:
-                        unverified_citations.append({
+                        entry = {
                             "line": idx,
                             "citation": label,
                             "reason": f"Official Interpretation comment '{key}' not found in corpus Supplement I",
-                        })
+                        }
+                        suggestions = suggest_comment_keys(prefix_raw, comment_index, explicit_num=num)
+                        if suggestions:
+                            entry["did_you_mean"] = suggestions
+                        unverified_citations.append(entry)
             for bad in MALFORMED_COMMENT_CITE_RE.finditer(line):
                 if any(s <= bad.start() < e for s, e in valid_comment_spans):
                     continue
@@ -563,11 +665,15 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
                 if re.match(r"[\s*.,:;)]*\[unverified\b", after, re.IGNORECASE):
                     unverified_tagged_count += 1
                     continue
-                unverified_citations.append({
+                entry = {
                     "line": idx,
                     "citation": bad.group(0).strip(),
                     "reason": "malformed Official Interpretation citation (missing '-<num>' comment number, e.g. 'comment 8(a)-3', not 'comment 8(a)(3)')",
-                })
+                }
+                suggestions = suggest_comment_keys(bad.group("prefix"), comment_index)
+                if suggestions:
+                    entry["did_you_mean"] = suggestions
+                unverified_citations.append(entry)
 
     missing_sections: list[str] = []
     if mode == "readiness":
