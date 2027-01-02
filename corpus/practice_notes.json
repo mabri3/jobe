@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "id": "regf_1006_42_esign_scope",
+      "authority_id": "12cfr:1006.42",
+      "subsection": "",
+      "title": "E-SIGN Consent Scope — § 1006.34(a)(1)(i)(A) vs. (B)",
+      "trigger_keywords": ["email", "electronic", "hyperlink", "e-sign", "text", "sms"],
+      "check": "Identify whether the electronic validation notice is sent in the initial communication (§ 1006.34(a)(1)(i)(A)) or within five days after the initial communication (§ 1006.34(a)(1)(i)(B)).",
+      "rule": "Section 1006.42(b) requires E-SIGN § 101(c) (15 U.S.C. 7001(c)) consent strictly for § 1006.34(a)(1)(i)(B) notices and § 1006.38(c)/(d)(2)(i) disclosures. Because § 1006.34(a)(1)(ii) permits oral initial validation, an initial-communication email under § 1006.34(a)(1)(i)(A) is governed by § 1006.42(a)(1), § 1006.6(d)(4), and § 1006.6(e).",
+      "output": "For a § 1006.34(a)(1)(i)(A) initial-communication email, state that E-SIGN consent applies only to § 1006.34(a)(1)(i)(B) follow-up notices, and evaluate the email strictly under § 1006.42(a)(1) (actual notice and a form the consumer can keep and access later — flagging a bare hyperlink alone as high risk and recommending the full notice in the email body or an attachment)."
+    },
+    {
+      "id": "regf_1006_2h_commercial_guaranty",
+      "authority_id": "12cfr:1006.2",
+      "subsection": "(h)",
+      "title": "Commercial Obligations and Personal Guaranties",
+      "trigger_keywords": ["commercial", "business", "llc", "corp", "equipment", "guarant", "lease"],
+      "check": "Verify both prongs of 'debt' under § 1006.2(h) and Official Interpretation 2(h)-1: (1) a natural-person obligor ('consumer') AND (2) a transaction primarily for personal, family, or household purposes.",
+      "rule": "Regulation F coverage requires both prongs together; a personal guaranty by an individual leaves a business-purpose obligation outside § 1006.2(h).",
+      "output": "Classify a commercial or LLC obligation as outside Regulation F coverage unless both a natural-person obligor AND a primarily personal, family, or household purpose are present."
+    },
+    {
+      "id": "regf_1006_2i_false_name_creditor",
+      "authority_id": "12cfr:1006.2",
+      "subsection": "(i)",
+      "title": "False-Name Creditor Coverage vs. Employee Alias",
+      "trigger_keywords": ["in-house", "own name", "assumed name", "department", "trade name", "brand", "group", "alias", "creditor"],
+      "check": "Check whether a creditor collecting its own debts uses a department, brand, or assumed name other than its own legal name that suggests a third party is collecting.",
+      "rule": "Using a third-party-sounding name removes the § 1006.2(i)(2)(i) employee exclusion ('in the creditor's name'), and the 'Notwithstanding paragraph (i)(2)(vi)' clause in § 1006.2(i)(1) overrides the § 1006.2(i)(2)(vi)(B) originator exclusion. Section 1006.18(f) covers only an individual employee's traceable alias.",
+      "output": "Classify the creditor as a covered 'debt collector' for all communications under that assumed name and hold that conclusion consistently throughout the memo and Items for Counsel Review."
+    },
+    {
+      "id": "regf_1006_100_retention_clocks",
+      "authority_id": "12cfr:1006.100",
+      "subsection": "",
+      "title": "Record Retention Clocks — Last Collection Activity vs. Call Recordings",
+      "trigger_keywords": ["retain", "retention", "purge", "delete", "record", "recording", "log", "archive"],
+      "check": "Separate general compliance records (§ 1006.100(a)) from telephone call recordings (§ 1006.100(b)) and identify each retention trigger date.",
+      "rule": "Section 1006.100(a) mandates keeping compliance records (including call logs) until three years after the debt collector's last collection activity on the debt (rather than account closure or return). Section 1006.100(b) mandates keeping each call recording for three years after the date of that call; because each call is collection activity, the recording's three-year period ends on or before the § 1006.100(a) three-year period.",
+      "output": "State both three-year clocks separately with their exact statutory trigger dates."
+    }
+  ]
+}

@@ -55,16 +55,13 @@ class TestMemoPatcher(unittest.TestCase):
         res = memo_patcher.apply_memo_patches(SAMPLE_MEMO, patches, corpus_dir=self.corpus_dir)
         self.assertEqual(res["summary"]["fixed"], 1)
         self.assertEqual(res["summary"]["not_found"], 0)
-        # Markdown table must be preserved byte-for-byte
         self.assertIn("| Misrepresentation | 12 CFR § 328.102(b)(5)(iv) | Violated |", res["patched_text"])
         self.assertIn("| Waiver filing | 12 CFR § 303.243 | Required |", res["patched_text"])
-        # Section coverage must mark § 2 CHANGED and §§ 1, 3, 4 UNCHANGED
         by_sec = {row["heading"]: row["status"] for row in res["section_coverage"]}
         self.assertEqual(by_sec["## 2. Pass-Through Insurance"], "CHANGED")
-        self.assertEqual(by_sec["## 1. Executive Summary"], "UNCHANGED")
-        self.assertEqual(by_sec["## 3. Brokered Deposits"], "UNCHANGED")
-        self.assertEqual(by_sec["## 4. Regulation DD"], "UNCHANGED")
-        # Provision scan returns occurrence
+        self.assertEqual(by_sec["## 1. Executive Summary"], "UNCHANGED (not patched)")
+        self.assertEqual(by_sec["## 3. Brokered Deposits"], "UNCHANGED (not patched)")
+        self.assertEqual(by_sec["## 4. Regulation DD"], "UNCHANGED (not patched)")
         self.assertTrue(res["provision_occurrences"]["330.5(b)(1)"])
 
     def test_stale_terms_downgrades_to_partly_fixed_when_claim_survives(self):
@@ -116,6 +113,74 @@ class TestMemoPatcher(unittest.TestCase):
         self.assertIn("**Status:** Draft — Pending Counsel Verification", res["patched_text"])
         self.assertTrue(res["header_updates"])
         self.assertEqual(res["lint"]["status"], "PASS", res["lint"])
+
+    def test_plain_numbered_headings_table_status_bare_cite_diff_and_orphans(self):
+        plain_memo = (
+            "| Field | Value |\n"
+            "|---|---|\n"
+            "| **Status** | Final |\n\n"
+            "0. BOTTOM LINE\n"
+            "Waiver required under § 303.243(b).\n\n"
+            "2.2 FDIC Misrepresentation\n"
+            "Applies under 12 CFR § 328.102(b)(5).\n\n"
+            "4.3 Rate Cap\n"
+            "Applies under 12 CFR § 337.7.\n"
+        )
+        patches = [
+            {
+                "id": "P1",
+                "find": "Waiver required under § 303.243(b).",
+                "replace": "Waiver required under 12 CFR § 303.243(b).",
+            },
+            {
+                "id": "P2",
+                "find": "Applies under 12 CFR § 337.7.",
+                "replace": (
+                    "Applies under 12 CFR § 337.7.\n\n"
+                    "## Unverified Authorities Requiring Counsel Check\n"
+                    "- 12 CFR § 303.243(b) [UNVERIFIED — COUNSEL CHECK]\n"
+                    "- 15 U.S.C. § 77j [UNVERIFIED — COUNSEL CHECK]\n"
+                ),
+            },
+        ]
+        res = memo_patcher.apply_memo_patches(plain_memo, patches, corpus_dir=self.corpus_dir)
+        by_sec = {row["heading"]: row["status"] for row in res["section_coverage"]}
+        self.assertEqual(by_sec["0. BOTTOM LINE"], "CHANGED", by_sec)
+        self.assertEqual(by_sec["2.2 FDIC Misrepresentation"], "UNCHANGED (not patched)", by_sec)
+        self.assertEqual(by_sec["4.3 Rate Cap"], "CHANGED", by_sec)
+        # Table status cell must normalize to Draft — Pending Counsel Verification
+        self.assertIn("| **Status** | Draft — Pending Counsel Verification |", res["patched_text"])
+        # § 303.243(b) -> 12 CFR § 303.243(b) must NOT appear as a false "added" citation
+        self.assertFalse(any("303.243(b)" in c for c in res["citation_diff"]["added"]), res["citation_diff"])
+        # 15 U.S.C. § 77j only appears in the closing block, so it must be flagged as orphaned
+        self.assertIn("15 U.S.C. § 77j", res["orphaned_unverified_citations"])
+        self.assertFalse(any("303.243" in c for c in res["orphaned_unverified_citations"]))
+
+    def test_skip_lint_omits_lint_report(self):
+        patches = [{"id": "P1", "find": "pass-through insurance fails.", "replace": "pass-through insurance is conditional."}]
+        res = memo_patcher.apply_memo_patches(
+            SAMPLE_MEMO, patches, corpus_dir=self.corpus_dir, skip_lint=True
+        )
+        self.assertEqual(res["summary"]["fixed"], 1)
+        self.assertNotIn("lint", res)
+
+    def test_midline_status_final_header_normalizes(self):
+        collapsed_memo = (
+            "Prepared for: Compliance & Legal Review Subject: VeloCash Review Status: Final\n\n"
+            "## 1. Summary\n"
+            "Under 12 CFR § 303.243, a waiver may be needed.\n"
+        )
+        patches = [
+            {
+                "id": "P1",
+                "find": "12 CFR § 303.243",
+                "replace": "12 CFR § 303.243 [UNVERIFIED — COUNSEL CHECK]",
+            }
+        ]
+        res = memo_patcher.apply_memo_patches(collapsed_memo, patches, corpus_dir=self.corpus_dir)
+        self.assertIn("Status: Draft — Pending Counsel Verification", res["patched_text"])
+        self.assertNotIn("Status: Final", res["patched_text"])
+        self.assertTrue(res["header_updates"])
 
 
 if __name__ == "__main__":

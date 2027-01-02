@@ -28,6 +28,7 @@ class TestRegistry(unittest.TestCase):
             set(pt.TOOL_REGISTRY),
             {
                 "search_corpus",
+                "list_part_sections",
                 "expand_one_hop",
                 "get_authority_outline",
                 "load_authority_bundle",
@@ -610,6 +611,98 @@ class TestCarveOutWarning(unittest.TestCase):
             parsed = json.loads(out["payload"])
             self.assertIn("carve_out_warning", parsed)
             self.assertIn("12cfr:1026.9(g)", parsed["carve_out_warning"])
+
+    def test_apply_memo_patches_not_truncated_above_64kb(self):
+        big_draft = "## 1. Analysis\n" + ("A" * 70000) + "\nOLD_PHRASE\n## 2. Tail\nEND_MARKER"
+        out = pt.execute_tool(
+            "apply_memo_patches",
+            {
+                "draft_text": big_draft,
+                "patches": [
+                    {
+                        "id": "P1",
+                        "section": "1. Analysis",
+                        "find": "OLD_PHRASE",
+                        "replace": "NEW_PHRASE",
+                        "reason": "test oversized payload",
+                    }
+                ],
+                "skip_lint": True,
+            },
+            {"corpus_dir": None, "db_path": None},
+        )
+        self.assertEqual(out["status"], "ok")
+        self.assertFalse(out["truncated"])
+        self.assertGreater(len(out["payload"]), pt._MAX_PAYLOAD_CHARS)
+        parsed = json.loads(out["payload"])
+        self.assertIn("NEW_PHRASE", parsed["patched_text"])
+        self.assertTrue(parsed["patched_text"].endswith("END_MARKER"))
+
+
+class TestContextBudgetFixes(unittest.TestCase):
+    def test_subsection_without_matching_commentary_returns_empty_not_full(self):
+        with tempfile.TemporaryDirectory() as td:
+            interp = (
+                "#### 14(b) Repeated or Continuous Calls\n" + ("B" * 20000)
+            )
+            bundle = {
+                "primary": {"authority_id": "12cfr:1006.14(c)", "body": "(c) Multiple debts."},
+                "interpretations": [{"body": interp}],
+            }
+            stub = types.SimpleNamespace(load_authority_bundle=lambda conn, aid: bundle)
+            with mock.patch.dict(sys.modules, {"authority_index": stub}):
+                out = pt.execute_tool(
+                    "load_authority_bundle",
+                    {"authority_id": "12cfr:1006.14", "subsection": "(c)"},
+                    make_ctx(td),
+                )
+            parsed = json.loads(out["payload"])
+            self.assertEqual(parsed["interpretations"], [])
+            self.assertIn("interpretations_notice", parsed)
+            self.assertIn("12cfr:1006.14(c)", parsed["interpretations_notice"])
+
+    def test_full_section_omits_large_commentary_and_schema_hides_escape_hatch(self):
+        props = pt.TOOL_REGISTRY["load_authority_bundle"]["input_schema"]["properties"]
+        self.assertNotIn("include_interpretations", props)
+        with tempfile.TemporaryDirectory() as td:
+            interp = "#### 14(b) Calls\n" + ("X" * 15000)
+            bundle = {
+                "primary": {"authority_id": "12cfr:1006.14", "body": "Short primary."},
+                "interpretations": [{"body": interp}],
+            }
+            stub = types.SimpleNamespace(load_authority_bundle=lambda conn, aid: bundle)
+            with mock.patch.dict(sys.modules, {"authority_index": stub}):
+                out = pt.execute_tool(
+                    "load_authority_bundle",
+                    {"authority_id": "12cfr:1006.14", "include_interpretations": True},
+                    make_ctx(td),
+                )
+            parsed = json.loads(out["payload"])
+            self.assertEqual(parsed["interpretations"], [])
+            self.assertIn("interpretations_omitted_notice", parsed)
+            self.assertNotIn("include_interpretations=True", parsed["interpretations_omitted_notice"])
+
+    def test_shared_definitions_deduplicated_across_session(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = make_ctx(td)
+            ctx["sent_definition_ids"] = set()
+            bundle = {
+                "primary": {"authority_id": "12cfr:1006.1(c)", "body": "(c) Scope."},
+                "interpretations": [],
+                "local_definitions": [{"authority_id": "12cfr:1006.2", "body": "D" * 6000}],
+            }
+            stub = types.SimpleNamespace(load_authority_bundle=lambda conn, aid: bundle)
+            with mock.patch.dict(sys.modules, {"authority_index": stub}):
+                first = json.loads(
+                    pt.execute_tool("load_authority_bundle", {"authority_id": "12cfr:1006.1(c)"}, ctx)["payload"]
+                )
+                second = json.loads(
+                    pt.execute_tool("load_authority_bundle", {"authority_id": "12cfr:1006.14(c)"}, ctx)["payload"]
+                )
+            self.assertEqual(len(first["local_definitions"]), 1)
+            self.assertNotIn("omitted_duplicate_definitions", first)
+            self.assertEqual(second["local_definitions"], [])
+            self.assertEqual(second["omitted_duplicate_definitions"], ["12cfr:1006.2"])
 
 
 if __name__ == "__main__":

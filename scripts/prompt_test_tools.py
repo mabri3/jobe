@@ -145,17 +145,73 @@ def _filter_interpretations_for_subsection(
     return matched
 
 
+def _extract_paragraph_title(body: str) -> str:
+    """Extract the CFR/U.S.C. run-in paragraph title (e.g. '*Notification of board of directors.*')."""
+    if not body:
+        return ""
+    first_chunk = body[:300].strip()
+    m = re.match(
+        r"^(?:#+\s*)?(?:\([a-zA-Z0-9]+\)\s*){1,2}[“\"]?\*([^*\n]{2,120})\*",
+        first_chunk,
+    )
+    if m:
+        return m.group(1).strip().rstrip(".:—–-")
+    m2 = re.match(r"^(?:\([a-zA-Z0-9]+\)\s*)([A-Z][^.\n]{2,90})\.", first_chunk)
+    if m2:
+        return m2.group(1).strip()
+    return ""
+
+
+def _extract_sub_headings(parent_sub: str, body: str) -> List[dict]:
+    """Extract second-level `(1)`, `(2)`, ... titles (or 140-char previews if untitled) from large subsections."""
+    if not body or len(body) < 1800:
+        return []
+    subs: List[dict] = []
+    seen: set[str] = set()
+    for m in re.finditer(
+        r"(?m)(?:^\s*|[—–-]\s*)\((\d{1,2})\)(?:\([ivxlcdm]+\))?\s+([^\n]{3,220})",
+        body,
+    ):
+        num = m.group(1)
+        if num in seen:
+            continue
+        rest = m.group(2).strip()
+        seen.add(num)
+        tm = re.match(r"^[“\"]?\*([^*\n]{2,120})\*", rest)
+        if tm:
+            title = tm.group(1).strip().rstrip(".:—–-")
+            subs.append({"sub": f"{parent_sub}({num})", "title": title})
+        else:
+            preview = re.sub(r"\s+", " ", rest[:140]).strip()
+            subs.append({"sub": f"{parent_sub}({num})", "title": "", "preview": preview})
+    return subs[:24]
+
+
 def _list_subsection_outline(conn: sqlite3.Connection, base_authority_id: str) -> List[dict]:
-    """Return child subsection rows and char counts for a parent section."""
+    """Return child subsection rows with real CFR paragraph titles, untitled previews, sub-headings, and char counts."""
     rows = conn.execute(
-        "SELECT authority_id, heading, length(body) FROM authorities "
+        "SELECT authority_id, heading, body FROM authorities "
         "WHERE authority_id LIKE ? ORDER BY authority_id",
         (f"{base_authority_id}(%",),
     ).fetchall()
-    return [
-        {"authority_id": r[0], "heading": r[1] or "", "chars": int(r[2] or 0)}
-        for r in rows
-    ]
+    out: List[dict] = []
+    for aid, heading, body in rows:
+        body_str = body or ""
+        title = _extract_paragraph_title(body_str)
+        sub_tag = aid[len(base_authority_id) :] if aid.startswith(base_authority_id) else ""
+        entry: Dict[str, Any] = {
+            "authority_id": aid,
+            "heading": heading or "",
+            "title": title,
+            "chars": len(body_str),
+        }
+        if not title and body_str:
+            entry["preview"] = re.sub(r"\s+", " ", body_str[:220]).strip()
+        sub_heads = _extract_sub_headings(sub_tag, body_str)
+        if sub_heads:
+            entry["sub_headings"] = sub_heads
+        out.append(entry)
+    return out
 
 
 def _resolve_authority_id(
@@ -286,6 +342,88 @@ def _infer_hit_authority_id(
     return None
 
 
+_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "under", "into", "about",
+    "are", "was", "were", "have", "has", "not", "but", "can", "may", "must", "shall",
+    "rule", "rules", "law", "act", "section", "part", "cfr", "usc", "title", "requirements",
+})
+
+
+def _query_terms(query: str) -> List[str]:
+    raw = re.findall(r"[a-z0-9]{2,}", str(query or "").lower())
+    terms: List[str] = []
+    for t in raw:
+        if t in _STOPWORDS:
+            continue
+        if t not in terms:
+            terms.append(t)
+        # Also stem simple plural and hyphen-stripped forms (e.g. 'e-sign' -> 'esign', 'numbers' -> 'number')
+        if len(t) > 4 and t.endswith("s") and not t.endswith("ss"):
+            stem = t[:-1]
+            if stem not in terms:
+                terms.append(stem)
+    # Catch hyphenated acronyms like E-SIGN -> esign
+    for m in re.findall(r"\b([a-z]{1,2})-([a-z]{2,})\b", str(query or "").lower()):
+        joined = m[0] + m[1]
+        if joined not in terms:
+            terms.append(joined)
+    return terms[:12]
+
+
+def _search_authority_headings(conn: sqlite3.Connection, query: str, limit: int = 8) -> List[dict]:
+    """Score top-level primary authorities by heading/path/body token match to rescue BM25 misses."""
+    terms = _query_terms(query)
+    if not terms:
+        return []
+    try:
+        rows = conn.execute(
+            "SELECT authority_id, heading, document_path, body FROM authorities "
+            "WHERE (paragraph_path IS NULL OR paragraph_path = '') "
+            "AND (interpretation_of_id IS NULL OR interpretation_of_id = '') "
+            "AND source_type IN ('regulation', 'statute')"
+        ).fetchall()
+    except Exception:
+        return []
+    scored = []
+    for aid, heading, doc_path, body in rows:
+        head_low = (heading or "").lower()
+        path_low = (doc_path or "").lower()
+        body_low = (body or "")[:4000].lower()
+        score = 0.0
+        head_hits = 0
+        path_tokens = set(re.findall(r"[a-z0-9]{2,}", path_low))
+        for t in terms:
+            if t in head_low:
+                score += 5.0
+                head_hits += 1
+            elif t in path_tokens:
+                score += 8.0
+                head_hits += 1
+            elif t in path_low:
+                score += 3.5
+                head_hits += 1
+            elif t in body_low:
+                score += 1.5
+        # Require at least one heading/path match OR >= 3 body term matches
+        if head_hits >= 1 and score >= 5.0:
+            scored.append((score, aid, heading or "", doc_path or "", (body or "")[:260]))
+        elif head_hits == 0 and score >= min(len(terms), 3) and len(terms) >= 2:
+            scored.append((score, aid, heading or "", doc_path or "", (body or "")[:260]))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    out = []
+    for score, aid, heading, doc_path, snip in scored[:limit]:
+        out.append({
+            "bucket": "primary",
+            "doc": Path(doc_path).parent.name if doc_path else "",
+            "path": doc_path,
+            "heading": heading,
+            "snippet": re.sub(r"\s+", " ", snip).strip(),
+            "authority_id": aid,
+            "heading_match_score": round(score, 2),
+        })
+    return out
+
+
 def exec_search_corpus(args, ctx) -> dict:
     if _missing_db(ctx):
         return {"error": _MISSING_DB_MESSAGE}
@@ -293,17 +431,19 @@ def exec_search_corpus(args, ctx) -> dict:
 
     conn = sqlite3.connect(_db_path(ctx))
     try:
+        top_n = int(args.get("top", args.get("top_n", 6)))
+        bucket = args.get("bucket")
         result = search_corpus.hybrid_search(
             conn,
             args["query"],
-            bucket=args.get("bucket"),
+            bucket=bucket,
             doc=args.get("doc"),
-            top=int(args.get("top", 6)),
+            top=top_n,
             embed_url=None,
             embed_model="nomic-embed-text",
             no_expand=True,
         )
-        hits = []
+        raw_hits = []
         for h in result.get("hits", []):
             item = dict(h) if isinstance(h, dict) else h
             if isinstance(item, dict) and not item.get("authority_id"):
@@ -315,8 +455,149 @@ def exec_search_corpus(args, ctx) -> dict:
                         item["authority_id"] = inferred
                 except Exception:
                     pass
-            hits.append(item)
+            raw_hits.append(item)
+
+        # Deduplicate by authority_id so one section cannot consume multiple slots.
+        seen_auth: set[str] = set()
+        primary_hits: List[dict] = []
+        other_hits: List[dict] = []
+        for item in raw_hits:
+            if not isinstance(item, dict):
+                continue
+            aid = item.get("authority_id")
+            if aid:
+                if aid in seen_auth:
+                    continue
+                seen_auth.add(aid)
+                primary_hits.append(item)
+            else:
+                other_hits.append(item)
+
+        # Blend top heading/path-matched primary authorities to rescue BM25 misses when embeddings are offline.
+        if not args.get("doc") and (not bucket or bucket == "primary"):
+            head_hits = _search_authority_headings(conn, args["query"], limit=max(4, top_n))
+            # Insert strong heading/path matches (score >= 7.0) near the front, others after BM25 primary hits
+            strong_head = [h for h in head_hits if h["authority_id"] not in seen_auth and h["heading_match_score"] >= 7.0]
+            other_head = [h for h in head_hits if h["authority_id"] not in seen_auth and h["heading_match_score"] < 7.0]
+            for h in strong_head + other_head:
+                seen_auth.add(h["authority_id"])
+            primary_hits = primary_hits[:2] + strong_head + primary_hits[2:] + other_head
+
+        if not bucket:
+            hits = (primary_hits + other_hits)[:top_n]
+        else:
+            hits = (primary_hits + other_hits)[:top_n]
         return {"mode": result.get("mode"), "hits": hits}
+    finally:
+        conn.close()
+
+
+_REGULATION_NAMES: Dict[tuple[str, str], str] = {
+    ("12", "21"): "OCC BSA/SAR Rules (12 CFR Part 21)",
+    ("12", "229"): "Regulation CC (Expedited Funds Availability)",
+    ("12", "328"): "FDIC Official Sign and Advertising Rules (12 CFR Part 328)",
+    ("12", "330"): "FDIC Deposit Insurance Coverage Rules (12 CFR Part 330)",
+    ("12", "337"): "FDIC Unsafe and Unsound Banking Practices (12 CFR Part 337)",
+    ("12", "353"): "FDIC Suspicious Activity Reports (12 CFR Part 353)",
+    ("12", "360"): "FDIC Resolution and Receivership Rules (12 CFR Part 360)",
+    ("12", "1002"): "Regulation B (ECOA)",
+    ("12", "1005"): "Regulation E (EFTA)",
+    ("12", "1006"): "Regulation F (FDCPA)",
+    ("12", "1016"): "Regulation P (GLBA Privacy)",
+    ("12", "1022"): "Regulation V (FCRA)",
+    ("12", "1026"): "Regulation Z (TILA)",
+    ("12", "1030"): "Regulation DD (TISA)",
+    ("16", "314"): "FTC Safeguards Rule (16 CFR Part 314)",
+    ("16", "444"): "FTC Credit Practices Rule (16 CFR Part 444)",
+    ("16", "681"): "FTC Identity Theft Red Flags Rule (16 CFR Part 681)",
+    ("17", "230"): "SEC Securities Act Rules (17 CFR Part 230)",
+    ("31", "1010"): "FinCEN BSA General Provisions (31 CFR Part 1010)",
+    ("31", "1020"): "FinCEN BSA Rules for Banks (31 CFR Part 1020)",
+    ("31", "1022"): "FinCEN BSA Rules for MSBs (31 CFR Part 1022)",
+    ("47", "64"): "FCC TCPA Rules (47 CFR Part 64)",
+}
+
+
+def _regulation_name_for_authority(authority_id: str, title: str = "", part: str = "") -> str:
+    """Return canonical Regulation / Statute name for an authority_id or (title, part)."""
+    aid = str(authority_id or "").lower()
+    if title and part and (str(title), str(part)) in _REGULATION_NAMES:
+        return _REGULATION_NAMES[(str(title), str(part))]
+    m_cfr = re.match(r"^(\d+)cfr:(\d+)\.", aid)
+    if m_cfr:
+        return _REGULATION_NAMES.get((m_cfr.group(1), m_cfr.group(2)), "")
+    if aid.startswith("15usc:1681"):
+        return "Fair Credit Reporting Act (FCRA)"
+    if aid.startswith("15usc:700"):
+        return "Electronic Signatures in Global and National Commerce Act (E-SIGN)"
+    return ""
+
+
+def exec_list_part_sections(args, ctx) -> dict:
+    """Return the Table of Contents (all top-level sections + headings) for a CFR Part or U.S.C. Title/Prefix."""
+    if _missing_db(ctx):
+        return {"error": _MISSING_DB_MESSAGE}
+    raw_part = str(args.get("part") or "").strip()
+    if not raw_part:
+        return {"error": "part is required (e.g., '1016', '12 CFR Part 1016', '31 CFR 1010', '15 USC 7001')"}
+    raw_title = str(args.get("title") or "").strip()
+    # Parse optional title + part/section prefix
+    m_cfr = re.search(r"(?:(\d+)\s*[-_\s]*c\.?\s*f\.?\s*r\.?\s*(?:part\s*)?)?(\d{2,4})\b", raw_part, re.I)
+    m_usc = re.search(r"(\d+)\s*[-_\s]*u\.?\s*s\.?\s*c\.?", raw_part, re.I)
+    title_filter = raw_title or (m_usc.group(1) if m_usc else (m_cfr.group(1) if m_cfr and m_cfr.group(1) else ""))
+    part_num = m_cfr.group(2) if m_cfr else re.sub(r"[^0-9]", "", raw_part)
+
+    conn = sqlite3.connect(_db_path(ctx))
+    try:
+        if m_usc:
+            sql = (
+                "SELECT authority_id, heading, length(body) FROM authorities "
+                "WHERE source_type = 'statute' AND title = ? "
+                "AND (paragraph_path IS NULL OR paragraph_path = '') "
+                "ORDER BY authority_id"
+            )
+            rows = conn.execute(sql, (title_filter,)).fetchall()
+        else:
+            if title_filter:
+                sql = (
+                    "SELECT authority_id, heading, length(body) FROM authorities "
+                    "WHERE source_type = 'regulation' AND title = ? AND part = ? "
+                    "AND (paragraph_path IS NULL OR paragraph_path = '') "
+                    "AND (interpretation_of_id IS NULL OR interpretation_of_id = '')"
+                )
+                rows = conn.execute(sql, (title_filter, part_num)).fetchall()
+            else:
+                sql = (
+                    "SELECT authority_id, heading, length(body) FROM authorities "
+                    "WHERE source_type = 'regulation' AND part = ? "
+                    "AND (paragraph_path IS NULL OR paragraph_path = '') "
+                    "AND (interpretation_of_id IS NULL OR interpretation_of_id = '')"
+                )
+                rows = conn.execute(sql, (part_num,)).fetchall()
+
+        def _sec_sort_key(row):
+            aid = row[0] or ""
+            m = re.search(r"\.(\d+)([a-z]*)$", aid)
+            if m:
+                return (0, int(m.group(1)), m.group(2), aid)
+            return (1, 0, "", aid)
+
+        rows.sort(key=_sec_sort_key)
+        sections = [
+            {"authority_id": aid, "heading": heading or "", "chars": int(chars or 0)}
+            for aid, heading, chars in rows
+        ]
+        reg_name = _regulation_name_for_authority(
+            sections[0]["authority_id"] if sections else "", title_filter, part_num
+        )
+        out: Dict[str, Any] = {
+            "part": raw_part,
+            "count": len(sections),
+            "sections": sections[:150],
+        }
+        if reg_name:
+            out["regulation_name"] = reg_name
+        return out
     finally:
         conn.close()
 
@@ -382,6 +663,69 @@ def _matching_status_entries(
         if not sub_norm or not entry_sub or sub_norm.startswith(entry_sub) or entry_sub.startswith(sub_norm):
             matched.append(entry)
     return matched
+
+
+def _load_practice_notes(ctx) -> List[dict]:
+    corpus_dir = _corpus_dir(ctx)
+    if corpus_dir is None:
+        return []
+    notes_path = corpus_dir / "practice_notes.json"
+    if not notes_path.exists():
+        return []
+    try:
+        data = json.loads(notes_path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    entries = data if isinstance(data, list) else data.get("entries", [])
+    return [e for e in entries if isinstance(e, dict)]
+
+
+def _matching_practice_notes(
+    ctx, base_id: str, subsection: str = "", fact_text: str = ""
+) -> List[dict]:
+    """Return practice_notes.json entries matching base_id, subsection, and optional trigger_keywords."""
+    base_low = str(base_id or "").split("(")[0].lower()
+    if not base_low:
+        return []
+    sub_norm = _normalize_subsection_tag(subsection).lower() if subsection else ""
+    facts_low = str(fact_text or "").lower()
+    matched: List[dict] = []
+    for entry in _load_practice_notes(ctx):
+        entry_id = str(entry.get("authority_id") or "").split("(")[0].lower()
+        if entry_id != base_low:
+            continue
+        entry_sub = _normalize_subsection_tag(entry.get("subsection") or "").lower()
+        if sub_norm and entry_sub and not (sub_norm.startswith(entry_sub) or entry_sub.startswith(sub_norm)):
+            continue
+        keywords = entry.get("trigger_keywords") or []
+        if keywords and facts_low:
+            if not any(str(kw).lower() in facts_low for kw in keywords if str(kw).strip()):
+                continue
+        matched.append(entry)
+    return matched
+
+
+def _format_practice_notes_banner(entries: List[dict]) -> str:
+    blocks: List[str] = []
+    for e in entries:
+        title = str(e.get("title") or e.get("id") or "Practice Note")
+        check = str(e.get("check") or "").strip()
+        rule = str(e.get("rule") or "").strip()
+        output = str(e.get("output") or "").strip()
+        if check or rule or output:
+            lines = [f"**{title}**"]
+            if check:
+                lines.append(f"- **Check:** {check}")
+            if rule:
+                lines.append(f"- **Rule:** {rule}")
+            if output:
+                lines.append(f"- **Output:** {output}")
+            blocks.append("\n".join(lines))
+        else:
+            note = str(e.get("note") or "").strip()
+            if note:
+                blocks.append(f"- **{title}:** {note}")
+    return "\n\n".join(blocks)
 
 
 def _format_currency_banner(entries: List[dict]) -> str:
@@ -487,8 +831,10 @@ def exec_get_authority_outline(args, ctx) -> dict:
         status_hits = _matching_status_entries(ctx, base_id)
         if status_hits:
             out["legal_currency_warnings"] = status_hits
+        reg_name = _regulation_name_for_authority(base_id)
         out.update({
             "authority_id": base_id,
+            "regulation_name": reg_name,
             "heading": primary.get("heading") or "",
             "primary_chars": len(primary_body),
             "interpretations_chars": interp_chars,
@@ -516,7 +862,7 @@ def exec_load_authority_bundle(args, ctx) -> dict:
 
     raw_id = str(args["authority_id"]).strip()
     subsection = _normalize_subsection_tag(args.get("subsection") or "")
-    include_interps = args.get("include_interpretations", True)
+    include_interps_arg = args.get("include_interpretations", None)
     include_defs = args.get("include_definitions", True)
 
     conn = sqlite3.connect(_db_path(ctx))
@@ -524,6 +870,7 @@ def exec_load_authority_bundle(args, ctx) -> dict:
         base_id, extracted_sub = _resolve_authority_id(conn, raw_id)
         if not subsection and extracted_sub:
             subsection = _normalize_subsection_tag(extracted_sub)
+        include_interps = True if include_interps_arg is None else bool(include_interps_arg)
 
         # For top-level subsection like "(b)" or "(e)", query exact subsection row if it exists
         parts = re.findall(r"\([^)]+\)", subsection)
@@ -536,9 +883,39 @@ def exec_load_authority_bundle(args, ctx) -> dict:
             return {"error": "authority_id not found: %s" % raw_id}
 
         result = copy.deepcopy(bundle)
+        reg_name = _regulation_name_for_authority(base_id)
+        if reg_name and isinstance(result.get("primary"), dict):
+            result["primary"]["regulation_name"] = reg_name
+            cur_heading = result["primary"].get("heading") or ""
+            if reg_name.lower() not in cur_heading.lower():
+                result["primary"]["heading"] = f"{cur_heading} [{reg_name}]".strip()
         if not include_defs:
             result.pop("local_definitions", None)
             result.pop("prerequisite_scopes", None)
+        else:
+            sent_defs = _ctx_value(ctx, "sent_definition_ids")
+            if isinstance(sent_defs, set):
+                omitted_ids: List[str] = []
+                for field in ("local_definitions", "prerequisite_scopes"):
+                    items = result.get(field)
+                    if not isinstance(items, list):
+                        continue
+                    kept: List[Any] = []
+                    for item in items:
+                        aid = item.get("authority_id") if isinstance(item, dict) else None
+                        if aid and aid in sent_defs:
+                            if aid not in omitted_ids:
+                                omitted_ids.append(aid)
+                            continue
+                        if aid:
+                            sent_defs.add(aid)
+                        kept.append(item)
+                    result[field] = kept
+                if omitted_ids:
+                    result["omitted_duplicate_definitions"] = omitted_ids
+                    result["definitions_dedup_notice"] = (
+                        "Shared definitions already sent earlier in this session were omitted to preserve context budget."
+                    )
 
         # If a nested paragraph like "(b)(2)" was requested, slice it cleanly from primary body
         if len(parts) >= 2 and isinstance(result.get("primary"), dict):
@@ -549,15 +926,37 @@ def exec_load_authority_bundle(args, ctx) -> dict:
                 result["primary"]["body"] = sliced
                 result["primary"]["sliced_subsection"] = subsection
 
-        # Filter Official Interpretations to the requested subsection when specified
+        # Filter Official Interpretations to the requested subsection when specified.
+        # On full-section loads where Supplement I exceeds 12k chars, return headings only so
+        # 30k-40k char commentaries do not blow out the context window.
         if not include_interps:
             result["interpretations"] = []
         elif subsection:
+            interps = result.get("interpretations") or []
             filtered = _filter_interpretations_for_subsection(
-                result.get("interpretations") or [], base_id, subsection
+                interps, base_id, subsection
             )
-            if filtered:
-                result["interpretations"] = filtered
+            result["interpretations"] = filtered
+            if interps and not filtered:
+                result["interpretations_notice"] = (
+                    f"No Official Interpretation entries match {base_id}{subsection}."
+                )
+        else:
+            interps = result.get("interpretations") or []
+            interp_chars = sum(len(i.get("body") or "") for i in interps if isinstance(i, dict))
+            prim_chars = len((result.get("primary") or {}).get("body") or "") if isinstance(result.get("primary"), dict) else 0
+            if interp_chars > 12000 and prim_chars < 40000:
+                headings: List[str] = []
+                for item in interps:
+                    if isinstance(item, dict) and isinstance(item.get("body"), str):
+                        headings.extend(re.findall(r"(?m)^#{2,5}\s+([^\n]+)$", item["body"]))
+                result["interpretations"] = []
+                result["interpretations_omitted_notice"] = (
+                    f"Official Interpretations for {base_id} ({interp_chars:,} chars) omitted on full-section load to preserve context budget. "
+                    "Call load_authority_bundle with a specific subsection (e.g., subsection='(b)(1)') to read the matching Official Interpretations."
+                )
+                if headings:
+                    result["available_interpretation_headings"] = headings[:80]
 
         # Detect explicit sibling-paragraph carve-out/routing language (e.g. 'except as provided in paragraph (g)')
         primary_body_raw = (
@@ -588,6 +987,13 @@ def exec_load_authority_bundle(args, ctx) -> dict:
             ):
                 result["primary"]["body"] = banner + "\n\n" + result["primary"]["body"]
 
+        # Automatically attach section-keyed Partner Practice Notes from corpus/practice_notes.json
+        practice_notes = (
+            _matching_practice_notes(ctx, base_id, subsection)
+            if _ctx_value(ctx, "include_practice_notes", True)
+            else []
+        )
+
         # Check total size; only bound if genuinely oversized, and attach subsection guidance
         raw_len = len(json.dumps(result, ensure_ascii=False))
         if raw_len > _MAX_PAYLOAD_CHARS:
@@ -603,6 +1009,8 @@ def exec_load_authority_bundle(args, ctx) -> dict:
             wrapped: Dict[str, Any] = {}
             if status_hits:
                 wrapped["legal_currency_warnings"] = status_hits
+            if practice_notes:
+                wrapped["partner_practice_notes"] = practice_notes
             if carve_out_warning:
                 wrapped["carve_out_warning"] = carve_out_warning
             wrapped["size_notice"] = (
@@ -615,10 +1023,12 @@ def exec_load_authority_bundle(args, ctx) -> dict:
             wrapped.update(bounded)
             return wrapped
 
-        if status_hits or carve_out_warning:
+        if status_hits or practice_notes or carve_out_warning:
             ordered: Dict[str, Any] = {}
             if status_hits:
                 ordered["legal_currency_warnings"] = status_hits
+            if practice_notes:
+                ordered["partner_practice_notes"] = practice_notes
             if carve_out_warning:
                 ordered["carve_out_warning"] = carve_out_warning
             ordered.update(result)
@@ -752,6 +1162,7 @@ def exec_apply_memo_patches(args, ctx) -> dict:
         patches=args.get("patches") or [],
         corpus_dir=_corpus_dir(ctx),
         mode=args.get("mode", "general"),
+        skip_lint=bool(args.get("skip_lint", False)),
     )
 
 
@@ -770,6 +1181,19 @@ TOOL_REGISTRY: Dict[str, dict] = {
             "required": ["query"],
         },
         "executor": exec_search_corpus,
+    },
+    "list_part_sections": {
+        "name": "list_part_sections",
+        "description": "List the Table of Contents (all top-level sections and headings) for a CFR Part (e.g., part='1016', part='12 CFR Part 1022', part='31 CFR 1010') or U.S.C. Title (e.g., part='15 USC') to spot companion prohibitions, exceptions, and notice rules.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "part": {"type": "string", "minLength": 1},
+                "title": {"type": "string"},
+            },
+            "required": ["part"],
+        },
+        "executor": exec_list_part_sections,
     },
     "expand_one_hop": {
         "name": "expand_one_hop",
@@ -802,7 +1226,7 @@ TOOL_REGISTRY: Dict[str, dict] = {
     },
     "load_authority_bundle": {
         "name": "load_authority_bundle",
-        "description": "Load verbatim primary text + matching Official Interpretations + local definitions for an authority or targeted subsection (e.g., authority_id='12cfr:1005.18', subsection='(b)(2)' or '(e)').",
+        "description": "Load verbatim primary text + matching Official Interpretations + local definitions for an authority or targeted subsection (e.g., authority_id='12cfr:1005.18', subsection='(b)(2)' or '(e)'). Pass subsection to read Official Interpretations for large sections.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -811,7 +1235,6 @@ TOOL_REGISTRY: Dict[str, dict] = {
                     "type": "string",
                     "description": "Optional subsection or nested paragraph to load verbatim without truncation (e.g., 'b', '(b)(2)', 'e').",
                 },
-                "include_interpretations": {"type": "boolean", "default": True},
                 "include_definitions": {"type": "boolean", "default": True},
             },
             "required": ["authority_id"],
@@ -983,6 +1406,11 @@ TOOL_REGISTRY: Dict[str, dict] = {
                     },
                 },
                 "mode": {"type": "string", "default": "general"},
+                "skip_lint": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Set true during the Substantive Legal Critic pass to skip legal_lint and focus purely on legal patching + propagation.",
+                },
             },
             "required": ["draft_text", "patches"],
         },
@@ -1007,10 +1435,13 @@ def get_tool_definitions(names) -> List[dict]:
     return definitions
 
 
-def _dump_payload(result) -> tuple:
+_UNTRUNCATED_TOOLS = frozenset({"apply_memo_patches"})
+
+
+def _dump_payload(result, max_chars: Optional[int] = _MAX_PAYLOAD_CHARS) -> tuple:
     payload = json.dumps(result, ensure_ascii=False)
-    if len(payload) > _MAX_PAYLOAD_CHARS:
-        return payload[:_MAX_PAYLOAD_CHARS] + "\n…[truncated]", True
+    if max_chars is not None and len(payload) > max_chars:
+        return payload[:max_chars] + "\n…[truncated]", True
     return payload, False
 
 
@@ -1019,7 +1450,8 @@ def execute_tool(name, arguments, ctx) -> dict:
     try:
         entry = TOOL_REGISTRY[name]
         result = entry["executor"](arguments or {}, ctx)
-        payload, truncated = _dump_payload(result)
+        max_chars = None if name in _UNTRUNCATED_TOOLS else _MAX_PAYLOAD_CHARS
+        payload, truncated = _dump_payload(result, max_chars=max_chars)
         return {
             "status": "ok",
             "payload": payload,

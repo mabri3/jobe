@@ -142,6 +142,83 @@ class TestLegalLintComments(unittest.TestCase):
         self.assertEqual(report["unverified_citations"], [])
         self.assertGreaterEqual(report["unverified_tagged_count"], 5)
 
+    def test_pipeline_leakage_catches_do_not_present_and_primary_corpus(self):
+        sample = (
+            "Under 12 CFR § 328.5, do not present § 328.5 as currently enforceable.\n"
+            "These citations are verified against the primary corpus.\n"
+            "Legal-currency status checked on 2026-04-20.\n"
+            "CITATION VERIFICATION NOTE: See apply_memo_patches log."
+        )
+        report = legal_lint.lint_text(sample, "test_new_leakage", self.corpus_dir, "general")
+        self.assertEqual(report["status"], "FAIL")
+        tokens = [entry["token"].lower() for entry in report["pipeline_leakage"]]
+        self.assertTrue(any("do not present" in t for t in tokens), tokens)
+        self.assertTrue(any("primary corpus" in t for t in tokens), tokens)
+        self.assertTrue(any("legal-currency status checked" in t for t in tokens), tokens)
+        self.assertTrue(any("citation verification note" in t for t in tokens), tokens)
+        self.assertTrue(any("apply_memo_patches" in t for t in tokens), tokens)
+
+        # Legitimate legal advice using "Do not present" must NOT trigger false positives
+        legit = "Under 12 CFR § 1030.8, do not present the blended rate as an FDIC-insured deposit APY."
+        report_ok = legal_lint.lint_text(legit, "test_legit_do_not_present", self.corpus_dir, "general")
+        self.assertEqual(report_ok["pipeline_leakage"], [], report_ok["pipeline_leakage"])
+
+    def test_hyphenated_sec_rules_not_clipped_as_ranges(self):
+        cites = legal_lint.find_citations(
+            "See 17 CFR § 270.2a-7, 17 CFR § 270.3a-4, 17 CFR § 240.10b-5, and 12 CFR § 1005.10-12."
+        )
+        sections = [c.section for c in cites]
+        self.assertIn("270.2a-7", sections)
+        self.assertIn("270.3a-4", sections)
+        self.assertIn("240.10b-5", sections)
+        self.assertNotIn("270.2a", sections)
+        self.assertIn("1005.10", sections)
+
+    def test_duty_table_validation_and_part2_leakage_scoping(self):
+        bad_doc = (
+            "### Part 1: Structured Analysis Tables\n"
+            "| Duty | Party (and primary regulator) | Threshold | Deadline | Clock trigger | Extension status | Internal notice / governance | Record retention |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            "| CTR (31 CFR § 1010.311) | Bank (FDIC) | >$10,000 | 15 days | Transaction date | No extension; applies | Not stated in rule | 5 years |\n\n"
+            "### Part 2: Compliance Memorandum\n"
+            "The question supplies only limited dates, searched; none found, U.S.C. hook.\n"
+        )
+        rep_bad = legal_lint.lint_text(bad_doc, "test_bad_table", self.corpus_dir, "general")
+        self.assertEqual(rep_bad["status"], "FAIL")
+        self.assertGreaterEqual(len(rep_bad["table_violations"]), 2, rep_bad["table_violations"])
+        self.assertGreaterEqual(len(rep_bad["pipeline_leakage"]), 3, rep_bad["pipeline_leakage"])
+
+        good_doc = (
+            "### Part 1: Structured Analysis Tables\n"
+            "| Duty | Party (and primary regulator) | Threshold | Deadline | Clock trigger | Extension status | Internal notice / governance | Record retention |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            "| CTR (31 CFR § 1010.311) | Bank (FDIC) | >$10,000 | 15 days | Transaction date | No extension in rule | Searched, none found (31 CFR § 1010.306(a), § 1010.311 entire section) | 5 years |\n"
+            "| Bank SAR (31 CFR § 1020.320) | Bank (FDIC) | >=$5,000 | 30 days | Initial detection | Extension does not apply — suspect is identified | Promptly notify board (12 CFR § 353.3(f)) | 5 years |\n\n"
+            "### Part 2: Compliance Memorandum\n"
+            "Under 31 CFR § 1010.311 and 12 CFR § 353.3(f), the bank must file on time and notify its board.\n"
+        )
+        rep_good = legal_lint.lint_text(good_doc, "test_good_table", self.corpus_dir, "general")
+        self.assertEqual(rep_good["status"], "PASS", rep_good)
+        self.assertEqual(rep_good["table_violations"], [])
+        self.assertEqual(rep_good["pipeline_leakage"], [])
+
+        # Standalone "corpus" in Part 2 fails, and bare "Searched, none found (31 CFR § 1020.220)" without paragraphs fails
+        bad_proof = (
+            "### Part 1: Structured Analysis Tables\n"
+            "| Duty | Party (and primary regulator) | Threshold | Deadline | Clock trigger | Extension status | Internal notice / governance | Record retention |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            "| CIP (31 CFR § 1020.220) | Bank (FDIC) | New account | Before opening | Opening | No extension in rule | Searched, none found (31 CFR § 1020.220) | 5 years |\n\n"
+            "### Part 2: Compliance Memorandum\n"
+            "No rule in the corpus requires customer notice.\n"
+        )
+        rep_proof = legal_lint.lint_text(bad_proof, "test_bad_proof", self.corpus_dir, "general")
+        self.assertEqual(rep_proof["status"], "FAIL")
+        self.assertEqual(len(rep_proof["table_violations"]), 1, rep_proof["table_violations"])
+        self.assertTrue(
+            any("corpus" in e["token"].lower() for e in rep_proof["pipeline_leakage"]),
+            rep_proof["pipeline_leakage"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

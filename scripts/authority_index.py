@@ -580,7 +580,7 @@ def resolve_authority(
         params,
     )
     cols = [d[0] for d in cur.description]
-    return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+    return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
 def _sec_sort_key(sec: str) -> tuple[int, float, str]:
@@ -613,7 +613,7 @@ def _select_applicable_definitions(
         (primary["title"], primary["part"], root_id),
     )
     cols = [d[0] for d in cur.description]
-    all_defs = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
+    all_defs = [dict(zip(cols, r)) for r in cur.fetchall()]
     if not all_defs:
         return []
 
@@ -643,7 +643,7 @@ def _select_applicable_definitions(
             (def_sec["authority_id"],),
         )
         scols = [d[0] for d in sub_cur.description]
-        subs = [dict(zip(scols, r, strict=True)) for r in sub_cur.fetchall()]
+        subs = [dict(zip(scols, r)) for r in sub_cur.fetchall()]
         if not subs:
             result.append(def_sec)
             continue
@@ -684,7 +684,7 @@ def load_authority_bundle(
     if not row:
         return None
     cols = [d[0] for d in cur.description]
-    primary = dict(zip(cols, row, strict=True))
+    primary = dict(zip(cols, row))
     root_id = str(primary["parent_id"] or primary["authority_id"])
 
     # Linked section-level interpretations (Supplement I, Appendix E) + part-level (Appendix F)
@@ -700,7 +700,7 @@ def load_authority_bundle(
         (root_id, part_target),
     )
     icols = [d[0] for d in interp_cur.description]
-    interpretations = [dict(zip(icols, r, strict=True)) for r in interp_cur.fetchall()]
+    interpretations = [dict(zip(icols, r)) for r in interp_cur.fetchall()]
 
     # Independent commentary-expectation check (does NOT depend on interpretation_of_id!)
     part_has_commentary = bool(
@@ -745,7 +745,7 @@ def load_authority_bundle(
         (primary["title"], primary["part"], primary["document_path"], root_id),
     )
     pcols = [d[0] for d in prereq_cur.description]
-    raw_prereqs = [dict(zip(pcols, r, strict=True)) for r in prereq_cur.fetchall()]
+    raw_prereqs = [dict(zip(pcols, r)) for r in prereq_cur.fetchall()]
     primary_body_str = str(primary["body"])
     prereq_scopes = [
         p for p in raw_prereqs
@@ -1008,20 +1008,50 @@ def expand_one_hop_multi(
             raw_cands.append((order_idx, target_id, "statute"))
             order_idx += 1
 
+        # Reverse (incoming) same-Part references: sections in the same title/part that cite src_sec
+        # (e.g., filing-deadline, aggregation, or retention sections citing back to a reporting rule).
+        if _src_part and src_sec:
+            rev_rows = conn.execute(
+                """
+                SELECT authority_id, body FROM authorities
+                WHERE source_type = 'regulation'
+                  AND title = ? AND part = ? AND paragraph_path = ''
+                  AND authority_id != ? AND body LIKE ?
+                ORDER BY authority_id
+                """,
+                (src_title, _src_part, src_id, f"%{src_sec}%"),
+            ).fetchall()
+            for rev_id, rev_body in rev_rows:
+                if rev_id in visited or rev_id in seen_raw:
+                    continue
+                if any(
+                    _norm_sec(m.group(2)) == src_sec and (m.group(1) or src_title) == src_title
+                    for m in CFR_XREF_RE.finditer(rev_body or "")
+                ):
+                    seen_raw.add(rev_id)
+                    raw_cands.append((order_idx, rev_id, "regulation"))
+                    order_idx += 1
+
         # When question is provided, prioritize cross-references whose heading overlaps the question
+        # (plus companion deadline/filing/aggregation/retention headings).
+        companion_boost_re = re.compile(
+            r"\b(?:filing|deadline|time\s+for|aggregat|multiple|retention|record|structur|evasion)\b",
+            re.IGNORECASE,
+        )
         scored_cands: list[tuple[int, int, str, str]] = []
         for idx_o, tid, stype in raw_cands:
             rel = 0
-            if question_tokens:
-                hrow = conn.execute(
-                    "SELECT heading FROM authorities WHERE authority_id = ? AND source_type = ?",
-                    (tid, stype),
-                ).fetchone()
-                if hrow:
-                    rel = _hop_relevance_score(question_tokens, str(hrow[0] or ""))
+            hrow = conn.execute(
+                "SELECT heading FROM authorities WHERE authority_id = ? AND source_type = ?",
+                (tid, stype),
+            ).fetchone()
+            heading_str = str(hrow[0] or "") if hrow else ""
+            if question_tokens and heading_str:
+                rel += _hop_relevance_score(question_tokens, heading_str)
+            if heading_str and companion_boost_re.search(heading_str):
+                rel += 2
             scored_cands.append((-rel, idx_o, tid, stype))
-        if question_tokens:
-            scored_cands.sort(key=lambda x: (x[0], x[1]))
+        scored_cands.sort(key=lambda x: (x[0], x[1]))
 
         added_for_src = 0
         for neg_rel, _idx_o, target_id, stype in scored_cands:

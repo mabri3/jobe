@@ -141,6 +141,11 @@
   .empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
   .usage-line { font-size: 12px; color: var(--muted); }
   .disabled-note { font-size: 12px; color: var(--warn); margin-top: 4px; }
+  .msg-actions { display: flex; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); flex-wrap: wrap; align-items: center; }
+  .stage-btn { width: 100%; text-align: left; margin-bottom: 6px; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; font-size: 12.5px; color: var(--text); }
+  .stage-btn:hover { background: var(--surface-2); }
+  .stage-btn.active { background: var(--accent-soft); border-color: #93c5fd; color: var(--accent); font-weight: 600; }
+  .stage-btn .stage-desc { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; line-height: 1.35; }
 </style>
 </head>
 <body>
@@ -202,30 +207,31 @@ function clamp(v, lo, hi) {
 function defaultProfile() {
   return { style: "openai", temperature_min: 0.0, temperature_max: 2.0, temperature_default: 0.7,
     effort_levels: ["none", "off", "low", "medium", "high", "xhigh"], effort_default: "medium", effort_style: "reasoning_effort",
-    max_tokens_default: 8192, max_tokens_max: 65536, supports_tools: true, supports_streaming: true,
+    max_tokens_default: null, max_tokens_max: 65536, supports_tools: true, supports_streaming: true,
     supports_system: true, extra_params_allowed: ["top_p", "presence_penalty", "repeat_penalty"] };
 }
 function defaultSettings(prefs) {
   const allTools = ["search_corpus", "expand_one_hop", "get_authority_outline", "load_authority_bundle", "get_appendix", "check_authority_status", "lint_text", "calculate_reg_timeline", "apply_memo_patches"];
   const tools = (prefs && prefs.tools_v4 && Array.isArray(prefs.tools_enabled)) ? prefs.tools_enabled : allTools;
   return { temperature: 0.7, effort: "medium", top_p: null, presence_penalty: null, repeat_penalty: null,
-    max_tokens: 8192, system_prompt: "", gate_protocol: true,
+    max_tokens: null, system_prompt: "", gate_protocol: true,
     tools_enabled: tools,
-    stream: true, timeout: 300, max_rounds: 25 };
+    stream: true, timeout: 600, max_rounds: 25 };
 }
 // Run defaults precedence: provider-reported values (merged into the
 // profile by discovery) > saved endpoint profile defaults > generic.
-// Called on endpoint/model switch: temperature/effort/max_tokens are
-// re-derived; everything else (penalties, timeout, tools, ...) is kept.
+// Called on endpoint/model switch: temperature/effort are re-derived,
+// while max_tokens defaults to null (blank = provider max) unless the
+// user explicitly set a cap.
 function settingsFromProfile(profile, prev, modelInfo) {
   if (!profile) return prev || defaultSettings({});
   const p = Object.assign(defaultProfile(), profile);
   const levels = p.effort_levels || [];
   const effort = (p.effort_default && levels.indexOf(p.effort_default) >= 0)
     ? p.effort_default : (levels[0] || "medium");
-  let maxTokens = p.max_tokens_default || 8192;
-  if (p.max_tokens_max != null) maxTokens = Math.min(maxTokens, p.max_tokens_max);
-  if (modelInfo && modelInfo.max_tokens > 0) maxTokens = Math.min(maxTokens, modelInfo.max_tokens);
+  let maxTokens = (prev && prev.max_tokens != null) ? prev.max_tokens : null;
+  if (maxTokens != null && p.max_tokens_max != null) maxTokens = Math.min(maxTokens, p.max_tokens_max);
+  if (maxTokens != null && modelInfo && modelInfo.max_tokens > 0) maxTokens = Math.min(maxTokens, modelInfo.max_tokens);
   return Object.assign({}, prev || defaultSettings({}), {
     temperature: clamp(p.temperature_default, p.temperature_min, p.temperature_max),
     effort: effort,
@@ -283,6 +289,66 @@ function sessionMessagesToRender(messages) {
   return out;
 }
 
+function extractQuestionFromPrompt(promptText) {
+  if (typeof promptText !== "string" || !promptText.trim()) return "";
+  var qMatch = promptText.match(/<question>([\s\S]*?)<\/question>/i);
+  if (qMatch && qMatch[1].trim()) return qMatch[1].trim();
+  var re = /(?:^|\n)(?:#{1,3}\s*|\*{0,2})(?:CLIENT\s+QUESTION|USER\s+QUESTION|FACT\s+PATTERN|QUESTION)\*{0,2}\s*:?\s*\n+(?:[=\-_]{3,}\s*\n+)?/gi;
+  var lastEnd = -1, m;
+  while ((m = re.exec(promptText)) !== null) { lastEnd = m.index + m[0].length; }
+  if (lastEnd >= 0 && promptText.slice(lastEnd).trim()) return promptText.slice(lastEnd).trim();
+  return promptText.trim();
+}
+function extractDraftFromPrompt(promptText) {
+  if (typeof promptText !== "string" || !promptText.trim()) return "";
+  var dMatch = promptText.match(/<draft>([\s\S]*?)<\/draft>/i);
+  if (dMatch && dMatch[1].trim()) return dMatch[1].trim();
+  return "";
+}
+function extractCleanMemoFromText(text) {
+  if (typeof text !== "string" || !text.trim()) return "";
+  var part2 = text.match(/(?:^|\n)#{2,3}\s*Part\s*2\b[^\n]*\n+([\s\S]+)$/i);
+  if (part2 && part2[1].trim()) return part2[1].trim();
+  var memoHdr = text.match(/(?:^|\n)((?:#{1,3}\s*|\*{2})MEMORANDUM\*{0,2}\b[\s\S]+)$/i);
+  if (memoHdr && memoHdr[1].trim()) return memoHdr[1].trim();
+  return text.trim();
+}
+function extractCleanMemo(sessionData, fallbackText) {
+  var msgs = (sessionData && Array.isArray(sessionData.messages)) ? sessionData.messages : [];
+  for (var i = msgs.length - 1; i >= 0; i--) {
+    var m = msgs[i];
+    if (m && m.role === "tool" && m.name === "apply_memo_patches" && typeof m.content === "string") {
+      try {
+        var parsed = JSON.parse(m.content);
+        if (parsed && typeof parsed.patched_text === "string" && parsed.patched_text.trim()) {
+          return parsed.patched_text.trim();
+        }
+      } catch (e) { /* fall back to assistant text */ }
+    }
+  }
+  if (typeof fallbackText === "string" && (/(?:^|\n)#{2,3}\s*Part\s*2\b/i.test(fallbackText) || /(?:^|\n)(?:#{1,3}\s*|\*{2})MEMORANDUM\*{0,2}\b/i.test(fallbackText))) {
+    return extractCleanMemoFromText(fallbackText);
+  }
+  var firstUser = msgs.find(function (m) { return m && m.role === "user" && typeof m.content === "string"; });
+  var rawInitial = (sessionData && typeof sessionData.initial_prompt === "string" && sessionData.initial_prompt) || (firstUser ? firstUser.content : "");
+  var promptDraft = extractDraftFromPrompt(rawInitial);
+  if (promptDraft) return promptDraft;
+  return extractCleanMemoFromText(fallbackText);
+}
+async function copyToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  var ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } finally { document.body.removeChild(ta); }
+}
+
 /* ---------- reducer (single useReducer, §12.2) ---------- */
 const initialPrefs = loadPrefs();
 const initialState = {
@@ -290,11 +356,22 @@ const initialState = {
   settings: defaultSettings(initialPrefs), sessionId: null, messages: [], gates: [],
   streaming: false, splitPct: typeof initialPrefs.splitPct === "number" ? initialPrefs.splitPct : 50,
   collapsed: { prompt: !!initialPrefs.collapsedPrompt, transcript: !!initialPrefs.collapsedTranscript, right: !!initialPrefs.collapsedRight },
-  sessions: [], error: null, discovering: false, discoveredAt: null, stale: false, usage: null, model: ""
+  sessions: [], stagePresets: [], activePresetId: null,
+  error: null, discovering: false, discoveredAt: null, stale: false, usage: null, model: ""
 };
 function reducer(state, action) {
   switch (action.type) {
     case "LOAD_ENDPOINTS": return Object.assign({}, state, { endpoints: action.endpoints });
+    case "LOAD_STAGE_PRESETS": return Object.assign({}, state, { stagePresets: action.presets || [] });
+    case "APPLY_STAGE_PRESET": {
+      var preset = action.preset;
+      if (!preset) return Object.assign({}, state, { activePresetId: null });
+      var nextSettings = Object.assign({}, state.settings, {
+        system_prompt: preset.system_prompt || "",
+        tools_enabled: Array.isArray(preset.tools_enabled) ? preset.tools_enabled.slice() : state.settings.tools_enabled
+      });
+      return Object.assign({}, state, { activePresetId: preset.id, settings: nextSettings });
+    }
     case "SELECT_ENDPOINT": {
       const ep = action.endpoint;
       const models = ep.models || [];
@@ -439,14 +516,21 @@ function reducer(state, action) {
 
 /* ---------- small presentational components ---------- */
 function Header(props) {
+  var ps = props.pipelineStatus;
   return (
     <header className="topbar">
-      <div className="brand">Prompt Test <span className="pill">local only</span></div>
+      <div className="brand">Prompt Test <span className="pill">local only</span>
+        {ps && (
+          <span className="pill" style={{ background: ps.error ? "#7f1d1d" : (ps.done ? "#14532d" : "#1e3a8a"), color: "#f8fafc" }}>
+            {ps.active ? ("Pipeline " + ps.step + "/" + ps.total + ": " + ps.label) : (ps.done ? "Pipeline complete (" + ps.total + "/" + ps.total + ")" : ("Pipeline stopped: " + (ps.error || "aborted")))}
+          </span>
+        )}
+      </div>
       <div className="topbar-actions">
         <span>{props.selectedEndpointName ? "Endpoint: " + props.selectedEndpointName : "No endpoint selected"}</span>
         <span>{props.streaming ? "Streaming…" : "Ready"}</span>
-        {props.streaming && <button className="ghost" onClick={props.onAbort}>Abort</button>}
-        <button className="ghost" onClick={props.onNewChat}>New chat</button>
+        {(props.streaming || (ps && ps.active)) && <button className="ghost" onClick={props.onAbort}>Abort</button>}
+        <button className="ghost" onClick={props.onNewChat} disabled={!!(ps && ps.active)}>New chat</button>
         <button className="ghost" onClick={props.onToggleRight} aria-label="Toggle settings pane">
           {props.rightCollapsed ? "Show settings" : "Hide settings"}
         </button>
@@ -457,8 +541,10 @@ function Header(props) {
 
 function PromptPane(props) {
   const [prompt, setPrompt] = useState(props.seed || "");
-  const disabled = props.streaming || !prompt.trim() || !props.endpointId || !props.model;
+  const busy = props.streaming || props.pipelineActive;
+  const disabled = busy || !prompt.trim() || !props.endpointId || !props.model;
   const submit = function () { if (!disabled) props.onSubmit(prompt.trim()); };
+  const runPipeline = function () { if (!disabled && props.onRunFullPipeline) props.onRunFullPipeline(prompt.trim()); };
   return (
     <section className={"prompt-pane" + (props.collapsed ? " collapsed" : "")}>
       <div className="pane-head">
@@ -472,11 +558,16 @@ function PromptPane(props) {
         <div className="pane-body">
           <label className="field" htmlFor="initial-prompt">Prompt (artifact under test)</label>
           <textarea id="initial-prompt" value={prompt} onChange={function (e) { setPrompt(e.target.value); }}
-            placeholder="Enter the prompt to test…" disabled={props.streaming} />
-          <p className="hint">The top pane prompt is the artifact under test — follow-ups never go here.</p>
+            placeholder="Paste a client question to run the full 1 → 2A → 2B → 3 pipeline, or enter a single-stage prompt…" disabled={busy} />
+          <p className="hint">Paste a client question and click Run Full Pipeline to run Stages 1 → 2A → 2B → 3 automatically using your selected endpoint, model, and effort.</p>
           <div className="row" style={{ marginTop: 10 }}>
             <span />
-            <button className="primary fixed" onClick={submit} disabled={disabled}>Submit</button>
+            {props.canRunPipeline && (
+              <button className="primary fixed" style={{ background: "#15803d" }} onClick={runPipeline} disabled={disabled}>
+                {props.pipelineActive ? "Running Pipeline…" : (props.pipelineLabel || "Run Full Pipeline (1 → 2A → 2B → 3)")}
+              </button>
+            )}
+            <button className="ghost fixed" onClick={submit} disabled={disabled}>Submit Single Stage</button>
           </div>
           {!props.endpointId && <p className="disabled-note">Select an endpoint in the right pane first.</p>}
           {props.endpointId && !props.model && <p className="disabled-note">Discover models and select a model in the right pane first.</p>}
@@ -591,6 +682,33 @@ function TranscriptPane(props) {
   const lastScrollTopRef = useRef(0);
   const followingRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
+  const [copiedId, setCopiedId] = useState(null);
+  const [copiedPatchedId, setCopiedPatchedId] = useState(null);
+  const [copyingPatchedId, setCopyingPatchedId] = useState(null);
+  const [stagingId, setStagingId] = useState(null);
+  const handleCopy = async function (msg) {
+    try {
+      await copyToClipboard(msg.content || "");
+      setCopiedId(msg.id);
+      setTimeout(function () { setCopiedId(function (cur) { return cur === msg.id ? null : cur; }); }, 1500);
+    } catch (e) { /* ignore clipboard errors */ }
+  };
+  const handleCopyPatched = async function (msg) {
+    if (!props.onCopyPatchedMemo) return;
+    setCopyingPatchedId(msg.id);
+    try {
+      var ok = await props.onCopyPatchedMemo(msg);
+      if (ok) {
+        setCopiedPatchedId(msg.id);
+        setTimeout(function () { setCopiedPatchedId(function (cur) { return cur === msg.id ? null : cur; }); }, 1500);
+      }
+    } finally { setCopyingPatchedId(null); }
+  };
+  const handleStage = async function (msg) {
+    if (!props.onSendToNextStage || !props.nextPreset) return;
+    setStagingId(msg.id);
+    try { await props.onSendToNextStage(msg, props.nextPreset); } finally { setStagingId(null); }
+  };
   const NEAR_BOTTOM = 32;
   const scrollToBottom = function () {
     const el = scrollRef.current;
@@ -640,7 +758,31 @@ function TranscriptPane(props) {
             {props.messages.map(function (m) {
               if (m.role === "tool") return <ToolCallCard key={m.id} entry={m} />;
               if (m.role === "user") return <div key={m.id} className="msg user"><span className="role">User</span>{m.content}</div>;
-              return <div key={m.id} className={"msg assistant" + (m.streaming ? " streaming" : "")}><span className="role">Assistant</span><MarkdownText text={m.content} /></div>;
+              return (
+                <div key={m.id} className={"msg assistant" + (m.streaming ? " streaming" : "")}>
+                  <span className="role">Assistant</span>
+                  <MarkdownText text={m.content} />
+                  {!m.streaming && m.content && (
+                    <div className="msg-actions">
+                      {props.hasPatchedMemo && (
+                        <button type="button" className="primary" disabled={props.streaming || copyingPatchedId === m.id}
+                          onClick={function () { handleCopyPatched(m); }}>
+                          {copyingPatchedId === m.id ? "Copying…" : (copiedPatchedId === m.id ? "Copied Patched Memo!" : "Copy Patched Memo")}
+                        </button>
+                      )}
+                      <button type="button" className="ghost" onClick={function () { handleCopy(m); }}>
+                        {copiedId === m.id ? "Copied!" : (props.hasPatchedMemo ? "Copy Log" : "Copy Markdown")}
+                      </button>
+                      {props.nextPreset && (
+                        <button type="button" className="primary" disabled={props.streaming || stagingId === m.id}
+                          onClick={function () { handleStage(m); }}>
+                          {stagingId === m.id ? "Staging…" : "Send to " + props.nextPreset.label + " →"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
             })}
             {props.gates.filter(function (g) { return g.status === "open"; }).map(function (g) {
               return <GateCard key={g.gate_id} gate={g} streaming={props.streaming} onReply={props.onGateReply} />;
@@ -668,7 +810,9 @@ function LeftPane(props) {
       style={{ "--split": props.splitPct + "%" }}>
       <PromptPane key={props.chatKey} seed={props.promptSeed} collapsed={props.collapsed.prompt}
         onToggleCollapse={function () { props.onToggleCollapsed("prompt"); }}
-        onSubmit={props.onInitialSubmit} streaming={props.streaming}
+        onSubmit={props.onInitialSubmit} onRunFullPipeline={props.onRunFullPipeline}
+        canRunPipeline={props.canRunPipeline} pipelineActive={props.pipelineActive} pipelineLabel={props.pipelineLabel}
+        streaming={props.streaming}
         endpointId={props.selectedEndpointId} endpointName={props.endpointName} model={props.model} />
       {!props.collapsed.prompt && !props.collapsed.transcript && (
         <Splitter leftRef={leftRef} onSplit={props.onSplit} />
@@ -676,7 +820,9 @@ function LeftPane(props) {
       <TranscriptPane messages={props.messages} gates={props.gates} streaming={props.streaming}
         collapsed={props.collapsed.transcript}
         onToggleCollapse={function () { props.onToggleCollapsed("transcript"); }}
-        onFollowUp={props.onFollowUp} onGateReply={props.onGateReply} usage={props.usage} />
+        onFollowUp={props.onFollowUp} onGateReply={props.onGateReply} usage={props.usage}
+        hasPatchedMemo={props.hasPatchedMemo} onCopyPatchedMemo={props.onCopyPatchedMemo}
+        nextPreset={props.nextPreset} onSendToNextStage={props.onSendToNextStage} />
     </div>
   );
 }
@@ -974,6 +1120,26 @@ function SessionList(props) {
   );
 }
 
+function StagePresetPanel(props) {
+  if (!props.presets || !props.presets.length) return null;
+  return (
+    <div className="section">
+      <h3>Stage Presets</h3>
+      <p className="hint" style={{ marginBottom: 8 }}>Sets system prompt &amp; tools only — keeps your endpoint, model, and effort.</p>
+      {props.presets.map(function (p) {
+        var isActive = props.activePresetId === p.id;
+        return (
+          <button key={p.id} type="button" className={"stage-btn" + (isActive ? " active" : "")}
+            disabled={props.streaming} onClick={function () { props.onApplyPreset(p); }}>
+            <span>{p.label}</span>
+            {p.description && <span className="stage-desc">{p.description}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function RightPane(props) {
   if (props.collapsed) {
     return (
@@ -989,6 +1155,8 @@ function RightPane(props) {
       <DiscoveryPanel endpointId={props.selectedEndpointId} models={props.models} discoveredAt={props.discoveredAt}
         stale={props.stale} discovering={props.discovering} model={props.model}
         onDiscover={props.onDiscover} onSelectModel={props.onSelectModel} />
+      <StagePresetPanel presets={props.stagePresets} activePresetId={props.activePresetId}
+        streaming={props.streaming} onApplyPreset={props.onApplyPreset} />
       <SamplingControls settings={props.settings} profile={props.profile} onChange={props.onSettingsChange} />
       <ToolToggles settings={props.settings} profile={props.profile} onChange={props.onSettingsChange} />
       <GateProtocolToggle settings={props.settings} onChange={props.onSettingsChange} />
@@ -1005,6 +1173,8 @@ function App() {
   const stateRef = useRef(state);
   useEffect(function () { stateRef.current = state; }, [state]);
   const abortRef = useRef(null);
+  const pipelineAbortRef = useRef(false);
+  const [pipelineStatus, setPipelineStatus] = useState(null);
   const [chatKey, setChatKey] = useState(0);
   const [promptSeed, setPromptSeed] = useState("");
 
@@ -1035,7 +1205,16 @@ function App() {
     } catch (e) { dispatch({ type: "SET_ERROR", message: "Could not load endpoints: " + e.message }); }
   }, []);
 
-  useEffect(function () { loadEndpoints(); loadSessions(); }, [loadEndpoints, loadSessions]);
+  const loadStagePresets = useCallback(async function () {
+    try {
+      const res = await fetch("/api/stage-presets");
+      if (!res.ok) return;
+      const data = await res.json();
+      dispatch({ type: "LOAD_STAGE_PRESETS", presets: data.presets || [] });
+    } catch (e) { /* stage presets are optional */ }
+  }, []);
+
+  useEffect(function () { loadEndpoints(); loadSessions(); loadStagePresets(); }, [loadEndpoints, loadSessions, loadStagePresets]);
 
   const selectEndpoint = useCallback(function (id) {
     const ep = stateRef.current.endpoints.find(function (e) { return e.id === id; });
@@ -1126,15 +1305,19 @@ function App() {
     setChatKey(function (k) { return k + 1; });
   }, []);
 
-  const sendTurn = useCallback(async function (turn) {
+  const sendTurn = useCallback(async function (turn, overrideSettings) {
     const cur = stateRef.current;
-    if (cur.streaming) return;
-    if (!cur.selectedEndpointId || !cur.model) { dispatch({ type: "SET_ERROR", message: "Select an endpoint and model first." }); return; }
+    if (cur.streaming && !overrideSettings) return { ok: false, aborted: false, error: "Already streaming", sessionId: cur.sessionId, assistantText: "" };
+    if (!cur.selectedEndpointId || !cur.model) {
+      dispatch({ type: "SET_ERROR", message: "Select an endpoint and model first." });
+      return { ok: false, aborted: false, error: "Select an endpoint and model first.", sessionId: null, assistantText: "" };
+    }
     if (turn.kind === "initial" && cur.sessionId) {
       dispatch({ type: "RESET_CHAT" });
     }
     if (turn.kind === "followup" && !cur.sessionId) {
-      dispatch({ type: "SET_ERROR", message: "Submit the initial prompt first." }); return;
+      dispatch({ type: "SET_ERROR", message: "Submit the initial prompt first." });
+      return { ok: false, aborted: false, error: "Submit the initial prompt first.", sessionId: null, assistantText: "" };
     }
     if (turn.kind === "gate_reply") {
       dispatch({ type: "RESOLVE_GATE", gateId: turn.gate_id, action: turn.action, text: turn.text || "" });
@@ -1144,9 +1327,10 @@ function App() {
     } else if (turn.kind === "followup") {
       dispatch({ type: "ADD_MESSAGE", entry: { id: uid(), role: "user", content: turn.text } });
     }
-    const settings = Object.assign({}, stateRef.current.settings, {
-      temperature: clamp(stateRef.current.settings.temperature, cur.profile.temperature_min, cur.profile.temperature_max),
-      tools_enabled: stateRef.current.settings.tools_enabled || []
+    const baseSettings = Object.assign({}, stateRef.current.settings, overrideSettings || {});
+    const settings = Object.assign({}, baseSettings, {
+      temperature: clamp(baseSettings.temperature, cur.profile.temperature_min, cur.profile.temperature_max),
+      tools_enabled: baseSettings.tools_enabled || []
     });
     const sessionIdForRequest = turn.kind === "initial" ? null : stateRef.current.sessionId;
     const controller = new AbortController();
@@ -1154,6 +1338,12 @@ function App() {
     dispatch({ type: "SET_STREAMING", value: true });
     dispatch({ type: "CLEAR_ERROR" });
     let currentAssistantId = null;
+    let lastSessionId = sessionIdForRequest;
+    let currentAssistantText = "";
+    let lastAssistantText = "";
+    let finishReason = null;
+    let streamError = null;
+    let wasAborted = false;
     const parseEvent = function (chunk) {
       let eventType = "";
       const dataLines = [];
@@ -1165,12 +1355,16 @@ function App() {
       let data;
       try { data = JSON.parse(dataLines.join("\n")); } catch (e) { return; }
       if (eventType === "start") {
+        lastSessionId = data.session_id || lastSessionId;
         dispatch({ type: "SET_SESSION_ID", sessionId: data.session_id });
       } else if (eventType === "text_delta" && data.text) {
         if (!currentAssistantId) {
           currentAssistantId = uid();
+          currentAssistantText = "";
           dispatch({ type: "START_ASSISTANT", id: currentAssistantId });
         }
+        currentAssistantText += data.text;
+        lastAssistantText = currentAssistantText;
         dispatch({ type: "APPEND_DELTA", id: currentAssistantId, text: data.text });
       } else if (eventType === "tool_call") {
         if (currentAssistantId) {
@@ -1185,15 +1379,21 @@ function App() {
         dispatch({ type: "STRIP_GATE_BLOCK" });
         dispatch({ type: "ADD_GATE", gate: data });
       } else if (eventType === "usage") {
+        if (data && data.finish_reason) finishReason = data.finish_reason;
         dispatch({ type: "SET_USAGE", usage: data });
       } else if (eventType === "done") {
-        if (data.session_id) dispatch({ type: "SET_SESSION_ID", sessionId: data.session_id });
+        if (data.session_id) {
+          lastSessionId = data.session_id;
+          dispatch({ type: "SET_SESSION_ID", sessionId: data.session_id });
+        }
+        if (data.aborted) wasAborted = true;
         dispatch({ type: "FINISH_STREAMING_BUBBLE" });
         dispatch({ type: "SET_STREAMING", value: false });
         loadSessions();
       } else if (eventType === "error") {
+        streamError = data.message || data.code || "Stream error";
         dispatch({ type: "FINISH_STREAMING_BUBBLE" });
-        dispatch({ type: "SET_ERROR", message: data.message || data.code || "Stream error" });
+        dispatch({ type: "SET_ERROR", message: streamError });
         dispatch({ type: "SET_STREAMING", value: false });
       }
     };
@@ -1204,9 +1404,10 @@ function App() {
           model: stateRef.current.model, settings: settings, turn: turn })
       });
       if (!res.ok) {
-        dispatch({ type: "SET_ERROR", message: await readError(res) });
+        streamError = await readError(res);
+        dispatch({ type: "SET_ERROR", message: streamError });
         dispatch({ type: "SET_STREAMING", value: false });
-        return;
+        return { ok: false, aborted: false, error: streamError, sessionId: lastSessionId, assistantText: lastAssistantText, finishReason: finishReason };
       }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -1223,25 +1424,239 @@ function App() {
       dispatch({ type: "FINISH_STREAMING_BUBBLE" });
     } catch (e) {
       if (e && e.name === "AbortError") {
-        /* user aborted; streaming state cleared below */
+        wasAborted = true;
       } else {
-        dispatch({ type: "SET_ERROR", message: "Stream failed: " + e.message });
+        streamError = "Stream failed: " + e.message;
+        dispatch({ type: "SET_ERROR", message: streamError });
       }
     } finally {
       dispatch({ type: "FINISH_STREAMING_BUBBLE" });
       dispatch({ type: "SET_STREAMING", value: false });
       abortRef.current = null;
     }
+    return { ok: !streamError && !wasAborted, aborted: wasAborted, error: streamError, sessionId: lastSessionId, assistantText: lastAssistantText, finishReason: finishReason };
   }, [loadSessions]);
 
   const handleAbort = useCallback(async function () {
+    pipelineAbortRef.current = true;
     const id = stateRef.current.sessionId;
     if (id) {
       try { await fetch("/api/chat/" + id + "/abort", { method: "POST" }); } catch (e) { /* local abort still applies */ }
     }
     if (abortRef.current) abortRef.current.abort();
     dispatch({ type: "SET_STREAMING", value: false });
+    setPipelineStatus(function (ps) { return ps && ps.active ? Object.assign({}, ps, { active: false, error: "aborted" }) : ps; });
   }, []);
+
+  const handleApplyPreset = useCallback(function (preset) {
+    dispatch({ type: "APPLY_STAGE_PRESET", preset: preset });
+  }, []);
+
+  const handleSendToNextStage = useCallback(async function (assistantMsg, targetPreset) {
+    const cur = stateRef.current;
+    let sessionData = null;
+    if (cur.sessionId) {
+      try {
+        const res = await fetch("/api/sessions/" + cur.sessionId);
+        if (res.ok) sessionData = await res.json();
+      } catch (e) { /* fall back to in-memory transcript */ }
+    }
+    const firstUser = (cur.messages || []).find(function (m) { return m.role === "user"; });
+    const rawInitial = (sessionData && sessionData.initial_prompt) ? sessionData.initial_prompt : (firstUser ? firstUser.content : "");
+    const question = extractQuestionFromPrompt(rawInitial);
+    let staged = "";
+    if (targetPreset && targetPreset.id === "critic_patch") {
+      const origDraft = extractDraftFromPrompt(rawInitial) || extractCleanMemo(sessionData, "");
+      const findings = (assistantMsg.content || "").trim();
+      const parts = ["MODE: MODE B (PATCH_FROM_FINDINGS)"];
+      if (question) parts.push("<question>\n" + question + "\n</question>");
+      parts.push("<draft>\n" + origDraft + "\n</draft>");
+      parts.push("<findings>\n" + findings + "\n</findings>");
+      staged = parts.join("\n\n");
+    } else {
+      if (targetPreset && targetPreset.id === "critic_hygiene") {
+        var hasToolPatch = (sessionData && Array.isArray(sessionData.messages)) && sessionData.messages.some(function (m) {
+          if (!m || m.role !== "tool" || m.name !== "apply_memo_patches" || typeof m.content !== "string") return false;
+          try { var p = JSON.parse(m.content); return !!(p && typeof p.patched_text === "string" && p.patched_text.trim()); } catch (e) { return false; }
+        });
+        if (!hasToolPatch) {
+          dispatch({ type: "SET_ERROR", message: "Cannot send to Run 3: Run 2B did not call apply_memo_patches. Re-run 2B so patches are actually applied to the memo." });
+          return;
+        }
+      }
+      const draft = extractCleanMemo(sessionData, assistantMsg.content || "");
+      const modeLine = (targetPreset && targetPreset.id === "critic_audit")
+        ? "MODE: MODE A (FINDINGS_ONLY)"
+        : "MODE: MODE B (PATCH_AND_DELIVER)";
+      const parts = [modeLine];
+      if (question) parts.push("<question>\n" + question + "\n</question>");
+      parts.push("<draft>\n" + draft + "\n</draft>");
+      staged = parts.join("\n\n");
+    }
+    dispatch({ type: "APPLY_STAGE_PRESET", preset: targetPreset });
+    dispatch({ type: "RESET_CHAT" });
+    dispatch({ type: "SET_COLLAPSED", key: "prompt", value: false });
+    setPromptSeed(staged);
+    setChatKey(function (k) { return k + 1; });
+  }, []);
+
+  const handleRunFullPipeline = useCallback(async function (rawPrompt) {
+    const cur = stateRef.current;
+    const presets = cur.stagePresets || [];
+    const byId = {};
+    presets.forEach(function (p) { byId[p.id] = p; });
+    const startId = (cur.activePresetId === "critic_audit" || cur.activePresetId === "critic_patch")
+      ? cur.activePresetId
+      : "draft_pipeline";
+    const sequence = [];
+    let cursor = startId;
+    while (cursor && byId[cursor]) {
+      sequence.push(byId[cursor]);
+      cursor = byId[cursor].next_stage || null;
+    }
+    if (!sequence.length) {
+      dispatch({ type: "SET_ERROR", message: "No stage presets loaded." });
+      return;
+    }
+    pipelineAbortRef.current = false;
+    let originalQuestion = extractQuestionFromPrompt(rawPrompt) || rawPrompt.trim();
+    let currentDraft = extractDraftFromPrompt(rawPrompt);
+    let stagePrompt = rawPrompt.trim();
+
+    for (let idx = 0; idx < sequence.length; idx++) {
+      if (pipelineAbortRef.current) {
+        setPipelineStatus({ active: false, step: idx + 1, total: sequence.length, label: sequence[idx].label, done: false, error: "aborted" });
+        return;
+      }
+      const preset = sequence[idx];
+      setPipelineStatus({ active: true, step: idx + 1, total: sequence.length, label: preset.label, done: false, error: null });
+      dispatch({ type: "APPLY_STAGE_PRESET", preset: preset });
+      dispatch({ type: "RESET_CHAT" });
+      setPromptSeed(stagePrompt);
+      setChatKey(function (k) { return k + 1; });
+      const overrideSettings = {
+        system_prompt: preset.system_prompt || "",
+        tools_enabled: Array.isArray(preset.tools_enabled) ? preset.tools_enabled.slice() : [],
+        gate_protocol: false
+      };
+      const result = await sendTurn({ kind: "initial", prompt: stagePrompt }, overrideSettings);
+      if (!result || !result.ok || result.aborted || pipelineAbortRef.current) {
+        const errMsg = (result && result.aborted) || pipelineAbortRef.current ? "aborted" : ((result && result.error) || "stage failed");
+        setPipelineStatus({ active: false, step: idx + 1, total: sequence.length, label: preset.label, done: false, error: errMsg });
+        return;
+      }
+      if (result.finishReason === "length" || result.finishReason === "max_tokens") {
+        const truncMsg = "Pipeline stopped after " + preset.label + ": output was truncated (finish_reason=" + result.finishReason + "). Leave Max tokens blank or increase context, then re-run from this stage.";
+        dispatch({ type: "SET_ERROR", message: truncMsg });
+        setPipelineStatus({ active: false, step: idx + 1, total: sequence.length, label: preset.label, done: false, error: "truncated (" + result.finishReason + ")" });
+        return;
+      }
+      let sessionData = null;
+      if (result.sessionId) {
+        try {
+          const res = await fetch("/api/sessions/" + result.sessionId);
+          if (res.ok) sessionData = await res.json();
+        } catch (e) { /* fall back to streamed assistant text */ }
+      }
+      const looksLikeMemo = function (txt) {
+        return typeof txt === "string" && txt.length >= 1500 && /\b(?:MEMORANDUM|Bottom Line)\b/i.test(txt);
+      };
+      const nextTarget = sequence[idx + 1] || null;
+      if (!nextTarget) {
+        const finalMemo = extractCleanMemo(sessionData, result.assistantText || "");
+        if (!looksLikeMemo(finalMemo)) {
+          const msg = "Pipeline finished Stage 3 without a complete memo deliverable (missing MEMORANDUM / Bottom Line). Review session " + (result.sessionId || "") + ".";
+          dispatch({ type: "SET_ERROR", message: msg });
+          setPipelineStatus({ active: false, step: idx + 1, total: sequence.length, label: preset.label, done: false, error: "final deliverable missing memo" });
+          return;
+        }
+        break;
+      }
+
+      if (nextTarget.id === "critic_audit") {
+        currentDraft = extractCleanMemo(sessionData, result.assistantText || "");
+        if (!looksLikeMemo(currentDraft)) {
+          const msg = "Pipeline stopped after Stage 1: output is missing a complete memo body (MEMORANDUM / Bottom Line). Review session " + (result.sessionId || "") + ".";
+          dispatch({ type: "SET_ERROR", message: msg });
+          setPipelineStatus({ active: false, step: idx + 1, total: sequence.length, label: preset.label, done: false, error: "incomplete Stage 1 memo" });
+          return;
+        }
+        stagePrompt = "MODE: MODE A (FINDINGS_ONLY)\n\n<question>\n" + originalQuestion + "\n</question>\n\n<draft>\n" + currentDraft + "\n</draft>";
+      } else if (nextTarget.id === "critic_patch") {
+        const findings = (result.assistantText || "").trim();
+        if (!findings || !looksLikeMemo(currentDraft)) {
+          const msg = !findings
+            ? "Pipeline stopped after 2A: empty findings output."
+            : "Pipeline stopped before 2B: <draft> memo body is missing or incomplete.";
+          dispatch({ type: "SET_ERROR", message: msg });
+          setPipelineStatus({ active: false, step: idx + 1, total: sequence.length, label: preset.label, done: false, error: !findings ? "empty findings" : "missing memo draft" });
+          return;
+        }
+        stagePrompt = "MODE: MODE B (PATCH_FROM_FINDINGS)\n\n<question>\n" + originalQuestion + "\n</question>\n\n<draft>\n" + currentDraft + "\n</draft>\n\n<findings>\n" + findings + "\n</findings>";
+      } else if (nextTarget.id === "critic_hygiene") {
+        var hasToolPatch = (sessionData && Array.isArray(sessionData.messages)) && sessionData.messages.some(function (m) {
+          if (!m || m.role !== "tool" || m.name !== "apply_memo_patches" || typeof m.content !== "string") return false;
+          try { var p = JSON.parse(m.content); return !!(p && typeof p.patched_text === "string" && p.patched_text.trim()); } catch (e) { return false; }
+        });
+        if (!hasToolPatch) {
+          const msg = "Pipeline stopped after 2B: Run 2B did not call apply_memo_patches. Review session " + (result.sessionId || "") + " or re-run 2B.";
+          dispatch({ type: "SET_ERROR", message: msg });
+          setPipelineStatus({ active: false, step: idx + 1, total: sequence.length, label: preset.label, done: false, error: "2B skipped apply_memo_patches" });
+          return;
+        }
+        currentDraft = extractCleanMemo(sessionData, result.assistantText || "");
+        if (!looksLikeMemo(currentDraft)) {
+          const msg = "Pipeline stopped after 2B: patched output is missing a complete memo body. Review session " + (result.sessionId || "") + ".";
+          dispatch({ type: "SET_ERROR", message: msg });
+          setPipelineStatus({ active: false, step: idx + 1, total: sequence.length, label: preset.label, done: false, error: "2B output missing memo" });
+          return;
+        }
+        stagePrompt = "MODE: MODE B (PATCH_AND_DELIVER)\n\n<question>\n" + originalQuestion + "\n</question>\n\n<draft>\n" + currentDraft + "\n</draft>";
+      }
+    }
+    setPipelineStatus({ active: false, step: sequence.length, total: sequence.length, label: sequence[sequence.length - 1].label, done: true, error: null });
+  }, [sendTurn]);
+
+  const handleCopyPatchedMemo = useCallback(async function (assistantMsg) {
+    const cur = stateRef.current;
+    let sessionData = null;
+    if (cur.sessionId) {
+      try {
+        const res = await fetch("/api/sessions/" + cur.sessionId);
+        if (res.ok) sessionData = await res.json();
+      } catch (e) { /* fall back to in-memory transcript */ }
+    }
+    const memo = extractCleanMemo(sessionData, assistantMsg.content || "");
+    if (!memo) return false;
+    try {
+      await copyToClipboard(memo);
+      return true;
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", message: "Could not copy patched memo: " + e.message });
+      return false;
+    }
+  }, []);
+
+  const firstUserMsg = (state.messages || []).find(function (m) { return m && m.role === "user"; });
+  const hasPatchedMemo = (state.messages || []).some(function (m) {
+    return m && m.role === "tool" && m.name === "apply_memo_patches" && m.status === "ok";
+  }) || !!(firstUserMsg && typeof firstUserMsg.content === "string" && /MODE:\s*MODE\s+B\s*\(PATCH_AND_DELIVER\)/i.test(firstUserMsg.content) && /<draft>[\s\S]+<\/draft>/i.test(firstUserMsg.content));
+
+  const activePreset = state.stagePresets.find(function (p) { return p.id === state.activePresetId; }) || null;
+  let nextPreset = null;
+  if (activePreset) {
+    if (activePreset.next_stage) {
+      nextPreset = state.stagePresets.find(function (p) { return p.id === activePreset.next_stage; }) || null;
+    }
+  } else if (state.stagePresets.length) {
+    nextPreset = state.stagePresets.find(function (p) { return p.id === "critic_audit"; }) || null;
+  }
+
+  const canRunPipeline = state.stagePresets.length >= 2;
+  const pipelineActive = !!(pipelineStatus && pipelineStatus.active);
+  const pipelineLabel = state.activePresetId === "critic_audit"
+    ? "Run Remaining Pipeline (2A → 2B → 3)"
+    : (state.activePresetId === "critic_patch" ? "Run Remaining Pipeline (2B → 3)" : "Run Full Pipeline (1 → 2A → 2B → 3)");
 
   const selectedEndpoint = state.endpoints.find(function (e) { return e.id === state.selectedEndpointId; });
   const onSettingsChange = function (patch) { dispatch({ type: "SET_SETTINGS", patch: patch }); };
@@ -1250,18 +1665,23 @@ function App() {
   return (
     <div className={"app" + (state.collapsed.right ? " right-collapsed" : "")}>
       <Header selectedEndpointName={selectedEndpoint ? selectedEndpoint.name : ""} streaming={state.streaming}
+        pipelineStatus={pipelineStatus}
         rightCollapsed={state.collapsed.right} onAbort={handleAbort} onNewChat={handleNewChat}
         onToggleRight={function () { toggleCollapsed("right"); }} />
       <LeftPane splitPct={state.splitPct} collapsed={state.collapsed} onToggleCollapsed={toggleCollapsed}
         onSplit={function (v) { dispatch({ type: "SET_SPLIT", value: v }); }}
         onInitialSubmit={function (prompt) { sendTurn({ kind: "initial", prompt: prompt }); }}
+        onRunFullPipeline={handleRunFullPipeline} canRunPipeline={canRunPipeline}
+        pipelineActive={pipelineActive} pipelineLabel={pipelineLabel}
         onFollowUp={function (text) { sendTurn({ kind: "followup", text: text }); }}
         onGateReply={function (gate, action, text) {
           sendTurn({ kind: "gate_reply", gate_id: gate.gate_id, action: action, text: text || "" });
         }}
         streaming={state.streaming} selectedEndpointId={state.selectedEndpointId}
         endpointName={selectedEndpoint ? selectedEndpoint.name : ""} model={state.model}
-        messages={state.messages} gates={state.gates} usage={state.usage} promptSeed={promptSeed} chatKey={chatKey} />
+        messages={state.messages} gates={state.gates} usage={state.usage} promptSeed={promptSeed} chatKey={chatKey}
+        hasPatchedMemo={hasPatchedMemo} onCopyPatchedMemo={handleCopyPatchedMemo}
+        nextPreset={nextPreset} onSendToNextStage={handleSendToNextStage} />
       {state.error && (
         <div className="banner" style={{ position: "fixed", top: 52, left: 12, right: 12, zIndex: 10, margin: 0 }}> 
           <span>{state.error}</span>
@@ -1277,6 +1697,7 @@ function App() {
         onSelectModel={function (m) { dispatch({ type: "SET_MODEL", model: m }); }}
         profile={state.profile} onSaveProfile={handleSaveProfile}
         settings={state.settings} onSettingsChange={onSettingsChange}
+        stagePresets={state.stagePresets} activePresetId={state.activePresetId} onApplyPreset={handleApplyPreset}
         sessions={state.sessions} sessionId={state.sessionId}
         onNewChat={handleNewChat} onLoadSession={handleLoadSession} onDeleteSession={handleDeleteSession} />
     </div>

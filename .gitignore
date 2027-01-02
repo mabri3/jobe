@@ -21,3 +21,4 @@ __pycache__/
 /evals/runs/**/*.sol.jsonl
 /corpus/.lint_trace.jsonl
 /drafts/ui_runs/
+/drafts/prompt_test/

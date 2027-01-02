@@ -26,9 +26,46 @@ import prompt_test_tools  # noqa: E402
 UI_DIR = ROOT / "ui"
 DEFAULT_MODELS_YAML = ROOT / "evals" / "models.yaml"
 DEFAULT_SESSIONS_DIR = ROOT / "drafts" / "prompt_test"
+DEFAULT_STAGE_PRESETS_DIR = ROOT / "prompts" / "stages"
 DEFAULT_PERSISTED_PATH = (
     Path.home() / ".config" / "regtest" / "prompt_test_endpoints.json"
 )
+
+
+def load_stage_presets(
+    presets_dir: Path = DEFAULT_STAGE_PRESETS_DIR,
+) -> List[Dict[str, Any]]:
+    """Load ordered stage preset JSON files for the Prompt Test UI.
+
+    Presets configure ONLY system_prompt and tools_enabled; they never
+    override endpoint, model, effort, or sampling controls.
+    """
+    directory = Path(presets_dir)
+    if not directory.exists() or not directory.is_dir():
+        return []
+    presets: List[Dict[str, Any]] = []
+    for path in sorted(directory.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            print(
+                "prompt_test: ignoring malformed stage preset %s: %s" % (path, exc),
+                file=sys.stderr,
+            )
+            continue
+        if not isinstance(data, dict) or not data.get("id") or not data.get("label"):
+            continue
+        presets.append(
+            {
+                "id": str(data["id"]),
+                "label": str(data["label"]),
+                "description": str(data.get("description") or ""),
+                "system_prompt": str(data.get("system_prompt") or ""),
+                "tools_enabled": list(data.get("tools_enabled") or []),
+                "next_stage": data.get("next_stage"),
+            }
+        )
+    return presets
 
 # Default cap on model/tool rounds per turn. Prevents runaway tool loops
 # (a model that keeps calling tools forever) without truncating legitimate
@@ -922,6 +959,8 @@ def run_chat(state: PromptTestState, req: Dict[str, Any]) -> Iterator[Dict[str, 
         max_rounds = int(settings.get("max_rounds") or MAX_ROUNDS)
     except (TypeError, ValueError):
         max_rounds = MAX_ROUNDS
+    run_tool_ctx = dict(state.tool_ctx)
+    run_tool_ctx["sent_definition_ids"] = set()
     for _round_no in range(1, max_rounds + 1):
         if abort_event is not None and abort_event.is_set():
             state.sessions.save(session)
@@ -1056,7 +1095,7 @@ def run_chat(state: PromptTestState, req: Dict[str, Any]) -> Iterator[Dict[str, 
             }
             try:
                 outcome = prompt_test_tools.execute_tool(
-                    name, arguments, state.tool_ctx
+                    name, arguments, run_tool_ctx
                 )
             except Exception as exc:
                 outcome = {
@@ -1198,6 +1237,9 @@ def make_handler(state: PromptTestState) -> type:
                 return
             if path == "/api/endpoints":
                 self._send_json({"endpoints": state.registry.list_masked()})
+                return
+            if path == "/api/stage-presets":
+                self._send_json({"presets": load_stage_presets()})
                 return
             if path.startswith("/api/endpoints/") and path.endswith("/discover"):
                 endpoint_id = unquote(

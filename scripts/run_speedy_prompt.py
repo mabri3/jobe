@@ -373,15 +373,12 @@ def _extract_selected_ids(stage1_text: str, candidates: list[dict[str, Any]]) ->
 
 
 def _extract_memo_section(text: str) -> str:
-    for marker in [
-        "## Final Clean Compliance Memorandum",
-        "**Final Clean Compliance Memorandum**",
-        "## Updated Full Memorandum",
-        "**Updated Full Memorandum**",
-    ]:
-        idx = text.find(marker)
-        if idx != -1:
-            return text[idx + len(marker) :].lstrip(":\n ")
+    m = re.search(
+        r"(?im)^(?:#{1,4}\s*(?:\d+\.\s*)?|\*\*(?:\d+\.\s*)?)(?:Final Clean Compliance Memorandum|Updated Full Memorandum)\**\s*:?\s*$",
+        text,
+    )
+    if m:
+        return text[m.end() :].lstrip(":\n ")
     return text
 
 
@@ -593,7 +590,7 @@ def main() -> int:
                 "1", s1_path, SEQ_PROMPTS["1"],
                 f"Client Question:\n{question}\n\nCandidate Authorities:\n{cand_text}",
                 url=url, api_key=api_key, model=args.model,
-                temperature=low_stage_temp, max_tokens=2048,
+                temperature=low_stage_temp, max_tokens=8192,
                 reasoning_effort="low", timeout_s=args.timeout, pause=args.pause,
             )
             selected_ids = _extract_selected_ids(s1_out, candidates)
@@ -617,7 +614,7 @@ def main() -> int:
             "2", out_dir / "stage2_subissues.md", SEQ_PROMPTS["2"],
             f"Client Question:\n{question}\n\nSelected Authorities: {', '.join(seq_loaded_ids)}\n\nStage 1 Notes:\n{s1_out}",
             url=url, api_key=api_key, model=args.model,
-            temperature=low_stage_temp, max_tokens=2048,
+            temperature=low_stage_temp, max_tokens=8192,
             reasoning_effort="low", timeout_s=args.timeout, pause=args.pause,
         )
         summary["stages"]["2"] = s2_meta

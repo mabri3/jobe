@@ -69,19 +69,46 @@ MARKER_RE = re.compile(r"[ \t]*\((\*?[A-Za-z0-9]{1,7}\*?)\)")
 RUN_IN_HEADING_RE = re.compile(r"[ \t]*[“\"]?\*[^*\n]{1,300}\*[ \t.:—–]*(?=\()")
 ET_SEQ_RE = re.compile(r"[\s,]*\*?et\.?\s+seq\b\.?", re.IGNORECASE)
 PLACEHOLDER_RE = re.compile(
-    r"(\[TBD\]|\[INSERT[^\]]*\]|\bTODO\b|\bFIXME\b|\bXXX\b|<INSERT[^>]*>)",
+    r"(\[TBD\]|\[INSERT[^\]]*\]|\[(?:Current\s+)?Date\]|\bTODO\b|\bFIXME\b|\bXXX\b|<INSERT[^>]*>)",
     re.IGNORECASE,
 )
 PIPELINE_LEAKAGE_RE = re.compile(
     r"("
-    r"\b(?:not\s+in|absent\s+from|missing\s+from|outside)\s+(?:this|the|our|local)\s+corpus\b"
+    r"\b(?:not\s+in|absent\s+from|missing\s+from|outside)\s+(?:this|the|our|local|primary)\s+corpus\b"
     r"|\bin\s+this\s+corpus\b"
+    r"|\b(?:primary|local|retrieved)\s+corpus\b"
+    r"|(?<!out-of-)\bcorpus\b"
+    r"|\bthe\s+(?:loaded\s+text|prompt)\b"
+    r"|\bthe\s+question\s+supplies\b"
+    r"|\bnot\s+stated\s+in\s+the\s+(?:question|prompt)\b"
+    r"|\bsearched[;:,]?\s*none\s+found\b"
+    r"|\bno\s+(?:applicable\s+|parallel\s+|separate\s+|specific\s+)?(?:[a-z0-9-]+\s+){0,3}rules?\s+(?:was|were)\s+found\b"
+    r"|\bnone\s+found\b"
+    r"|\bnot\s+found\s+in\s+the\b"
+    r"|\bnot\s+retrieved\b"
+    r"|\bbranch\s+both\s+ways\b"
+    r"|\bU\.?\s?S\.?\s?C\.?\s+hook\b"
+    r"|\bcite\s+it\s+as\s+such\b"
+    r"|\bdo\s+not\s+present\s+[^\n]{1,60}\bas\s+(?:currently\s+)?(?:enforceable|binding|in\s+effect)\b"
+    r"|\blegal[- ]currency\s+status\s+checked\b"
+    r"|\bcitation\s+verification\s+note\b"
     r"|\b(?:analysis|research|drafting|verification|lint)\s+stage\s+complete\b"
     r"|\bstage\s+[1-4]\s+(?:complete|output|gate|artifact)\b"
     r"|\b\d+\s+verified\s+citations?\b"
-    r"|\b(?:legal_lint|lint_text|run_python|check_authority_status|get_primary_text|search_corpus|expand_one_hop)\b"
+    r"|\b(?:legal_lint|lint_text|run_python|check_authority_status|get_primary_text|search_corpus|expand_one_hop|load_authority_bundle|apply_memo_patches)\b"
     r"|\b(?:linter|lint)\s+pass(?:ed)?\b"
     r")",
+    re.IGNORECASE,
+)
+PART2_HEADING_RE = re.compile(r"^#{2,3}\s*Part\s*2\b", re.IGNORECASE)
+NOT_STATED_RE = re.compile(r"\b(?:not\s+stated|not\s+retrieved)\b", re.IGNORECASE)
+SEARCHED_NONE_RE = re.compile(r"\bsearched[;:,]?\s*none\s+found\b", re.IGNORECASE)
+SEARCHED_PROOF_RE = re.compile(
+    r"\bsearched[;:,]?\s*none\s+found\s*\([^)]*(?:\([a-z0-9]+\)|paragraphs?|entire\s+section)[^)]*\)",
+    re.IGNORECASE,
+)
+EXTENSION_PREFIX_RE = re.compile(
+    r"^(?:no\s+extension\s+in\s+rule|extension\s+applies|extension\s+does\s+not\s+apply|n/a)\b",
     re.IGNORECASE,
 )
 COMMENT_CITE_RE = re.compile(
@@ -145,9 +172,13 @@ class Citation(NamedTuple):
 
 
 def _section_number(raw: str) -> str:
-    """Normalize the dash and keep the start of a range: "1692-1692p", "1005.10-12"."""
+    """Normalize the dash and keep the start of a range: "1692-1692p", "1005.10-12".
+
+    Letter-suffixed hyphenated rules (e.g., 17 CFR § 270.2a-7, § 270.3a-4, § 240.10b-5)
+    are single rule identifiers, never numeric section ranges.
+    """
     number = raw.replace("–", "-")
-    m = re.fullmatch(r"((?:\d+\.)?(\d+)\w*)-(\d+)[a-z]*", number, re.IGNORECASE)
+    m = re.fullmatch(r"((?:\d+\.)?(\d+))-(\d+)[a-z]*", number, re.IGNORECASE)
     return m[1] if m and int(m[3]) >= int(m[2]) else number
 
 
@@ -570,6 +601,147 @@ def suggest_comment_keys(
     return suggestions[:max_results]
 
 
+def _parse_md_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _is_separator_row(cells: list[str]) -> bool:
+    return bool(cells) and all(re.fullmatch(r":?-{3,}:?", c.replace(" ", "")) for c in cells)
+
+
+def validate_duty_table(lines: list[str]) -> list[dict]:
+    """Validate Mandatory Duty Table cells: no 'not stated' in legal columns, strict Extension prefixes."""
+    violations: list[dict] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if "|" in line and line.strip().startswith("|"):
+            headers = _parse_md_row(line)
+            h_low = [h.lower() for h in headers]
+            has_duty = any("duty" in h for h in h_low)
+            ext_idx = next((idx for idx, h in enumerate(h_low) if "extension" in h), None)
+            if has_duty and ext_idx is not None:
+                legal_cols: dict[int, str] = {}
+                for idx, h in enumerate(h_low):
+                    if any(k in h for k in ("deadline", "extension", "internal notice", "governance", "record retention")):
+                        legal_cols[idx] = headers[idx]
+                i += 1
+                if i < len(lines) and _is_separator_row(_parse_md_row(lines[i])):
+                    i += 1
+                while i < len(lines) and lines[i].strip().startswith("|"):
+                    row_num = i + 1
+                    cells = _parse_md_row(lines[i])
+                    if _is_separator_row(cells):
+                        i += 1
+                        continue
+                    for col_idx, col_name in legal_cols.items():
+                        if col_idx >= len(cells):
+                            continue
+                        val = cells[col_idx]
+                        if NOT_STATED_RE.search(val):
+                            violations.append({
+                                "line": row_num,
+                                "column": col_name,
+                                "value": val[:120],
+                                "reason": (
+                                    "Do not write 'not stated' in a legal-requirement column; search the corpus first "
+                                    "and write 'Searched, none found (<section and paragraphs checked>)' if no rule exists."
+                                ),
+                            })
+                        elif SEARCHED_NONE_RE.search(val) and not SEARCHED_PROOF_RE.search(val):
+                            violations.append({
+                                "line": row_num,
+                                "column": col_name,
+                                "value": val[:120],
+                                "reason": (
+                                    "'Searched, none found' must name the specific paragraphs checked in parentheses "
+                                    "(e.g., 'Searched, none found (31 CFR § 1010.306(a), § 1010.311 entire section)')."
+                                ),
+                            })
+                    if ext_idx < len(cells):
+                        ext_clean = re.sub(r'^[*_"`\s]+', "", cells[ext_idx]).strip()
+                        if ext_clean and not EXTENSION_PREFIX_RE.match(ext_clean):
+                            violations.append({
+                                "line": row_num,
+                                "column": headers[ext_idx],
+                                "value": cells[ext_idx][:120],
+                                "reason": (
+                                    "Extension cell must begin with 'No extension in rule', "
+                                    "'Extension applies — <deciding fact>', 'Extension does not apply — <deciding fact>', "
+                                    "or 'N/A'."
+                                ),
+                            })
+                    i += 1
+                continue
+            # Also enforce no paragraph ranges in Table 4 (Paragraph Sweep: | Section | Paragraph | Status |)
+            has_section = any("section" in h for h in h_low)
+            para_idx = next((idx for idx, h in enumerate(h_low) if "paragraph" in h), None)
+            if has_section and para_idx is not None and not has_duty:
+                i += 1
+                if i < len(lines) and _is_separator_row(_parse_md_row(lines[i])):
+                    i += 1
+                while i < len(lines) and lines[i].strip().startswith("|"):
+                    row_num = i + 1
+                    cells = _parse_md_row(lines[i])
+                    if _is_separator_row(cells):
+                        i += 1
+                        continue
+                    if para_idx < len(cells):
+                        pval = cells[para_idx]
+                        if re.search(r"\([a-z0-9]+\)\s*(?:[-–—]|through|to)\s*\(?[a-z0-9]+\)?", pval, re.I):
+                            violations.append({
+                                "line": row_num,
+                                "column": headers[para_idx],
+                                "value": pval[:120],
+                                "reason": (
+                                    "Paragraph Sweep must have ONE ROW PER PARAGRAPH with NO ranges "
+                                    "(do not combine paragraphs like '(c)–(f)')."
+                                ),
+                            })
+                    i += 1
+                continue
+        i += 1
+    return violations
+
+
+_DOLLAR_RE = re.compile(r"\$(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{4,}(?:\.\d+)?)")
+_NEG_TRIGGER_RE = re.compile(
+    r"\b(?:not\s+triggered|no\s+(?:[a-z0-9-]+\s+){0,2}(?:filing|report|ctr|sar|notice|requirement)\s+(?:is\s+|was\s+)?required|does\s+not\s+apply|threshold\s+not\s+met)\b",
+    re.IGNORECASE,
+)
+_TOTAL_CUE_RE = re.compile(r"\b(?:total(?:ing)?|aggregat(?:e|ed|ing)|combined|sum)\b", re.IGNORECASE)
+_THRESH_CUE_RE = re.compile(r"\b(?:threshold|over|exceed(?:s|ing)?|more\s+than|at\s+least)\b", re.IGNORECASE)
+
+
+def check_threshold_math(lines: list[str]) -> list[dict]:
+    """Flag lines where a stated total exceeds a stated dollar threshold yet claims 'not triggered' / 'no ... required'."""
+    violations: list[dict] = []
+    for idx, line in enumerate(lines, start=1):
+        if not _NEG_TRIGGER_RE.search(line):
+            continue
+        if not (_TOTAL_CUE_RE.search(line) and _THRESH_CUE_RE.search(line)):
+            continue
+        amounts = [float(m.group(1).replace(",", "")) for m in _DOLLAR_RE.finditer(line)]
+        if len(amounts) < 2:
+            continue
+        if max(amounts) > min(amounts) and min(amounts) >= 1000:
+            violations.append({
+                "line": idx,
+                "value": line.strip()[:160],
+                "reason": (
+                    f"Possible threshold-math contradiction: line states a higher dollar figure "
+                    f"(${max(amounts):,.0f}) alongside a lower threshold (${min(amounts):,.0f}) while asserting "
+                    f"no obligation/trigger."
+                ),
+            })
+    return violations
+
+
 def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict:
     lines = text.splitlines()
     corpus_text, corpus_files, section_index, comment_index = load_corpus_data(corpus_dir)
@@ -577,7 +749,31 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
     verified_citations: list[str] = []
     placeholders: list[dict] = []
     pipeline_leakage: list[dict] = []
+    table_violations: list[dict] = validate_duty_table(lines)
+    math_violations: list[dict] = check_threshold_math(lines)
     unverified_tagged_count = 0
+
+    # If the text contains an explicit "### Part 2" heading, apply client-facing
+    # pipeline_leakage checks only from Part 2 onward so Part 1's own audit tables
+    # (e.g., "Searched, none found (...)") do not trigger false positives.
+    # Likewise, if the text is a Part-1-only table artifact (has a Duty Table and no
+    # Part 2 / MEMORANDUM heading), skip client-facing leakage checks on the tables.
+    part2_start_line = next(
+        (idx for idx, ln in enumerate(lines, start=1) if PART2_HEADING_RE.match(ln.strip())),
+        None,
+    )
+    has_duty_table = any(
+        ln.strip().startswith("|") and "duty" in ln.lower() and "extension" in ln.lower()
+        for ln in lines
+    )
+    has_memo_heading = any(re.search(r"(?:^|\*+)MEMORANDUM\b", ln, re.I) for ln in lines)
+    check_leakage_from: int | None
+    if part2_start_line is not None:
+        check_leakage_from = part2_start_line
+    elif has_duty_table and not has_memo_heading:
+        check_leakage_from = None
+    else:
+        check_leakage_from = 1
 
     # Pre-pass: collect document-level `[UNVERIFIED...]` tagged citations/comments so a
     # consolidated Verification Block covers repeated inline mentions without tag spam.
@@ -604,12 +800,13 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
     for idx, line in enumerate(lines, start=1):
         for ph in PLACEHOLDER_RE.finditer(line):
             placeholders.append({"line": idx, "token": ph.group(0)})
-        for leak in PIPELINE_LEAKAGE_RE.finditer(line):
-            pipeline_leakage.append({
-                "line": idx,
-                "token": leak.group(0),
-                "reason": "internal pipeline or corpus meta-language should not appear in client-facing output",
-            })
+        if check_leakage_from is not None and idx >= check_leakage_from:
+            for leak in PIPELINE_LEAKAGE_RE.finditer(line):
+                pipeline_leakage.append({
+                    "line": idx,
+                    "token": leak.group(0),
+                    "reason": "internal pipeline or corpus meta-language should not appear in client-facing output",
+                })
         all_cites = find_citations(line)
         untagged = untagged_citations(line, all_cites)
         unverified_tagged_count += max(0, len(all_cites) - len(untagged))
@@ -682,11 +879,25 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
             if heading.lower() not in lower_text:
                 missing_sections.append(heading)
 
+    truncation_warnings: list[dict] = []
+    non_empty_lines = [ln.rstrip() for ln in lines if ln.strip()]
+    if len(text.strip()) >= 500 and non_empty_lines:
+        last_line = non_empty_lines[-1]
+        if not re.search(r'[.?!)\]\'"`*|:—–-]$', last_line):
+            truncation_warnings.append({
+                "line": len(lines),
+                "tail": last_line[-120:],
+                "reason": "memo appears truncated mid-sentence (last non-empty line lacks terminal punctuation)",
+            })
+
     passed = (
         not unverified_citations
         and not placeholders
         and not pipeline_leakage
+        and not table_violations
+        and not math_violations
         and not missing_sections
+        and not truncation_warnings
     )
     return {
         "target": target_label,
@@ -700,7 +911,10 @@ def lint_text(text: str, target_label: str, corpus_dir: Path, mode: str) -> dict
         "unverified_tagged_count": unverified_tagged_count,
         "placeholders": placeholders,
         "pipeline_leakage": pipeline_leakage,
+        "table_violations": table_violations,
+        "math_violations": math_violations,
         "missing_sections": missing_sections,
+        "truncation_warnings": truncation_warnings,
         "status": "PASS" if passed else "FAIL",
     }
 
